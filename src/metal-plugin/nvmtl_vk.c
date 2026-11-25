@@ -735,6 +735,9 @@ static int nvmtl_vk_initialize(void)
 {
     if (g_state) return g_state == 1 ? 0 : -1;
     g_state = -1;
+    // NVMTL_TEST_BACKEND_DOWN=1 (test only): the backend does not start, as in a process whose GPU is gone, before
+    // anything opens a GPU or loads RADV. tests/plugin/test_dead_cmdbuf.m runs the dead command buffer path with it.
+    if (getenv("NVMTL_TEST_BACKEND_DOWN")) { nvlog("vk: NVMTL_TEST_BACKEND_DOWN set - the backend stays down in %s", getprogname()); return -1; }
     if (!getenv("NVRM_FLUSH_TIMEOUT_MS")) {
         char budget[32]; snprintf(budget, sizeof budget, "%ld", nvmtl_gpu_wait_budget_ms());
         setenv("NVRM_FLUSH_TIMEOUT_MS", budget, 1);
