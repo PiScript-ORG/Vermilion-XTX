@@ -2,12 +2,9 @@
 
 Vermilion-XTX is the public name of this fork. The upstream kext names, bundle identifiers, executable names, source paths, build variables and runtime ABI remain unchanged to avoid breaking integration. The historical renaming and verification below were performed by upstream Vermilion.
 
-Vermilion grew out of nullarc, whose kexts, tools and sysctls carry the `Phx` / `phx` prefix (nullarc targets the
-Radeon 780M, AMD's "Phoenix" APU), and out of NullMoth's driver (`NMX`, `NV`, `nullmoth-`). The names a user installs,
-loads or approves now say Vermilion. Names inside the code and on the running system keep their old prefix, because
-renaming them would change ABI or on-disk state that other parts depend on, without a test that covers it.
+The `Phx` prefix comes from nullarc (originally for the Radeon 780M), and the `NMX`, `NV` and `nullmoth-` names come from NullMoth's driver. These identifiers are shared by the kernel, Mesa patches and boot tools, so they are deliberately preserved rather than renamed for branding.
 
-## Renamed
+## Upstream renames retained in this fork
 
 | Was | Now | Where |
 |---|---|---|
@@ -17,8 +14,8 @@ renaming them would change ABI or on-disk state that other parts depend on, with
 | bundle id `com.luuumi.PhxAccel` | **`org.vermilion.accel`** | `Info.plist` (bundle and both personalities), `nvrm-accel.cpp` (`KMOD_EXPLICIT_DECL`), the boot daemon's `kmutil showloaded` check and its default `ACCEL` path, the `kmutil` mock in `tests/mock/run.sh` |
 | bundle id `org.drip.PhxVA` | `org.vermilion.va` | `src/video-accel/Info.plist`. The bundle keeps its name `PhxVA.bundle`: the boot kext publishes `IODVDBundleName = PhxVA`, and AppleGVA loads the bundle by that name |
 
-Checked on the reference machine: `VermilionBoot.kext` injected by OpenCore and `VermilionAccel.kext` loaded from the
-Auxiliary Kernel Collection, both built from this tree, give the accelerated desktop on two monitors (144 Hz and
+Upstream verified on its RX 7900 XT reference machine: `VermilionBoot.kext` injected by OpenCore and `VermilionAccel.kext` loaded from the
+Auxiliary Kernel Collection, both built from the upstream tree, give the accelerated desktop on two monitors (144 Hz and
 165 Hz). At build time the `kmod_info` name in each binary equals its `CFBundleIdentifier`, and the boot-daemon mocks
 pass with the renamed `kmutil` check. An existing installation with the old names must be removed first
 ([INSTALL.md](INSTALL.md), "Uninstall"), so that two copies of the same classes never load.
