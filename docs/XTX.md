@@ -30,7 +30,7 @@ It does not prove the stack runs on your machine. Read [What is still unknown](#
 |---|---|---|
 | Boot kext | matches PCI `1002:744c` (XT and XTX alike) and already names the XTX (revision `0xc8`) | unchanged |
 | AMD firmware | the non-"kicker" Navi 31 files | unchanged: Linux amdgpu loads the same files for an XTX. Only device `0x744b` rev `0x00` and `0x7551` rev `0xc8` get kicker firmware, and only the 7900 GRE (rev `0xce`) gets `gc_11_0_0_rlc_1.bin` |
-| RADV (Vulkan, under Metal) | one canned device: `navi31_xt` (84 CUs, 320-bit, 20 of 24 GL2 channels) | `patches/mesa/0018`: a `navi31_xtx` entry (96 CUs, 384-bit, 24 channels). Its values match upstream Mesa's own Navi 31 entry, which was measured on an XTX (PCI revision `0xc8`). RADV picks it from the GPU's PCI revision in the IORegistry. Any other answer keeps `navi31_xt`, whose CU masks are a subset of the XTX's, so the worst case is an XTX running on 84 of its 96 CUs |
+| RADV (Vulkan, under Metal) | one canned device: `navi31_xt` (84 CUs, 320-bit, 20 of 24 GL2 channels) | `patches/mesa/0018`: a `navi31_xtx` entry (96 CUs, 384-bit, 24 channels). Its values match upstream Mesa's own canned Navi 31 entry (`gfx1100`), a dump from a card with PCI revision `0xc8` and 96 CUs, i.e. an XTX. RADV picks it from the GPU's PCI revision in the IORegistry. Any other answer keeps `navi31_xt`, whose CU masks are a subset of the XTX's, so the worst case is an XTX running on 84 of its 96 CUs |
 | `mesboot` GART setup | the GC system aperture hard-coded from the XT's trace (20 GiB) | computed from the VRAM the GPU reports, like Linux does. On an XT it gives exactly the trace's value. On an XTX it covers all 24 GiB |
 
 ## How it was checked
@@ -79,6 +79,12 @@ All of this ran on Linux. No Mac, no GPU.
   for 1920x1080). Higher than 1080p would lose the GPU present path.
 - **The things upstream already lists**: no sleep/wake, no audio over HDMI/DP, macOS Tahoe 26.7.1 only (the Metal
   plugin uses private interfaces of that build), FileVault untested.
+
+## Licenses
+
+Unchanged from upstream: code written for Vermilion is MIT. `src/vermilion-accel` and `src/metal-plugin` are under the
+PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is LGPL-3.0-or-later. See `LICENSE`,
+`NOTICE` and `LICENSES/`. Keep those files with any copy you pass on.
 
 ## What you give up to run it (unchanged from upstream)
 
