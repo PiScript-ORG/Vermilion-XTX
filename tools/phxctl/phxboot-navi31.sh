@@ -165,8 +165,37 @@ b21_off(){ b21_ok || return 0
 # Audit fix: a symbolic link is unsafe wherever it is (find without -L reads the link's own owner and mode, never its
 # target's, so a root-owned link to a user's file used to pass), a dangling one too; symlinked parent directories are
 # resolved (cd -P) and the real ones walked. It runs before anything reads or writes $G (the login-window guard did).
+# Audit fix F11: an ACL can give a user write access to a root-owned 0755 file or directory, and find -perm does not
+# see ACLs. BSD `ls -le` prints an entry's rights by name, but not the generic ones (GENERIC_ALL / GENERIC_WRITE grant
+# write) nor SYNCHRONIZE (file_cmds ls/print.c): an entry can grant write while it lists nothing, or only names that read.
+# - In the checked paths and the trees below them (what root runs, installed with `chmod -R -N`), any allow entry makes
+#   the path unsafe, whatever it lists.
+# - A directory above them is unsafe with an allow entry unless that entry lists rights, all of them in: list, search,
+#   readattr, writeattr, readextattr, writeextattr, readsecurity (inheritance flags aside). Generic rights next to those
+#   are not seen there: putting any entry on a root-owned directory takes root, or a right this refuses.
+# Deny entries (the stock `group:everyone deny delete`) are fine everywhere. A path ls cannot list (it exits non-zero)
+# is unsafe; an ACL ls cannot read prints as none (file_cmds ls.c), which this cannot tell from none. No sticky
+# exception: add_file on a sticky directory still lets a user add a file there (and the daemon runs some scripts only
+# when they are present).
+LSACL=${PHXBOOT_LS:-/bin/ls}
+ACLA='^[[:space:]]*[0-9]+:[[:space:]].*[[:space:]]allow([[:space:]]|$)'
+ACLR='(list|search|readattr|writeattr|readextattr|writeextattr|readsecurity)'
+ACLS="^[[:space:]]*[0-9]+:[[:space:]].*[[:space:]]allow[[:space:]]+$ACLR(,$ACLR)*(,(file_inherit|directory_inherit|limit_inherit|only_inherit))*[[:space:]]*\$"
+# acl_bad <tree|above> <path>...: "<path> (ACL entry N: ...)" for each path with an entry refused there, "<path> (ls
+# -led failed)" for one ls cannot list (a newline in a name is shown as ?)
+acl_bad(){ local m=$1 f o e nl=$'\n'; shift
+  for f in "$@"; do o=$("$LSACL" -led "$f" 2>/dev/null) || { echo "${f//$nl/?} (ls -led failed)"; continue; }
+    if [ "$m" = tree ]; then e=$(echo "$o" | grep -E "$ACLA" | head -1)
+    else e=$(echo "$o" | grep -E "$ACLA" | grep -Ev "$ACLS" | head -1); fi
+    [ -z "$e" ] || echo "${f//$nl/?} (ACL entry$(echo "$e" | tr -s ' \t' '  '))"; done; return 0; }
+# acl_selftest: the patterns work with this grep. A pattern grep cannot compile makes it exit 2, which the checks above
+# read as "no entry": everything would pass.
+acl_selftest(){ echo ' 0: user:a allow write' | grep -Eq "$ACLA" && echo ' 1: group:b inherited allow' | grep -Eq "$ACLA" &&
+  ! echo ' 0: user:a deny write' | grep -Eq "$ACLA" && echo ' 2: user:a allow list,search,file_inherit' | grep -Eq "$ACLS" &&
+  ! echo ' 0: user:a allow list,add_file' | grep -Eq "$ACLS"; }
 unsafe_install(){
-  local p d
+  local p d o
+  acl_selftest || { echo "$0 (its ACL check does not work with this grep)"; return 0; }
   for p in "$0" "$G" "$MB" "$PHXCTL"; do
     [ -e "$p" ] || [ -L "$p" ] || continue
     while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done
@@ -174,9 +203,17 @@ unsafe_install(){
     p=${d%/}/${p##*/}
     # the path and what is below it: owned by root, never group- or other-writable, no symbolic link
     find "$p" -maxdepth 4 \( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \) -print 2>/dev/null | head -1
+    # ... and no allow ACL entry: one ls for the whole tree; only when it shows one (or an ls fails) is each path listed
+    # alone, to name the first. NUL-separated, so a name with a newline is still one path; refused even when no single
+    # listing names one (an ACL removed in between, or a find error)
+    if ! o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null) || echo "$o" | grep -Eq "$ACLA"; then
+      o=$(find "$p" -maxdepth 4 -print0 2>/dev/null | while IFS= read -r -d '' o; do acl_bad tree "$o"; done | head -1)
+      echo "${o:-$p (an allow ACL entry or an ls failure in it that no single listing named)}"
+    fi
     # every directory above it (whoever can write one can swap what is below; a sticky /tmp-style directory cannot)
     while :; do
       find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
+      acl_bad above "$d"
       [ "$d" = / ] && break
       d=$(dirname "$d")
     done

@@ -313,6 +313,25 @@ one), it logs `refusing: <path> can be changed by a non-root user` and behaves a
 bring-up; a squat boot reboots onto the firmware framebuffer). `PHXBOOT_ALLOW_INSECURE=1` in the LaunchDaemon's
 `EnvironmentVariables` turns the check off (it then logs a `WARNING` line instead); don't, unless you know why.
 
+"Can be changed" covers the owner (root), the mode (no group or other write; a sticky directory above is fine),
+symbolic links (none), and **ACLs** (`ls -led <path>`; the refusal quotes the entry: `refusing: <path> (ACL entry 0:
+user:alice allow write) can be changed ...`):
+
+- In `/Library/Vermilion`, the daemon script, `mesboot` and `phxctl`, any `allow` entry is refused, whatever it lists:
+  `ls` does not print an entry's generic rights, so one that shows only `read` (or nothing) can still grant write. The
+  install below removes every ACL there (`chmod -R -N`).
+- A directory above them (`/Library`, `/`) may keep `allow` entries that list only `list`, `search`, `readattr`,
+  `writeattr`, `readextattr`, `writeextattr` and `readsecurity`; any other (or an empty list) is refused.
+- `deny` entries, such as the `group:everyone deny delete` macOS puts on home directories, are fine everywhere.
+- A path `ls -led` fails on is refused too.
+
+If the refusal names `/Library` (on the writable Data volume), look with `sudo ls -led /Library` and remove the entry it
+shows (`sudo chmod -a# <n> /Library`) rather than turning the check off. `/` is the sealed system volume and cannot be
+changed in place: if it is ever `/` that is named, report it (with the entry) instead.
+
+Before the first boot with the daemon installed, `ls -led / /Library` should show no `allow` entry outside that list
+(macOS normally puts none there). A refusal is safe (the box boots on the firmware framebuffer), but it costs a boot.
+
 The LaunchDaemon passes `PHX_ROOT`, `PHX_SBIN` and the desktop user's short name `PHX_USER` (section 7.1); the
 daemon exports `PHX_ROOT` and `PHX_SBIN` to every script it runs. Without them the scripts fall back to the upstream
 paths (`~/gpu`, `/usr/local/sbin`), so the upstream layout still works with `PHXBOOT_ALLOW_INSECURE=1`.
@@ -336,6 +355,7 @@ sudo cp build/phxctl build/mesboot $V/sbin/
 sudo cp -R ~/gpu/fw/navi31 $V/fw/
 sudo chown -R root:wheel $V
 sudo chmod -R go-w $V
+sudo chmod -R -N $V          # no ACLs (an inherited entry granting write would make the daemon refuse to run)
 sudo chmod 755 $V/vcnup/vcn_up.sh $V/phxboot-navi31.sh
 ```
 

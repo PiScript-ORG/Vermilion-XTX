@@ -20,7 +20,12 @@ SCR=${SCR:-$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/phxboot-mock.XXXXXX")}
 [ -n "$SCR" ] && [ "$SCR" != / ] && mkdir -p "$SCR" && [ -d "$SCR" ] || { echo "run.sh: no scratch directory (mktemp failed): refusing to run" >&2; exit 1; }
 BIN=$SCR/bin
 KEEP=0; [ "${1:-}" = "-k" ] && { KEEP=1; shift; }
-PASSN=0; FAILN=0; FAILED=""
+PASSN=0; FAILN=0; SKIPN=0; FAILED=""
+# The daemon refuses to run when its own file is not root-owned (unsafe_install checks "$0"): it runs from a copy in the
+# scratch dir, so that a checkout owned by the user does not decide the unsafe_* / audit_unsafe_* / acl_* scenarios.
+# PHX_USER is passed as the daemon would take it from the original (the owner of the file).
+DAEMON_SRC=$DAEMON; cp "$DAEMON_SRC" "$SCR/phxboot-navi31.sh" || { echo "run.sh: cannot copy $DAEMON_SRC" >&2; exit 1; }
+DAEMON=$SCR/phxboot-navi31.sh; DAEMON_USER=${PHX_USER:-$(/usr/bin/stat -f %Su "$DAEMON_SRC" 2>/dev/null)}
 
 # ---------------------------------------------------------------------------------------------- fake tools (generated once)
 mkdir -p "$BIN"
@@ -290,6 +295,30 @@ EOF
 #!/bin/bash
 exit 0
 EOF
+  # audit F11: BSD `ls -led <path>...` for the daemon's ACL check (PHXBOOT_LS). Each path's real listing (`ls -led` on
+  # macOS, `ls -ld` elsewhere: GNU ls has no -e), then the ACL entries $SIM_STATE/acl.txt gives that path
+  # ("<path as printf %q writes it><TAB><entry>" lines), numbered from 0 in Apple ls's format (file_cmds ls/print.c printacl: " %d: %s%s %s ").
+  # Every entry it prints is logged to acl.log, so a scenario can tell a tolerated entry from one never looked at.
+  # SIM_LS_FAIL=<path>: the listing of that path fails (exit 1), as Apple ls does when it cannot stat a path (an ACL it
+  # cannot read it lists as none, exit 0: file_cmds ls.c; no scenario can model that one, the daemon cannot see it).
+  # SIM_LS_FAIL_BATCH=1: a listing of more than one path fails, one of a single path works (what changed in between).
+  cat >"$BIN/lsacl" <<'EOF'
+#!/bin/bash
+st="${SIM_STATE:-/tmp}"; [ "${1:-}" = -led ] || { echo "lsacl: only -led is emulated" >&2; exit 2; }; shift
+[ -n "${SIM_LS_FAIL_BATCH:-}" ] && [ $# -gt 1 ] && { echo "ls: listing failed" >&2; exit 1; }
+real=(/bin/ls -ld); [ "$(uname -s)" = Darwin ] && real=(/bin/ls -led)
+rc=0
+for f in "$@"; do
+  if [ -n "${SIM_LS_FAIL:-}" ] && [ "$f" = "$SIM_LS_FAIL" ]; then echo "ls: $f: Operation not permitted" >&2; rc=1; continue; fi
+  "${real[@]}" -- "$f" || { rc=1; continue; }
+  [ -r "$st/acl.txt" ] || continue
+  i=0
+  q=$(printf '%q' "$f")
+  while IFS=$'\t' read -r p e; do [ "$p" = "$q" ] || continue
+    echo " $i: $e"; printf '%s\t%s\n' "$f" "$e" >>"$st/acl.log"; i=$((i+1)); done <"$st/acl.txt"
+done
+exit $rc
+EOF
   chmod +x "$BIN"/*
 }
 # the empty fake root every world() starts from (dirs + copies of the stubs the daemon runs from ~/gpu and /usr/local/sbin)
@@ -318,6 +347,7 @@ world() {   # world: a fresh fake root + default-healthy SIM_* config
   SIM_DPW_NOOID=0 SIM_DPW_L2_EINVAL=0   # 11-03 S3 dpwatch
   SIM_HP0_NOOID=0   # 11-04 hotplug0
   SIM_LW_BROKEN_AT_TERM=0 SIM_LW_FAIL=""   # 11-04 login-window guard
+  SIM_LS_FAIL="" SIM_LS_FAIL_BATCH=""   # audit F11: the ACL listing of this path fails; listings of several paths fail
   SIM_TERM_LATE="" SIM_SHUTDOWN_TERM=0
   # 11-03 first-WindowServer fix: its model off, no silent crashes, the watch after `done` off
   SIM_WSMODEL=0 SIM_WS_SILENT="" SIM_WS_LATE_SILENT="" SIM_WS_LATE_LOGOUT="" SIM_DEFAULTS_FAIL="" SIM_WS_REWRITE=0 SIM_SHUTDOWN_W15=0 SIM_RESAVE="" SIM_OFFER_GATE=0 SIM_OFFER_LATE="" SIM_HEAD0_SINGLE=0 SIM_NO_SOLO=0 SIM_AOCBOOT1_RC=0; NOWATCH=1; WATCHMAX=""
@@ -368,13 +398,13 @@ boot() {
            SIM_BRINGUP SIM_CLAIM SIM_NMXACCEL SIM_PHXFB SIM_FB SIM_METAL SIM_AGDC SIM_USERS SIM_CRASH_PER_STEP SIM_TERM_IN_WATCH SIM_WS_NORESTART SIM_SQUAT SIM_SQUAT_LATE SIM_AGDC_LATE \
            SIM_BOOTARGS SIM_SYSCTL_FAIL SIM_GAMMA_BUSY SIM_CDPREF SIM_NO_RESYNC SIM_RESYNC_ID SIM_NMODES SIM_AOCBOOT_RC \
            SIM_TERM_LATE SIM_SHUTDOWN_TERM SIM_MARK="$FR/var/db/phxboot.pending" \
-           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL
+           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL SIM_LS_FAIL SIM_LS_FAIL_BATCH
     export PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin"
     env PHXBOOT_G="$FR/gpu" PHXBOOT_HOME="$FR" PHXBOOT_LOG="$LOGF" PHXBOOT_MARK="$FR/var/db/phxboot.pending" \
         PHXBOOT_OFF="$FR/gpu/phxboot-off" PHXBOOT_DESKTOP="$FR/gpu/phxboot-desktop" \
         PHXBOOT_ALLOW="$FR/Library/GPUBundles/nvmtl-allow.txt" PHXBOOT_DR="$FR/Library/Logs/DiagnosticReports" \
-        PHXBOOT_MB="$FR/usr/local/sbin/mesboot" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
-        PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$BIN/phxctl" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
+        PHXBOOT_MB="$FR/usr/local/sbin/mesboot" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_LS="$BIN/lsacl" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
+        PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$BIN/phxctl" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
         bash "$DAEMON" )
 }
 # reboot_world: the state a reboot resets (the WindowServer and kernel state), keeping the fake root (prefs, stash, flags)
@@ -384,6 +414,10 @@ reboot_world(){ rm -f "$ST/killed" "$ST/claimed" "$ST/wspid" "$ST/val.resync" "$
 boot1(){ local l=$LOGF; LOGF=$W/boot1.log; boot; LOGF=$l; reboot_world; }
 go() {   # go <name>
   local name=$1
+  # The scenarios that check the unsafe-install refusal need a fake root owned by root, so a run that is not as root
+  # cannot decide them: they are skipped (and counted), never passed. sudo bash tests/mock/run.sh runs them.
+  if [ "$(id -u)" != 0 ]; then case "$name" in unsafe_*|audit_unsafe_*|acl_*)
+    SKIPN=$((SKIPN+1)); printf 'SKIP  %-26s (the fake root must be root-owned: run as root)\n' "$name"; return 0;; esac; fi
   boot
   local rc=$?
   local ok=1 why=""
@@ -821,11 +855,84 @@ sc_audit_upfail_term(){ world; DESK=0; up_hang_stub; sed -i 's/kill -KILL "\$t"/
 # and with it the revert to GOP (the original cp blocked forever on it)
 sc_audit_dump_fifo(){ world; SIM_CRASH_PER_STEP=1; mkdir -p "$W/dumpsrc"; echo "plugin log" >"$W/dumpsrc/nvmtl-1.log"; mkfifo "$W/dumpsrc/nvmtl-fifo.log"
                         expect_log 'WindowServer crashed/hung'; expect_reboot; expect_cmd 'ls "$W"/hang/phxhang-*/*nvmtl-1.log'; go audit_dump_fifo; }
+# ---- audit F11: ACLs. A macOS ACL can let a user change a root-owned 0755 path, and find -perm does not see it. The
+# entries are served by the lsacl fake (acl.txt). In the checked trees any allow entry is refused (ls does not print the
+# generic rights, so one that lists only reads, or nothing, may still grant write); a directory above them may keep
+# allow entries that list only list / search / attribute rights. The refusal names the entry.
+# acl_add <path> <entry, as Apple ls -le prints it after "N: ">; the path's directory resolved (cd -P), as the daemon lists it
+acl_add(){ local p=$1 d; [ "$p" = / ] || { d=$(cd -P "$(dirname "$p")" && pwd -P) || return 1; p=${d%/}/${p##*/}; }
+           printf '%q\t%s\n' "$p" "$2" >>"$ST/acl.txt"; }
+acl_refused(){ expect_log "refusing: .*$1 \\($2\\) can be changed by a non-root user"; expect_nolog '== bring-up \+ claim =='
+               expect_nolog 'SUCCESS'; expect_no_killall; expect_no_reboot; }   # acl_refused <path regex> <reason regex>
+sc_acl_write(){        world; ALLOWINS=0; acl_add "$FR/gpu/phxctl/navi31_up.sh" 'user:alice allow read,write'
+                       acl_refused '/gpu/phxctl/navi31_up.sh' 'ACL entry 0: user:alice allow read,write'; go acl_write; }
+sc_acl_append(){       world; ALLOWINS=0; mkdir -p "$FR/gpu/fw/navi31"; : >"$FR/gpu/fw/navi31/psp_13_0_0_sos.bin"   # 3 levels down
+                       acl_add "$FR/gpu/fw/navi31/psp_13_0_0_sos.bin" 'group:everyone deny delete'
+                       acl_add "$FR/gpu/fw/navi31/psp_13_0_0_sos.bin" 'user:alice allow read,append'
+                       acl_refused '/gpu/fw/navi31/psp_13_0_0_sos.bin' 'ACL entry 1: user:alice allow read,append'; go acl_append; }
+sc_acl_add_file(){     world; ALLOWINS=0; acl_add "$FR/gpu" 'group:staff allow list,add_file,search'; acl_refused '/gpu' 'ACL entry 0: .*add_file.*'; go acl_add_file; }
+sc_acl_add_subdir(){   world; ALLOWINS=0; acl_add "$FR/gpu/phxctl" 'user:alice inherited allow list,search,add_subdirectory,file_inherit,directory_inherit'
+                       acl_refused '/gpu/phxctl' 'ACL entry 0: user:alice inherited allow .*'; go acl_add_subdir; }
+sc_acl_delete(){       world; ALLOWINS=0; acl_add "$FR/gpu/metaltest" 'user:alice allow read,delete'; acl_refused '/gpu/metaltest' 'ACL entry 0: .*'; go acl_delete; }
+sc_acl_writesecurity(){ world; ALLOWINS=0; acl_add "$FR/gpu/metaltest" 'FFFFEEEE-DDDD-CCCC-BBBB-AAAA000001F5 allow readsecurity,writesecurity'
+                       acl_refused '/gpu/metaltest' 'ACL entry 0: .*'; go acl_writesecurity; }
+sc_acl_chown_mb(){     world; ALLOWINS=0; acl_add "$FR/usr/local/sbin/mesboot" 'group:admin allow execute,chown'
+                       acl_refused '/usr/local/sbin/mesboot' 'ACL entry 0: .*'; go acl_chown_mb; }
+# in the trees, an allow entry that lists only reads, or nothing (generic rights are not printed), is refused too: this
+# one, on a directory, would be fine above the tree
+sc_acl_tree_reads(){   world; ALLOWINS=0; acl_add "$FR/gpu/phxctl" 'user:alice allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit'
+                       acl_refused '/gpu/phxctl' 'ACL entry 0: user:alice allow list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit'; go acl_tree_reads; }
+sc_acl_tree_empty(){   world; ALLOWINS=0; acl_add "$FR/gpu/phxctl" 'group:staff inherited allow '
+                       acl_refused '/gpu/phxctl' 'ACL entry 0: group:staff inherited allow ?'; go acl_tree_empty; }
+# a directory above: an entry with a right that changes what is in it, or one that lists no right
+sc_acl_parent(){       world; ALLOWINS=0; acl_add "$FR" 'user:alice allow list,search,delete_child'; acl_refused '/fr' 'ACL entry 0: .*delete_child'; go acl_parent; }
+sc_acl_parent_mb(){    world; ALLOWINS=0; acl_add "$FR/usr/local/sbin" 'group:admin allow list,add_file,search'
+                       acl_refused '/usr/local/sbin' 'ACL entry 0: .*add_file.*'; go acl_parent_mb; }
+sc_acl_parent_empty(){ world; ALLOWINS=0; acl_add "$FR" 'user:alice allow '; acl_refused '/fr' 'ACL entry 0: user:alice allow ?'; go acl_parent_empty; }
+sc_acl_parent_flags(){ world; ALLOWINS=0; acl_add "$FR" 'user:alice allow file_inherit,directory_inherit'
+                       acl_refused '/fr' 'ACL entry 0: user:alice allow file_inherit,directory_inherit'; go acl_parent_flags; }
+# deny entries (the stock group:everyone deny delete) anywhere, and above the trees allow entries that only list, search
+# or touch attributes, are fine; every entry must have been listed (acl.log), so a check that never looked cannot pass
+sc_acl_tolerated(){    world; ALLOWINS=0
+                       acl_add "$FR/gpu" 'group:everyone deny delete'
+                       acl_add "$FR/gpu/phxctl" 'group:everyone inherited deny add_file,add_subdirectory,delete_child'
+                       acl_add "$FR/gpu/metaltest" 'user:allowed_writer deny write,delete,append,writesecurity,chown'
+                       acl_add "$FR" 'user:alice allow list,search,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit,limit_inherit,only_inherit'
+                       acl_add "$FR" 'group:everyone inherited deny add_file,add_subdirectory,delete_child'
+                       acl_add "$FR/usr/local/sbin" 'group:admin inherited allow search'
+                       expect_nolog 'refusing'; expect_nolog 'WARNING'; expect_log 'SUCCESS'; expect_killall
+                       expect_cmd '[ "$(sort -u "$ST/acl.log" | wc -l)" -eq 6 ]'; go acl_tolerated; }
+# a name with a newline in it: listed whole (a line-by-line reader got "<dir>/" and ".", both clean), shown with a ?
+sc_acl_newline(){      world; ALLOWINS=0; nm=$'\n.'; : >"$FR/gpu/phxctl/$nm"; acl_add "$FR/gpu/phxctl/$nm" 'user:alice allow read,write'
+                       acl_refused '/gpu/phxctl/\?\.' 'ACL entry 0: user:alice allow read,write'; go acl_newline; }
+# the one-ls pass over the tree fails, and no single listing names why: refused all the same
+sc_acl_unnamed(){      world; ALLOWINS=0; SIM_LS_FAIL_BATCH=1
+                       acl_refused '/gpu' 'an allow ACL entry or an ls failure in it that no single listing named'; go acl_unnamed; }
+# a path ls cannot list is not taken as clean
+sc_acl_ls_fails(){     world; ALLOWINS=0; SIM_LS_FAIL="$FR/gpu/phxctl/navi31_up.sh"; acl_refused '/gpu/phxctl/navi31_up.sh' 'ls -led failed'; go acl_ls_fails; }
+sc_acl_parent_ls_fails(){ world; ALLOWINS=0; SIM_LS_FAIL="$FR"; acl_refused '/fr' 'ls -led failed'; go acl_parent_ls_fails; }
+# every checked path: the daemon itself ($0, run from the copy in $SCR), phxctl, a file 4 levels down in $G (the deepest
+# checked), and / (the last directory above every one)
+sc_acl_self(){         world; ALLOWINS=0; acl_add "$DAEMON" 'user:alice allow read,write'
+                       acl_refused '/phxboot-navi31.sh' 'ACL entry 0: user:alice allow read,write'; go acl_self; }
+sc_acl_phxctl(){       world; ALLOWINS=0; acl_add "$BIN/phxctl" 'group:admin allow execute,write'
+                       acl_refused '/bin/phxctl' 'ACL entry 0: group:admin allow execute,write'; go acl_phxctl; }
+sc_acl_depth4(){       world; ALLOWINS=0; mkdir -p "$FR/gpu/vcnup/vcn/fw"; : >"$FR/gpu/vcnup/vcn/fw/x.bin"
+                       acl_add "$FR/gpu/vcnup/vcn/fw/x.bin" 'user:alice allow read,write'
+                       acl_refused '/gpu/vcnup/vcn/fw/x.bin' 'ACL entry 0: user:alice allow read,write'; go acl_depth4; }
+sc_acl_root(){         world; ALLOWINS=0; acl_add / 'group:staff allow list,add_subdirectory,search'
+                       acl_refused '/' 'ACL entry 0: group:staff allow list,add_subdirectory,search'; go acl_root; }
+sc_acl_squat(){        world; DESK=0; SIM_SQUAT=1; AUTOF=1; ALLOWINS=0; acl_add "$FR/gpu" 'user:alice allow list,add_file'
+                       expect_log 'refusing: .*/gpu \(ACL entry 0: user:alice allow list,add_file\) can be changed'; expect_log 'squat boot with an unsafe install: rebooting onto IONDRV'
+                       expect_nvram '-d phxfb-squat'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_reboot; go acl_squat; }
+sc_acl_allowed(){      world; ALLOWINS=1; acl_add "$FR/gpu/phxctl/navi31_up.sh" 'user:alice allow write'
+                       expect_log 'WARNING: .*navi31_up.sh \(ACL entry 0: user:alice allow write\) can be changed by a non-root user'; expect_log 'SUCCESS'; expect_killall; go acl_allowed; }
+ACL="acl_write acl_append acl_add_file acl_add_subdir acl_delete acl_writesecurity acl_chown_mb acl_tree_reads acl_tree_empty acl_parent acl_parent_mb acl_parent_empty acl_parent_flags acl_tolerated acl_newline acl_unnamed acl_ls_fails acl_parent_ls_fails acl_self acl_phxctl acl_depth4 acl_root acl_squat acl_allowed"
 AUDIT="audit_dump_fifo audit_upfail_term audit_cg_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create"
-ALL="unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT"
+ALL="unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
 make_fakes; make_world_tpl
 TORUN="${*:-$ALL}"
-echo "== phxboot mock harness :: daemon=$DAEMON"
+echo "== phxboot mock harness :: daemon=$DAEMON_SRC (run from a copy in the scratch dir)"
 echo "== scratch=$SCR"
 # PAR=<n> (default 2): the scenarios split round-robin over n background shards (each scenario a fresh world, as serial);
 # each scenario's lines go to its own file, printed in scenario order once all are done. PAR=1 = the plain serial loop.
@@ -835,14 +942,15 @@ if [ "$PAR" -gt 1 ]; then
     ( i=0; for s in $TORUN; do i=$((i+1)); [ $(( (i-1) % PAR )) = $k ] && sc_"$s" >"$SCR/par.$i" 2>&1; done; echo "$KEEP" >"$SCR/par.keep.$k" ) &
     k=$((k+1)); done; wait
   i=0; for s in $TORUN; do i=$((i+1)); cat "$SCR/par.$i"
-    case "$(grep -E '^(PASS|FAIL)  ' "$SCR/par.$i" | head -1)" in PASS*) PASSN=$((PASSN+1));; FAIL*) FAILN=$((FAILN+1)); FAILED="$FAILED $s";;
+    case "$(grep -E '^(PASS|FAIL|SKIP)  ' "$SCR/par.$i" | head -1)" in PASS*) PASSN=$((PASSN+1));; FAIL*) FAILN=$((FAILN+1)); FAILED="$FAILED $s";;
+      SKIP*) SKIPN=$((SKIPN+1));;
       *) FAILN=$((FAILN+1)); FAILED="$FAILED $s"; echo "FAIL  $s (no result line)"; KEEP=1;; esac; done
   grep -qx 1 "$SCR"/par.keep.* 2>/dev/null && KEEP=1; rm -f "$SCR"/par.*
 else
   for s in $TORUN; do sc_"$s"; done
 fi
 echo "-----------------------------------------------------------"
-echo "RESULT: $PASSN passed, $FAILN failed${FAILED:+ (failed:$FAILED)}"
-[ $FAILN = 0 ] && echo "ALL GREEN — daemon logic verified without a single reboot." || true
+echo "RESULT: $PASSN passed, $FAILN failed${FAILED:+ (failed:$FAILED)}$([ $SKIPN = 0 ] || echo ", $SKIPN skipped (not root: sudo runs them)")"
+[ $FAILN = 0 ] && [ $SKIPN = 0 ] && echo "ALL GREEN — daemon logic verified without a single reboot." || true
 [ $KEEP = 1 ] && echo "(work dirs kept under $SCR)" || rm -rf "$SCR"
 exit $([ $FAILN = 0 ] && echo 0 || echo 1)
