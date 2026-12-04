@@ -16,12 +16,12 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | Check | Result |
 |---|---|
 | `kcheck.sh` (with and without `-DPHX_VKBD`) | 6/6 units ok, 0 warnings |
-| `SUITE=run.sh mock.sh` | 169/169 |
+| `SUITE=run.sh mock.sh` | 205/205 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
 | `SUITE=b15test.sh` | 159/159 |
 | `SUITE=m7test.sh` | 62/62 |
 | `SUITE=dettest.sh` | 11/11 |
 | `SUITE=wm144_guard_test.sh` | 16/16 |
-| `SUITE=unsafe_mut.sh` | 7/7 caught |
+| `SUITE=unsafe_mut.sh` | 35/35 caught, and `acl_test.sh` (which it runs) 421/421 |
 | `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` mutations | all caught |
 | `bootrate_mut.sh` | 52/56: the same 4 `p0pf` misses as upstream (they need a register dump of the target) |
 | `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |

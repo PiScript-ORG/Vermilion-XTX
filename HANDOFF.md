@@ -28,8 +28,8 @@ could not check is marked as such. Please keep that discipline. The owner explic
 5. **Nothing has run on hardware.** The kexts were compiled for the macOS kext target but never linked (no `ld64`
    in the sandbox). No `.kext` binaries exist anywhere: build them on a Mac (the hackintosh itself works).
 6. **Verified so far:** both kexts compile clean (0 warnings). All upstream mock suites pass on the changed scripts
-   (run.sh 169/169, b15test 159/159, m7test 62/62, dettest 11/11, wm144 16/16, every mutation runner as upstream). There
-   are new tests for the new code (unsafe_mut 7/7, alltest 11/11). Patch 0018 applies with `git am`. The host suites
+   (run.sh 205/205 as root, b15test 159/159, m7test 62/62, dettest 11/11, wm144 16/16, every mutation runner as
+   upstream). There are new tests for the new code (unsafe_mut 35/35, acl_test 421/421, alltest 11/11). Patch 0018 applies with `git am`. The host suites
    of the kernel's recovery and fault code pass before and after the audit fixes (recover_test 47/47, faultdef_test
    18/18, with ASan/UBSan).
 7. **Two audit subagents** reviewed the code, and both are done. Kernel: 19 findings, the critical and high ones
@@ -379,6 +379,62 @@ Four commits after `docs/audit: boot path, userspace and Mesa audit`:
 - **Behaviour change to know:** a reboot or shutdown during the first minute or two of a boot (from the bring-up to
   `NMXAccel up`) now leaves the kill switch on. Remove `/Library/Vermilion/phxboot-off` to try again.
 
+### 5.10 Audit F11: ACLs in the unsafe-install check
+
+- **Problem:** a macOS ACL can give a user write access to a root-owned 0755 file or directory, and `find -perm` does
+  not see ACLs. Putting one there takes root (or a right an ACL already gives), so this was an admin-misconfiguration
+  gap like F2's links.
+- **Change** (`unsafe_install` in `phxboot-navi31.sh`, comment above `LSACL=`):
+  - **The checked paths and the trees below them** (`$0`, `$G` to depth 4, `$MB`, `$PHXCTL`): any `allow` entry is
+    refused, whatever it lists. `ls -le` prints no name for the generic rights (GENERIC_ALL / GENERIC_WRITE grant
+    write) or SYNCHRONIZE (file_cmds `ls/print.c` printacl), so an entry can grant write while it lists nothing, or
+    only read rights. INSTALL.md 6 now installs with `chmod -R -N`, so a clean install has none.
+  - **Every directory above them, up to `/`:** an `allow` entry is refused unless it lists at least one right and only
+    `list`, `search`, `readattr`, `writeattr`, `readextattr`, `writeextattr`, `readsecurity` (inheritance flags
+    aside). Generic rights next to those are not seen there; putting any entry on a root-owned directory takes root,
+    or a right this refuses.
+  - `deny` entries (the stock `group:everyone deny delete`) are fine everywhere. No sticky exception: `add_file` on a
+    sticky directory still lets a user add a file there.
+  - A path `ls -led` fails on is refused. An ACL that ls cannot read prints as none with exit 0 (file_cmds `ls.c`);
+    the check cannot tell that from no ACL (documented, not claimed).
+  - The refusal names the entry: `refusing: <path> (ACL entry 0: user:alice allow write) can be changed by a non-root
+    user ...`, or `<path> (ls -led failed)`.
+  - One `ls -led` per tree. Only when it shows an `allow` entry (or fails) is each path listed alone, NUL-separated so
+    a newline in a name cannot split it, to name the first. If no single listing names one, the tree is refused anyway.
+  - `acl_selftest` runs the patterns on known lines first. A grep that cannot compile them exits 2, which reads as "no
+    entry" and would pass everything; the install is refused instead.
+  - `PHXBOOT_LS` (default `/bin/ls`) exists for the mock only.
+- **Tests:**
+  - `docs/audit/hosttests/acl_test.sh` (new): 421 checks of `acl_bad` and the patterns, extracted from the daemon (not
+    copied), on lines in Apple's exact format. It covers every right in table order on files and directories, in both
+    modes; deny and unknown entries; bare-UUID principals; empty lists and flags only; a file name that looks like an
+    entry; ls failures; newlines in names; and the self-test.
+  - run.sh: 24 `acl_*` scenarios. They cover every checked path (the daemon itself, phxctl, mesboot, depth 4, `/`),
+    tolerated entries (each must have been listed, so a check that never looked fails), ls failures in a tree, above
+    it and in the batch listing, the squat-boot reboot, and the override.
+  - unsafe_mut.sh: 35 mutations, all caught (26 for F11). It also runs acl_test.sh and checks the `/bin/ls` default.
+- **Harness changes in run.sh:**
+  - The daemon runs from a copy in the scratch dir. Its own file is a checked path, so a checkout owned by the user
+    made every refusal scenario name it instead (on the owner's Mac, every one failed).
+  - `acl_add` resolves the path the way the daemon does (`cd -P`).
+  - Not as root, the `unsafe_*`, `audit_unsafe_*` and `acl_*` scenarios print `SKIP` and are counted in the RESULT
+    line, since the fake root must be root-owned. unsafe_mut.sh refuses to run.
+- **Reviewed:** four reviewers (bypass, false refusal, shell, tests), then adversarial verification of their
+  findings. Fixed as a result:
+  - generic rights: an earlier deny-list version passed `allow ` with nothing listed;
+  - the refusal reason;
+  - the slow path splitting names at newlines;
+  - grep failing open;
+  - INSTALL.md's advice to `chmod` the sealed `/`;
+  - Apple `wc -l` padding;
+  - five test gaps: `$0`, phxctl, `/`, depth 4, and a parent ls cannot list.
+  The pre-existing findings it raised are in 13.1.
+- **Not verified (needs macOS):**
+  - real `ls -led` output on Tahoe 26.7.1 (the format comes from file_cmds source);
+  - BSD grep, awk and tr on these patterns (the self-test catches a grep that cannot compile them);
+  - the stock ACLs on `/Library` and `/`. An `allow` entry there outside the list would be refused at every boot.
+    INSTALL.md 6 says to check `ls -led / /Library` before the first boot.
+
 ---
 
 ## 6. XT vs XTX: everything known
@@ -489,12 +545,13 @@ git clone --depth 1 https://github.com/acidanthera/MacKernelSDK deps/MacKernelSD
 # compile both kexts for x86_64-apple-macos11 (EXTRA=-DPHX_VKBD for the keyboard build): expect 6 x ok, warnings=0
 bash tools/dev/linux-check/kcheck.sh
 # the boot daemon / scripts suites (always through this wrapper on Linux)
-SUITE=run.sh bash tools/dev/linux-check/mock.sh                  # 169/169
+SUITE=run.sh bash tools/dev/linux-check/mock.sh                  # 205/205 (as root: otherwise unsafe_* / acl_* SKIP)
 SUITE=b15test.sh bash tools/dev/linux-check/mock.sh              # 159/159
 SUITE=m7test.sh bash tools/dev/linux-check/mock.sh               # 62/62
 SUITE=dettest.sh bash tools/dev/linux-check/mock.sh              # 11/11
 SUITE=wm144_guard_test.sh bash tools/dev/linux-check/mock.sh     # 16/16
-SUITE=unsafe_mut.sh bash tools/dev/linux-check/mock.sh           # 7/7 caught
+SUITE=unsafe_mut.sh bash tools/dev/linux-check/mock.sh           # 35/35 caught (as root; runs acl_test.sh first)
+bash docs/audit/hosttests/acl_test.sh                            # 421/421: the F11 ACL patterns, entry by entry
 # scripts/build/all.sh scenarios
 bash tools/dev/linux-check/alltest.sh                            # 11/11
 ```
@@ -506,7 +563,9 @@ bash tools/dev/linux-check/alltest.sh                            # 11/11
   `phxctl_serve_test.sh` were not run.
 - The K-04 race model: `g++ -O2 -o /tmp/fuzz docs/audit/repro/retired_fix_fuzz.cpp && /tmp/fuzz`.
 - `run.sh` has one known **timing flake** under load: `hp0_fail` failed once in a parallel full run and passed 3/3
-  alone and in the next full run.
+  alone and in the next full run. It did again in the F11 run at `PAR=6` (204/205), and passed 3/3 alone.
+- `run.sh` runs the daemon from a copy in its scratch dir (F11, 5.10): the daemon checks its own file, so a
+  checkout owned by the user no longer decides the refusal scenarios.
 - **Mesa darwin files** can be rebuilt without Mesa's source: `git init`, then for each patch `git apply
   --include='src/amd/common/darwin/*' --include='include/darwin/*' --include='src/amd/vulkan/winsys/amdgpu/radv_darwin_*'`.
   Those files are created by the series, so this yields their final contents. The session did this in
@@ -600,7 +659,7 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
 | F8 | low | fixed | `uclk.sh pin` took any number (99999 pinned an FCLK minimum; 0456 was octal) |
 | F9 | low | fixed | `gfx_cg.sh` could leave the RLC in safe mode, and clobber CP_INT_CNTL |
 | F10 | low | fixed | the 0018 revision cache was unsynchronised; XTX.md's "84 of 96 CUs" was wrong |
-| F11 | low (plausible) | open | macOS ACLs are not part of the unsafe-install check |
+| F11 | low (plausible) | fixed (5.10) | macOS ACLs were not part of the unsafe-install check |
 
 - **Verified correct, with no finding:**
   - mesboot's aperture, bit-identical to Linux for XT and XTX;
@@ -618,9 +677,21 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
 
 ## 13. Open work, in priority order
 
-1. **Audit leftovers:** F11 (refuse any path whose `ls -led` shows an ACL entry granting write, append, add_file,
-   add_subdirectory, delete_child or writesecurity, tolerating the stock `group:everyone deny delete` entries). The
-   same discipline as before applies to anything new: reproduce, review against the code, apply, re-run section 10's
+1. **Audit leftovers:** F11 is fixed (5.10). Its review raised older issues outside F11, all low:
+   - An absent `$MB` / `$PHXCTL` skips that path's whole check, the directories above it included, so in a
+     user-writable `PHX_SBIN` the binary can be planted after the check. This needs a hand-edited plist: the template
+     puts `PHX_SBIN` inside the root-owned `PHX_ROOT`. Reproduced.
+   - Root writes fixed names in `/tmp` that a user can plant as symbolic links. Reproduced:
+     - `p0prefetch.sh`'s lock truncates the link's target;
+     - the daemon's `wsp_restore` `.done` list deletes the paths listed in it;
+     - the `disp_ovr` log has an rm/open race.
+     On the owner's hardware only `disp_ovr` is reachable, and only with its opt-in flag, user code running before
+     login, and a won race.
+   - A symbolic link in the logical `PHX_ROOT` / `PHX_SBIN` path is resolved for the check and followed again at use.
+     Not yet verified.
+   - The kext the daemon loads (`$ACCEL`) is outside the check. Not yet verified.
+
+   The same discipline applies to anything new: reproduce, review against the code, apply, re-run section 10's
    checks, one finding group per commit with the evidence.
 2. **The owner's hardware bring-up** (section 14). Support them through it and collect logs.
 3. **The open kernel findings** (12.1), most valuable first:
@@ -766,3 +837,8 @@ What failure looks like and where to look:
   0018 was regenerated and checked against the reconstruction. Every suite was re-run.
 - The owner asked for everything on `main`. `main` was fast-forwarded to the branch (it already contained the
   owner's `a4bba0b`), and `xtx-hardened` was deleted on GitHub.
+- Later session, branch `claude/confident-davinci-rl0b0z`: 13.4 (TMR size from LOAD_TOC) and 13.6 (the Linux diag
+  script) were committed. Then F11 (5.10): reviewed by four reviewers with adversarial verification, then the tests
+  reviewer's gaps were closed. run.sh 204/205 at `PAR=6` (the `hp0_fail` flake, 3/3 alone), unsafe_mut 35/35,
+  acl_test 421/421, and upfail, b21guard, bootflags, wsprefs and hotplug0 mutations all still caught through the
+  changed harness.

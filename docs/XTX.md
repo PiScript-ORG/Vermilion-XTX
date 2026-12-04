@@ -81,14 +81,14 @@ All of this ran on Linux. No Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 181/181 (166 upstream + 3 new `unsafe_*` + 12 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump) |
+  | `run.sh` | 205/205 (166 upstream + 3 new `unsafe_*` + 12 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump; + 24 `acl_*`: ACLs, audit F11) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 62/62 |
   | `dettest.sh` | 11/11 |
   | `wm144_guard_test.sh` | 16/16 |
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
-  | New `unsafe_mut.sh` | 9/9 |
+  | New `unsafe_mut.sh` | 35/35 (and `docs/audit/hosttests/acl_test.sh` 421/421) |
   | New `upfail_mut.sh` (the bring-up mark) | 6/6 |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against

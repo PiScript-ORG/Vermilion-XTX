@@ -2,7 +2,7 @@
 > against branch `xtx-hardened` at `446a8ff` (before its rebase onto PiScript-ORG `main`; the scripts are identical).
 > Paths under `/home/claude/audit/` were that sandbox's: the host tests are in `docs/audit/hosttests/` here (run
 > them from anywhere; they read this checkout). Every finding's fix is in the commits that follow this report on
-> `main`, F11 aside (a recommendation). One change on top of the patch: the hang dump searches `/private/tmp`, not
+> `main`, F11 aside (a recommendation here; fixed later in its own commit, HANDOFF.md 5.10). One change on top of the patch: the hang dump searches `/private/tmp`, not
 > `/tmp`, which is a symbolic link on macOS that `find` does not descend into.
 
 # Vermilion XTX fork: boot-time bring-up and user-space audit
@@ -390,6 +390,14 @@ macOS ACLs can give a user write access to a root-owned 0755 file or directory (
 patch (a reliable check needs `ls -led` parsing that tolerates the stock `group:everyone deny delete` entries);
 recommendation: refuse any path whose `ls -led` shows an `allow` entry granting `write`, `append`, `add_file`,
 `add_subdirectory`, `delete_child` or `writesecurity` to anyone.
+
+> **Fixed later (HANDOFF.md 5.10), stricter than this recommendation.** A deny-list of right names is not enough:
+> `ls -le` prints no name for the generic rights (GENERIC_ALL / GENERIC_WRITE grant write) or SYNCHRONIZE, so an
+> entry can grant write while it lists nothing, or only read rights. In the checked trees any `allow` entry is
+> refused. In the directories above them, an `allow` entry is refused unless it lists only `list`, `search`,
+> `readattr`, `writeattr`, `readextattr`, `writeextattr` or `readsecurity`. Deny entries are fine everywhere, and a
+> path `ls` fails on is refused. Tests: `hosttests/acl_test.sh` (421 checks), run.sh `acl_*` (24 scenarios),
+> unsafe_mut.sh (35 mutations).
 
 ---
 
