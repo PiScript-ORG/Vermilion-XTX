@@ -17,7 +17,7 @@ DAEMON=${DAEMON:-$HERE/../../tools/phxctl/phxboot-navi31.sh}
 SCR=${SCR:-$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/phxboot-mock.XXXXXX")}
 # Never run without a scratch dir: with SCR empty, BIN would be /bin and the fakes below (sleep, sync, who, pgrep,
 # killall, ...) would overwrite the real tools there (a fake sleep that calls /bin/sleep is then a fork bomb).
-[ -n "$SCR" ] && [ -d "$SCR" ] && [ "$SCR" != / ] || { echo "run.sh: no scratch directory (mktemp failed): refusing to run" >&2; exit 1; }
+[ -n "$SCR" ] && [ "$SCR" != / ] && mkdir -p "$SCR" && [ -d "$SCR" ] || { echo "run.sh: no scratch directory (mktemp failed): refusing to run" >&2; exit 1; }
 BIN=$SCR/bin
 KEEP=0; [ "${1:-}" = "-k" ] && { KEEP=1; shift; }
 PASSN=0; FAILN=0; FAILED=""
