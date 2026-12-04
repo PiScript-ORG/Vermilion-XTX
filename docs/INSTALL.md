@@ -98,12 +98,13 @@ Build every component as described in [BUILD.md](BUILD.md). The outputs land in 
 | `libnvmtl_translate.dylib` (shader translator, LGPL-3.0-or-later, [src/translator](../src/translator/README.md)) | `scripts/build/translator.sh` | next to `NVMTLDriver` (section 5) |
 | `libvulkan_radeon.dylib` (RADV) | `scripts/build/radv.sh apply`, then `scripts/build/radv.sh` | `/Library/GPUBundles/nvmtl` (section 5) |
 | `libphxdec_hevc.dylib`, `libavcodec_phx.61.dylib`, `libavutil_phx.59.dylib` (optional video decode) | `scripts/build/phxdec.sh` | next to `NVMTLDriver` (section 5.5) |
-| `phxctl`, `mesboot` | `scripts/build/tools.sh` | `/usr/local/sbin` and `~/gpu` (section 6) |
-| `metaltest` (Metal-device probe) | `scripts/build/metaltest.sh` | `~/gpu` (section 6) |
+| `phxctl`, `mesboot` | `scripts/build/tools.sh` | `/Library/Vermilion/sbin` and `/Library/Vermilion` (section 6) |
+| `metaltest` (Metal-device probe) | `scripts/build/metaltest.sh` | `/Library/Vermilion` (section 6) |
 
 The bring-up loads AMD microcode that this repository does not ship ([FIRMWARE.md](FIRMWARE.md)). Download it as the
-desktop user (it goes to `~/gpu/fw/navi31`, where the boot scripts read it, and every file is checked against
-`tools/firmware/fw.lock`):
+desktop user (it goes to `~/gpu/fw/navi31`, and every file is checked against `tools/firmware/fw.lock`; section 6
+copies it into the root-owned `/Library/Vermilion/fw/navi31`, where the boot scripts read it). The RX 7900 XTX loads
+the same files as the XT (Linux amdgpu picks no XTX-specific microcode: [XTX.md](XTX.md)):
 
 ```sh
 tools/firmware/fetch_firmware.sh
@@ -308,63 +309,74 @@ originals are kept in `/Library/GPUBundles-backup`; the script is idempotent and
 end. Run it as root after the plugin is installed. The reference machine's documented install paths are the
 `/Library/GPUBundles` ones; whether it runs relocated, and whether Navi 31 needs this, is not recorded (unverified).
 
-## 6. The tools directory `~/gpu`
+## 6. The tools directory `/Library/Vermilion` (root-owned)
 
-The boot daemon and its scripts live in `~/gpu` of the desktop user (the account that logs in at the console). The
-LaunchDaemon passes that user's short name as `PHX_USER`; the daemon reads the user's home with `dscl` and exports it
-as `HOME` for every script it runs, so `~` in the scripts is that user's home. Create the layout as that user:
+This fork installs the boot daemon, its scripts and tools into a root-owned directory, `/Library/Vermilion`
+(`PHX_ROOT`), and `phxctl` / `mesboot` into `/Library/Vermilion/sbin` (`PHX_SBIN`). Upstream kept them in `~/gpu` of
+the desktop user, where anything running as that user could change what root runs at the next boot, and in
+`/usr/local/sbin`, which Homebrew on Intel Macs makes writable by the user. The daemon now checks this at every boot:
+if a non-root user can change anything it runs (this directory, `PHX_SBIN`, the daemon script, or a directory above
+one), it logs `refusing: <path> can be changed by a non-root user` and behaves as if the kill switch were set (no
+bring-up; a squat boot reboots onto the firmware framebuffer). `PHXBOOT_ALLOW_INSECURE=1` in the LaunchDaemon's
+`EnvironmentVariables` turns the check off (it then logs a `WARNING` line instead); don't, unless you know why.
+
+The LaunchDaemon passes `PHX_ROOT`, `PHX_SBIN` and the desktop user's short name `PHX_USER` (section 7.1); the
+daemon exports `PHX_ROOT` and `PHX_SBIN` to every script it runs. Without them the scripts fall back to the upstream
+paths (`~/gpu`, `/usr/local/sbin`), so the upstream layout still works with `PHXBOOT_ALLOW_INSECURE=1`.
+
+Install, from the checkout (the firmware of section 2 is in `~/gpu/fw/navi31` until you copy it here):
 
 ```sh
-mkdir -p ~/gpu/phxctl ~/gpu/vcnup/vcn
-cp tools/phxctl/phxboot-navi31.sh ~/gpu/
-cp tools/phxctl/navi31_up.sh tools/phxctl/bringup_navi31.sh ~/gpu/phxctl/
-cp tools/phxctl/gfx_cg.sh tools/phxctl/sdma_idle.sh tools/phxctl/uclk.sh tools/phxctl/smumetrics.py tools/phxctl/ptwalk.sh ~/gpu/
-cp tools/phxctl/m7_boot.sh tools/phxctl/m7_phase.sh tools/phxctl/dispovr.sh ~/gpu/
-cp tools/phxctl/b15_boot.sh tools/phxctl/wm144.sh tools/phxctl/det.sh tools/phxctl/dalwm.sh tools/phxctl/dal.sh tools/phxctl/hubp_dlg.sh tools/phxctl/p0prefetch.sh ~/gpu/
+V=/Library/Vermilion
+sudo mkdir -p $V/phxctl $V/vcnup/vcn $V/sbin $V/fw
+sudo cp tools/phxctl/phxboot-navi31.sh $V/
+sudo cp tools/phxctl/navi31_up.sh tools/phxctl/bringup_navi31.sh $V/phxctl/
+sudo cp tools/phxctl/gfx_cg.sh tools/phxctl/sdma_idle.sh tools/phxctl/uclk.sh tools/phxctl/smumetrics.py tools/phxctl/ptwalk.sh $V/
+sudo cp tools/phxctl/m7_boot.sh tools/phxctl/m7_phase.sh tools/phxctl/dispovr.sh $V/
+sudo cp tools/phxctl/b15_boot.sh tools/phxctl/wm144.sh tools/phxctl/det.sh tools/phxctl/dalwm.sh tools/phxctl/dal.sh tools/phxctl/hubp_dlg.sh tools/phxctl/p0prefetch.sh $V/
 python3 tools/phxctl/vcn_m1_gen.py
-cp tools/phxctl/vcn_up.sh ~/gpu/vcnup/
-cp tools/phxctl/vcn/vcn0_area.bin tools/phxctl/vcn/vcn0_ram.bin tools/phxctl/vcn/vcn0_layout.sh ~/gpu/vcnup/vcn/
-chmod +x ~/gpu/vcnup/vcn_up.sh
-cp build/phxctl ~/gpu/phxctl.bin
-cp build/metaltest ~/gpu/metaltest
-sudo mkdir -p /usr/local/sbin
-sudo cp build/phxctl /usr/local/sbin/phxctl
-sudo cp build/mesboot /usr/local/sbin/mesboot
-sudo chown root:wheel /usr/local/sbin/phxctl /usr/local/sbin/mesboot
+sudo cp tools/phxctl/vcn_up.sh $V/vcnup/
+sudo cp tools/phxctl/vcn/vcn0_area.bin tools/phxctl/vcn/vcn0_ram.bin tools/phxctl/vcn/vcn0_layout.sh $V/vcnup/vcn/
+sudo cp build/phxctl $V/phxctl.bin
+sudo cp build/metaltest $V/metaltest
+sudo cp build/phxctl build/mesboot $V/sbin/
+sudo cp -R ~/gpu/fw/navi31 $V/fw/
+sudo chown -R root:wheel $V
+sudo chmod -R go-w $V
+sudo chmod 755 $V/vcnup/vcn_up.sh $V/phxboot-navi31.sh
 ```
 
 `vcn_m1_gen.py` writes the VCN data files into `tools/phxctl/vcn/`; `vcn_up.sh` checks their md5s before it runs.
+Anything you add later (flags, a rebuilt binary) goes in with `sudo` too, so it stays root-owned.
 
-| Path | Used by |
+| Path (`V=/Library/Vermilion`) | Used by |
 |---|---|
-| `~/gpu/phxboot-navi31.sh` | the LaunchDaemon |
-| `~/gpu/phxctl/navi31_up.sh`, `~/gpu/phxctl/bringup_navi31.sh` | the bring-up (`navi31_up.sh` changes into `~/gpu/phxctl` and runs `bringup_navi31.sh` from there) |
-| `~/gpu/fw/navi31/` | `bringup_navi31.sh`, `vcn_up.sh` (section 2) |
-| `/usr/local/sbin/phxctl` | the daemon, `bringup_navi31.sh`, `ptwalk.sh` (a root-owned copy) |
-| `/usr/local/sbin/mesboot` | `navi31_up.sh` (GART, MES, KIQ, queues), `vcn_up.sh` |
-| `~/gpu/phxctl.bin` | `gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh`, `b15_boot.sh` and its helpers, `m7_boot.sh`, `vcn_up.sh` |
-| `~/gpu/gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh` (+ `smumetrics.py` for `uclk.sh show`), `ptwalk.sh` | the daemon's clock gating, SDMA idle, memory clock pin and hang dump |
-| `~/gpu/m7_boot.sh`, `m7_phase.sh` | the second monitor at boot (`m7_boot.sh` finds `phxctl.bin` and `m7_phase.sh` next to itself) |
-| `~/gpu/b15_boot.sh`, `wm144.sh`, `det.sh`, `dalwm.sh`, `dal.sh`, `hubp_dlg.sh`, `uclk.sh`, `p0prefetch.sh` | the display power recipe; `b15_boot.sh` refuses to run when one of the first six is missing |
-| `~/gpu/dispovr.sh` | the display overrides before the WindowServer restart |
-| `~/gpu/vcnup/vcn_up.sh` (executable) + `vcnup/vcn/` | the VCN bring-up |
-| `~/gpu/metaltest` | the Metal-device probe (below) |
-| `~/gpu/cgmode`, `~/gpu/cdpref` | optional helpers, not in this repository; when missing, `b15_boot.sh` and the gamma step log it and go on |
+| `$V/phxboot-navi31.sh` | the LaunchDaemon |
+| `$V/phxctl/navi31_up.sh`, `$V/phxctl/bringup_navi31.sh` | the bring-up (`navi31_up.sh` changes into `$V/phxctl` and runs `bringup_navi31.sh` from there) |
+| `$V/fw/navi31/` | `bringup_navi31.sh`, `vcn_up.sh` (section 2) |
+| `$V/sbin/phxctl` | the daemon, `bringup_navi31.sh`, `ptwalk.sh` |
+| `$V/sbin/mesboot` | `navi31_up.sh` (GART, MES, KIQ, queues), `vcn_up.sh` |
+| `$V/phxctl.bin` | `gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh`, `b15_boot.sh` and its helpers, `m7_boot.sh`, `vcn_up.sh` |
+| `$V/gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh` (+ `smumetrics.py` for `uclk.sh show`), `ptwalk.sh` | the daemon's clock gating, SDMA idle, memory clock pin and hang dump |
+| `$V/m7_boot.sh`, `m7_phase.sh` | the second monitor at boot (`m7_boot.sh` finds `phxctl.bin` and `m7_phase.sh` next to itself) |
+| `$V/b15_boot.sh`, `wm144.sh`, `det.sh`, `dalwm.sh`, `dal.sh`, `hubp_dlg.sh`, `uclk.sh`, `p0prefetch.sh` | the display power recipe; `b15_boot.sh` refuses to run when one of the first six is missing |
+| `$V/dispovr.sh` | the display overrides before the WindowServer restart |
+| `$V/vcnup/vcn_up.sh` (executable) + `vcnup/vcn/` | the VCN bring-up |
+| `$V/metaltest` | the Metal-device probe (below) |
+| `$V/cgmode`, `$V/cdpref` | optional helpers, not in this repository; when missing, `b15_boot.sh` and the gamma step log it and go on |
 
-The daemon runs as root and starts these scripts from a directory the desktop user can write. Anything running as
-that user can therefore change what root runs at the next boot. Keep that in mind on a machine other people use
-(unverified: making `~/gpu` root-owned has not been tested with the scripts that write state files there, such as
-`~/gpu/hubp_dlg.saved` and `~/gpu/phxboot-rate-last`).
+The daemon (root) writes its state files here too (`hubp_dlg.saved`, `phxboot-rate-last`, `phxboot-b21guard.orig`,
+...). Running a helper script by hand: `sudo PHX_ROOT=/Library/Vermilion PHX_SBIN=/Library/Vermilion/sbin <script>`.
 
 ### `metaltest`
 
-The daemon decides whether the Metal device is live by running `~/gpu/metaltest`, built from
+The daemon decides whether the Metal device is live by running `/Library/Vermilion/metaltest`, built from
 [`tools/metaltest/metaltest.m`](../tools/metaltest/metaltest.m) by `scripts/build/metaltest.sh` (the same source the
 reference machine runs). It prints `Metal devices: <n>` and the device names, then compiles and runs a small compute
 kernel on the GPU and prints `COMPUTE RESULT: 4096/4096 correct` when every value is right (exit code 0; the source
 lists the other exit codes). How the daemon uses it:
 
-- It is run as the desktop user (`sudo -u <user> ~/gpu/metaltest`), up to 40 times, one second apart, after `NMXAccel`
+- It is run as the desktop user (`sudo -u <user> /Library/Vermilion/metaltest`), up to 40 times, one second apart, after `NMXAccel`
   is up and `PhxAMDFB` holds the panel.
 - Its stdout and stderr are merged; the daemon looks for the text `Metal devices: 1`. Any run whose output contains it
   counts as "the Metal device is ready". No such line after 40 tries fails the desktop attempt (fallback to the firmware
@@ -380,11 +392,12 @@ The daemon only looks for the `Metal devices: 1` line; the compute check is for 
 
 ### 7.1 Install the LaunchDaemon
 
-`~/gpu/phxboot-navi31.sh` was copied in section 6. Render the LaunchDaemon from the template, as the desktop user,
-replacing `@PHX_ROOT@` with the absolute path of `~/gpu` and `@PHX_USER@` with your short name:
+`/Library/Vermilion/phxboot-navi31.sh` was copied in section 6. Render the LaunchDaemon from the template, as the
+desktop user, replacing `@PHX_ROOT@` with `/Library/Vermilion` and `@PHX_USER@` with your short name (the template
+also sets `PHX_ROOT` and `PHX_SBIN` from it):
 
 ```sh
-sed -e "s|@PHX_ROOT@|$HOME/gpu|g" -e "s|@PHX_USER@|$(id -un)|g" tools/phxctl/local.phxboot.plist.in | sudo tee /Library/LaunchDaemons/local.phxboot.plist >/dev/null
+sed -e "s|@PHX_ROOT@|/Library/Vermilion|g" -e "s|@PHX_USER@|$(id -un)|g" tools/phxctl/local.phxboot.plist.in | sudo tee /Library/LaunchDaemons/local.phxboot.plist >/dev/null
 sudo chown root:wheel /Library/LaunchDaemons/local.phxboot.plist
 sudo chmod 644 /Library/LaunchDaemons/local.phxboot.plist
 plutil -lint /Library/LaunchDaemons/local.phxboot.plist
@@ -409,14 +422,14 @@ firmware, and loading it again into a running SMU is something the Linux driver 
 1. Waits up to 60 s to see whether this is a **squat boot**: when the one-shot NVRAM variable `phxfb-squat` is set,
    `VermilionBoot`'s `PhxFBSquatter` takes the IOFramebuffer category, so the firmware console never starts and the
    screen stays dark until the daemon arms the display. Otherwise the firmware framebuffer (GOP) drives the screen.
-2. Stops if the kill switch `~/gpu/phxboot-off` exists (a squat boot first reboots onto the firmware framebuffer).
+2. Stops if the kill switch `/Library/Vermilion/phxboot-off` exists (a squat boot first reboots onto the firmware framebuffer).
 3. Stops if the in-progress mark `/var/db/phxboot.pending` exists, i.e. the previous desktop attempt never finished:
    it creates the kill switch, clears the one-shots and stays on the firmware framebuffer (rebooting first on a squat
    boot).
-4. A **desktop-arm boot** is a squat boot or one with `~/gpu/phxboot-desktop`. On it, the daemon sets `phxfb-boot`
+4. A **desktop-arm boot** is a squat boot or one with `/Library/Vermilion/phxboot-desktop`. On it, the daemon sets `phxfb-boot`
    (read once by `PhxAMDFB`).
 5. Waits for `phx-build` in ioreg, loads `VermilionAccel.kext` with `kmutil load -p` if the AuxKC did not, and runs the
-   bring-up (`~/gpu/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES, KIQ, compute and gfx queues; it arms a 3-minute
+   bring-up (`/Library/Vermilion/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES, KIQ, compute and gfx queues; it arms a 3-minute
    reboot in case the PSP hangs and cancels it at the end). Then SDMA idle, clock gating and the memory clock pin, each
    behind its flag, and `mesboot claim`.
 6. Without a desktop arm: writes an allow list that gives every app Metal (WindowServer stays on the firmware
@@ -425,7 +438,7 @@ firmware, and loading it again into a running SMU is something the Linux driver 
    a user is logged in, arms the display pipe and `PhxAGDC`, lights the second monitor (flag), restarts WindowServer
    **once** so it enumerates the Metal device, then watches 120 s for WindowServer crashes. Three crashes (or no
    WindowServer) = revert: the next boot is on the firmware framebuffer. Success logs `SUCCESS`, removes the mark,
-   re-arms `phxfb-squat` for the next boot when `~/gpu/phxboot-auto` exists, and logs `done`.
+   re-arms `phxfb-squat` for the next boot when `/Library/Vermilion/phxboot-auto` exists, and logs `done`.
 8. After `done`: VCN, the late clock gating / memory clock calls, hot-plug, gamma, the DP stream watcher and the
    display power recipe, each behind its flag, then a watch that reverts to the firmware framebuffer after two
    WindowServer GPU hangs within five minutes.
@@ -436,8 +449,8 @@ automatic login off.
 
 ### 7.3 Flag files
 
-All flags are files in `~/gpu`. "Present" means the file exists (`touch ~/gpu/<flag>`); some take a value
-(`echo 2 > ~/gpu/<flag>`). Removing a flag turns its step off at the next boot. Defaults below are "absent" unless
+All flags are files in `/Library/Vermilion`, created as root so the directory stays root-owned. "Present" means the
+file exists (`sudo touch /Library/Vermilion/<flag>`); some take a value (`echo 2 | sudo tee /Library/Vermilion/<flag>`). Removing a flag turns its step off at the next boot. Defaults below are "absent" unless
 stated.
 
 | Flag | Read when | Effect |
@@ -456,7 +469,7 @@ stated.
 | `phxboot-dispovr` | right before the restart | `dispovr.sh`: a CoreDisplay override per connected display so a new display set defaults to its highest refresh rate. It writes only files it created (key `phx-override`) under `/Library/Displays/Contents/Resources/Overrides` |
 | `phxboot-noflip` | after the restart | keeps the copy into the scanned surface instead of the DCN A/B flip (ignored when GPU present is on) |
 | `/Library/GPUBundles/nvmtl/ws-gpu-present` | before and after the restart | GPU present: the plugin flips the display itself (`debug.phxscan=1`) and the display pipe's copy is skipped |
-| `phxboot-vcn` | after `done` | VCN 0 up (`vcnup/vcn_up.sh --run`, log `~/gpu/vcnup/boot.log`), then `debug.phxvcn=1` and `debug.phxmmvm=1`; needed for hardware video decode. Skipped on a boot whose second monitor came up out of phase |
+| `phxboot-vcn` | after `done` | VCN 0 up (`vcnup/vcn_up.sh --run`, log `/Library/Vermilion/vcnup/boot.log`), then `debug.phxvcn=1` and `debug.phxmmvm=1`; needed for hardware video decode. Skipped on a boot whose second monitor came up out of phase |
 | `phxboot-hotplug` | after `done`, two monitors bound | `debug.phxhotplug=2`: the HDMI monitor's unplug / plug takes head 1 offline / online |
 | `phxboot-hotplug0` (value `1` observe or `2` act; empty = `1`) | after `done`, desktop boot | `debug.phxhotplug0`: the same for the DisplayPort monitor on head 0 |
 | `phxboot-gamma` | after `done`, two monitors bound | `debug.phxgamma=1`: gamma tables for head 1 (only reach the kext when CoreDisplay's `useIOP_gamma_onAMD` is false) |
@@ -494,14 +507,14 @@ boot it is the only one. If the login window draws the Memoji lock-screen avatar
 (QuartzCore `CA::OGL::Context::push_surface`), and on a fallback boot the login loops. Showing the name and password
 fields instead (`SHOWFULLNAME = true` in `/Library/Preferences/com.apple.loginwindow`) avoids the avatar.
 
-So the daemon manages that key (unless `~/gpu/phxboot-b21guard` holds `0`):
+So the daemon manages that key (unless `/Library/Vermilion/phxboot-b21guard` holds `0`):
 
 - It sets it to true at its start, at every shutdown (launchd's TERM), and at every revert to the firmware
   framebuffer, because the login window starts about a second before the daemon and reads the value left from the
   previous session.
 - It puts the user's own value back right before the Metal WindowServer restart, so the accelerated login shows the
   avatar again.
-- The user's value waits in `~/gpu/phxboot-b21guard.orig` between those two points (`absent`, `0` or `1`). A user's own
+- The user's value waits in `/Library/Vermilion/phxboot-b21guard.orig` between those two points (`absent`, `0` or `1`). A user's own
   `true` is never removed.
 - Each action is one `b21guard:` line in `/var/log/phxboot.log`.
 
@@ -537,7 +550,7 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
 
    ```sh
    sysctl debug.phxvm
-   ~/gpu/metaltest
+   /Library/Vermilion/metaltest
    ```
 
    `metaltest` must print `Metal devices: 1`. `sysctl debug | grep phx` lists every Vermilion sysctl.
@@ -545,7 +558,7 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
 ### 8.2 Turn on the accelerated desktop
 
 ```sh
-touch ~/gpu/phxboot-auto
+sudo touch /Library/Vermilion/phxboot-auto
 sudo nvram phxfb-squat=1
 ```
 
@@ -581,7 +594,7 @@ power cycle.
 2. Clear the kill switch and the failure marker, and arm the next boot:
 
    ```sh
-   rm -f ~/gpu/phxboot-off ~/gpu/phxboot-failed
+   sudo rm -f /Library/Vermilion/phxboot-off /Library/Vermilion/phxboot-failed
    sudo nvram phxfb-squat=1
    ```
 
@@ -591,7 +604,7 @@ Do not leave `/Library/GPUBundles/nvmtl-allow.txt` restricted before a desktop b
 a "test tools only" list until the next boot rewrites it, and with such a list `metaltest` gets no device and the
 attempt fails again.
 
-To turn the GPU path off by hand: `touch ~/gpu/phxboot-off` and reboot. If macOS does not boot at all, disable the
+To turn the GPU path off by hand: `sudo touch /Library/Vermilion/phxboot-off` and reboot. If macOS does not boot at all, disable the
 `VermilionBoot.kext` entry in OpenCore (or boot your EFI copy), or add `-phxacceloff` / `-phxbringupoff` to the
 boot-args for one boot.
 
@@ -612,7 +625,7 @@ To remove Vermilion-XTX completely, in this order:
    sudo nvram -d phxfb-boot
    ```
 
-2. **Login-window value**: if `~/gpu/phxboot-b21guard.orig` exists, the guard left `SHOWFULLNAME` true; put your value
+2. **Login-window value**: if `/Library/Vermilion/phxboot-b21guard.orig` exists, the guard left `SHOWFULLNAME` true; put your value
    back. When the file holds `absent`:
 
    ```sh
@@ -658,7 +671,7 @@ To remove Vermilion-XTX completely, in this order:
 
 6. **VermilionBoot.kext**: set its `Kernel > Add` entry to `Enabled = false` (or delete the entry) and remove the
    folder from `EFI/OC/Kexts`.
-7. **Tools and boot-args**: remove `/usr/local/sbin/phxctl`, `/usr/local/sbin/mesboot` and `~/gpu`; remove
+7. **Tools and boot-args**: remove `/Library/Vermilion` (and `~/gpu`, `/usr/local/sbin/phxctl`, `/usr/local/sbin/mesboot` from an upstream install); remove
    `phxdebug=1`, `nvaccel=1` and, if nothing else needs them, `amfi=0x80 ipc_control_port_options=0` and AMFIPass from
    OpenCore. Reboot.
 

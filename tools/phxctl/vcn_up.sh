@@ -28,9 +28,9 @@ case "${1:-}" in
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 DATA=$HERE/vcn
-PHXCTL=${PHXCTL:-$HOME/gpu/phxctl.bin}
-MESBOOT=${MESBOOT:-/usr/local/sbin/mesboot}
-FW=${FW:-$HOME/gpu/fw/navi31/vcn_4_0_0.bin}
+PHXCTL=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
+MESBOOT=${MESBOOT:-${PHX_SBIN:-/usr/local/sbin}/mesboot}
+FW=${FW:-${PHX_ROOT:-$HOME/gpu}/fw/navi31/vcn_4_0_0.bin}
 WPTR_MODE=${WPTR_MODE:-mmio}
 FROM=${FROM:-1}
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo -n"

@@ -80,7 +80,7 @@
 # phxctl.bin without serve, no FIFO, PHXB15_SERVE=0 or the server gone mid-watch (logged) = one process per read as before.
 # The rare steps (a mode change, a relight step, the rate memory, every RLHPN-th hot-plug stat) keep their own processes.
 set -u
-G=${PHXBOOT_G:-$HOME/gpu}; P=${PHXB15_PHXCTL:-$G/phxctl.bin}; POLL=${PHXB15_POLL:-0.2}; MAXPOLL=${PHXB15_MAXPOLL:-0}
+G=${PHXBOOT_G:-${PHX_ROOT:-$HOME/gpu}}; P=${PHXB15_PHXCTL:-$G/phxctl.bin}; POLL=${PHXB15_POLL:-0.2}; MAXPOLL=${PHXB15_MAXPOLL:-0}
 r() { "$P" regs "$1" | awk '{print $NF}'; }
 w() { "$P" wreg "$1" "$2" > /dev/null; }
 # The read server (see the header): requests on fd 4 (opened read-write, so a dead server never SIGPIPEs this shell),

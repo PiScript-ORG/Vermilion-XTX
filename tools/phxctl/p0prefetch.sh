@@ -35,7 +35,7 @@
 # 60-plan register equal, and the 60 plan's frame group IS these values); with one display pipe 0 has all the bandwidth
 # the two-display DML budget shared, so these values are the conservative side [I]. Default 0 = OTG1 must be lit, as before.
 set -u
-G=${PHXP0_G:-$HOME/gpu}; P=${PHXP0_PHXCTL:-$G/phxctl.bin}; SAVE=${PHXP0_SAVE:-$G/p0prefetch.saved}
+G=${PHXP0_G:-${PHX_ROOT:-$HOME/gpu}}; P=${PHXP0_PHXCTL:-$G/phxctl.bin}; SAVE=${PHXP0_SAVE:-$G/p0prefetch.saved}
 if [ -n "${PHXP0_SUDO+x}" ]; then SU=$PHXP0_SUDO; elif [ "$(id -u)" = 0 ]; then SU=; else SU="sudo -n"; fi
 SW=${PHXP0_SWSTAT:-sysctl -n debug.phxpipe2_switch_stat}
 FLIPGET=${PHXP0_FLIPGET:-sysctl -n debug.phxfb_flip}; FLIPON=${PHXP0_FLIPON:-sysctl -w debug.phxfb_flip=1}

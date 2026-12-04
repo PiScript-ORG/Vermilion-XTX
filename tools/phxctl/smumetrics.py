@@ -4,7 +4,7 @@
 # Linux SmuMetrics_t, smu13_driver_if_v13_0_0.h). Run on the box with sudo. Power: offset 116 = AverageSocketPower (what Linux
 # amdgpu reports as power1_average, smu_v13_0_0_ppt.c), offset 118 = AverageTotalBoardPower (10-30: both printed).
 import os, struct, subprocess, sys, time
-P = os.path.expanduser('~/gpu/phxctl.bin')
+P = os.path.join(os.environ.get('PHX_ROOT') or os.path.expanduser('~/gpu'), 'phxctl.bin')   # PHX_ROOT: the tools dir
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 3; dt = float(sys.argv[2]) if len(sys.argv) > 2 else 2
 for i in range(n):
     subprocess.run([P, 'smu', '0x12', '5'], check=True, capture_output=True)

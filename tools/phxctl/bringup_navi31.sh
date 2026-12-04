@@ -12,8 +12,8 @@
 # A reboot is armed for 3 minutes in case the PSP hangs and cancelled at the end.
 set -u
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
-FW=${FW:-$HOME/gpu/fw/navi31}
-PHXCTL=${PHXCTL:-/usr/local/sbin/phxctl}   # root-owned copy, so a password-less sudo rule for it does not grant arbitrary root
+FW=${FW:-${PHX_ROOT:-$HOME/gpu}/fw/navi31}
+PHXCTL=${PHXCTL:-${PHX_SBIN:-/usr/local/sbin}/phxctl}   # root-owned copy, so a password-less sudo rule for it does not grant arbitrary root
 P(){ $SUDO "$PHXCTL" "$@"; }
 
 # VRAM layout (PhxNativeABI.h, navi31): FB MC base 0x80_0000_0000; ring carve-out at 48 MiB; TMR at 96 MiB;
@@ -56,12 +56,12 @@ bl_load(){   # <name> <offset in sos.bin> <size> <bootloader cmd>
 echo "== watchdog: reboot in 3 min unless cancelled =="
 ( $SUDO /sbin/shutdown -r +3 >/dev/null 2>&1 & )   # matches the navi31 sudoers rule exactly
 
-L(){ P loadfw "$@" 2>&1 | grep loadfw | tee -a ~/gpu/fwaddr.log; }
+L(){ P loadfw "$@" 2>&1 | grep loadfw | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"; }
 
 # RESUME=after_tmr: continue on the ring left by an earlier STOP_AFTER=smu run (sOS up, SMU fw + TMR already
 # loaded). Loading the SMU firmware a second time into a running SMU is something Linux never does.
 if [ "${RESUME:-}" != after_tmr ]; then
-  : > ~/gpu/fwaddr.log
+  : > "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
   echo "== sOS alive? (C2PMSG_81 sign of life, C2PMSG_58 version) =="
   P regs 0x16091 0x1607a 0x16063
   if [ "$(reg 0x16091)" = "0x00000000" ]; then

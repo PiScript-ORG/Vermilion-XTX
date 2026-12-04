@@ -16,21 +16,25 @@
 #
 # Fail-safes: kill switch $OFF; unfinished boot (MARK) -> GOP; any failure -> m2_fail reverts to GOP. NO forced
 # WindowServer kickstart (that wedged the GPU). Exactly ONE killall -9 WindowServer, only at 0 users, only at the end.
-# Install layout (docs/INSTALL.md): the box tools live in ~/gpu of the desktop user, PHX_USER. The LaunchDaemon plist
-# (local.phxboot.plist.in) sets PHX_USER; without it the owner of this script is taken (the install copies it as that user).
+# Install layout (docs/INSTALL.md): the box tools live in PHX_ROOT (fork default /Library/Vermilion, root-owned; without
+# PHX_ROOT, ~/gpu of the desktop user as before), phxctl and mesboot in PHX_SBIN (fork default /Library/Vermilion/sbin;
+# without it /usr/local/sbin). The LaunchDaemon plist (local.phxboot.plist.in) sets PHX_USER, PHX_ROOT and PHX_SBIN;
+# without PHX_USER the owner of this script is taken.
 PHX_USER=${PHX_USER:-$(/usr/bin/stat -f %Su "$0" 2>/dev/null)}
 if [ -z "${PHXBOOT_G:-}" ] || [ -z "${PHXBOOT_HOME:-}" ]; then
   PHX_UHOME=${PHX_UHOME:-$(/usr/bin/dscl . -read "/Users/$PHX_USER" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')}
 fi
-G=${PHXBOOT_G:-${PHX_UHOME:-}/gpu}; export HOME=${PHXBOOT_HOME:-${PHX_UHOME:-}}
+G=${PHXBOOT_G:-${PHX_ROOT:-${PHX_UHOME:-}/gpu}}; export HOME=${PHXBOOT_HOME:-${PHX_UHOME:-}}
+# every helper script finds the tools dir through PHX_ROOT (falling back to ~/gpu), and phxctl / mesboot through PHX_SBIN
+export PHX_ROOT="$G"; PHX_SBIN=${PHX_SBIN:-/usr/local/sbin}; export PHX_SBIN
 LOG=${PHXBOOT_LOG:-/var/log/phxboot.log}; MARK=${PHXBOOT_MARK:-/var/db/phxboot.pending}
 OFF=${PHXBOOT_OFF:-$G/phxboot-off}; DESKTOP=${PHXBOOT_DESKTOP:-$G/phxboot-desktop}
 # Failure marker (11-02): every revert to GOP leaves it; while it exists a GOP boot does NOT re-arm
 # phxfb-squat (no reboot loop after a real failure). Remove it by hand (or a SUCCESS boot removes it).
 FAILF=${PHXBOOT_FAILF:-$G/phxboot-failed}
 ALLOW=${PHXBOOT_ALLOW:-/Library/GPUBundles/nvmtl-allow.txt}; DR=${PHXBOOT_DR:-/Library/Logs/DiagnosticReports}
-MB=${PHXBOOT_MB:-/usr/local/sbin/mesboot}; AUTO=${PHXBOOT_AUTO:-$G/phxboot-auto}
-PHXCTL=${PHXBOOT_PHXCTL:-/usr/local/sbin/phxctl}
+MB=${PHXBOOT_MB:-$PHX_SBIN/mesboot}; AUTO=${PHXBOOT_AUTO:-$G/phxboot-auto}
+PHXCTL=${PHXBOOT_PHXCTL:-$PHX_SBIN/phxctl}
 ACCEL=${PHXBOOT_ACCEL:-/Library/Extensions/VermilionAccel.kext}; RUNAS=${PHXBOOT_RUNAS-sudo -u $PHX_USER}
 LOGCMD=${PHXBOOT_LOGCMD:-/usr/bin/log}
 exec >>"$LOG" 2>&1
@@ -187,6 +191,34 @@ rearm(){ nvram phxfb-squat=1 || return 1; sync; if nvram phxfb-squat >/dev/null 
 wait_fb(){ for i in $(seq 1 90); do ioreg -rc IOFramebuffer -d0 | grep -q 'class ' && break; sleep 1; done; }
 
 echo "squat boot (PhxFBSquatter holds IOFramebuffer, no IONDRV console): $SQUAT (decided by $SQWHY)"
+# Fork hardening: this daemon runs as root and runs this script, everything in $G and $PHX_SBIN's phxctl / mesboot. If
+# a non-root user can change any of them (or a directory above one), that user runs code as root at the next boot. Such
+# an install is refused like the kill switch below (no bring-up; a squat boot reboots onto IONDRV) unless the
+# LaunchDaemon sets PHXBOOT_ALLOW_INSECURE=1. Prints the first such path, or nothing.
+unsafe_install(){
+  local p d
+  for p in "$0" "$G" "$MB" "$PHXCTL"; do
+    [ -e "$p" ] || continue
+    # the path and what is below it: owned by root, never group- or other-writable (a symlink's own mode is 0777: skipped)
+    find "$p" -maxdepth 4 \( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \) -print 2>/dev/null | head -1
+    # every directory above it (whoever can write one can swap what is below; a sticky /tmp-style directory cannot)
+    d=$(dirname "$p")
+    while :; do
+      find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
+      { [ "$d" = / ] || [ "$d" = . ]; } && break
+      d=$(dirname "$d")
+    done
+  done | head -1; }
+UNSAFE=$(unsafe_install)
+if [ -n "$UNSAFE" ]; then
+  if [ "${PHXBOOT_ALLOW_INSECURE:-0}" = 1 ]; then
+    echo "WARNING: $UNSAFE can be changed by a non-root user (who can write it runs code as root here); going on: PHXBOOT_ALLOW_INSECURE=1"
+  else
+    echo "refusing: $UNSAFE can be changed by a non-root user, who could then run code as root here (docs/INSTALL.md: root-owned PHX_ROOT and PHX_SBIN; PHXBOOT_ALLOW_INSECURE=1 in the LaunchDaemon overrides)"; release
+    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
+    exit 0
+  fi
+fi
 # a squat boot has no display until we arm, so every early exit on one must reboot (back to IONDRV) instead
 if [ -e "$OFF" ]; then
   echo "kill switch present"; release

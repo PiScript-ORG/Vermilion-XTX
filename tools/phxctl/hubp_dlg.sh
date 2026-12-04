@@ -20,7 +20,7 @@
 # after 3 frames (flipWaitLocked, "flipping off"), so check `sysctl debug.phxfb` flip timeouts after a --lock run.
 # Registers (0x34C0 + dcn_3_2_0_offset.h, BASE_IDX 2). Never touches 0x39BC, watermarks, DET or surface registers.
 set -u
-P=$HOME/gpu/phxctl.bin; SAVE=$HOME/gpu/hubp_dlg.saved
+P=${PHX_ROOT:-$HOME/gpu}/phxctl.bin; SAVE=${PHX_ROOT:-$HOME/gpu}/hubp_dlg.saved
 # abs | name | Linux value
 RATE='0x3B05|DST_DIMENSIONS (refcyc_per_htotal, 8 frac bits: 316.2 = 2056 x 50/325.08)|0x00013C3A
 0x3B1C|REF_FREQ_TO_PIX_FREQ (19 frac bits: 0.15381 = 50/325.08)|0x00013AFF

@@ -26,7 +26,7 @@
 # is BASE_IDX 2. Never touches DCHUBBUB_ARB_DRAM_STATE_CNTL (0x39BC, its own step A2) or WATERMARK_CHANGE_CNTL (0x39E2).
 # Order: sets B, C, D (not selected while WATERMARK_CHANGE_SELECT = 0), then A, each set in the hubbub32 order
 # (urgent, refcyc, frac urg bw, SR enter/exit, UCLK p-state, FCLK p-state, USR retraining).
-P=$HOME/gpu/phxctl.bin
+P=${PHX_ROOT:-$HOME/gpu}/phxctl.bin
 w() { out=$(sudo -n "$P" wreg "$1" "$2"); rb=$(echo "$out" | awk '{print $NF}'); [ "$((rb))" -eq "$(($2))" ] || { echo "MISMATCH $1 wrote $2 read $rb" >&2; exit 1; }; }
 r() { sudo -n "$P" regs "$1" | awk '{print $2}'; }
 # per set: base urg usr refcyc srent srex uclk fclk nom flip   (base = absolute address of DATA_URGENCY_WATERMARK_x)

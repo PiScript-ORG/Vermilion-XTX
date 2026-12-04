@@ -3,9 +3,9 @@
 # One-shot Navi 31 bring-up on macOS, after a clean boot: GFX power-up, GART, MES, KIQ, MES scheduler and a
 # compute queue — every step that works today. Stops at the first step that fails.
 set -u
-M(){ sudo -n /usr/local/sbin/mesboot "$@"; }
+M(){ sudo -n "${PHX_SBIN:-/usr/local/sbin}/mesboot" "$@"; }
 step(){ echo "== $1"; shift; out=$("$@" 2>&1); echo "$out" | tail -3; }
-cd ~/gpu/phxctl || exit 1
+cd "${PHX_ROOT:-$HOME/gpu}/phxctl" || exit 1
 step "bring-up (PSP, SMU, RLC, RS64, doorbells, MEC)" bash bringup_navi31.sh
 echo "$out" | grep -q "watchdog cancelled" || { echo "bring-up failed"; exit 1; }
 step "gart" M gart mc

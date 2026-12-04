@@ -4,7 +4,7 @@
 # Reads OTGn H_TOTAL (0x4FEA + 0x80 n), V_TOTAL (+5) and the frame counter (+0x22, 24 bit) through phxctl.bin regs.
 # 30 s gives about 0.03 Hz resolution (one frame per window); a 1 s window is only good to +-1 Hz.
 W=${1:-30}
-P=~/gpu/phxctl.bin
+P=${PHX_ROOT:-$HOME/gpu}/phxctl.bin
 rd() { sudo -n $P regs $@ | awk '{print $2}'; }
 a=($(rd 0x500C 0x508C)); t0=$(perl -MTime::HiRes=time -e 'printf "%.4f", time')
 sleep $W

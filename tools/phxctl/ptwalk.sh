@@ -4,7 +4,7 @@
 # every level, to tell a never-mapped page from a stale TLB/HDP read or a corrupted table at a VM fault.
 # Usage: sudo bash ptwalk.sh [vmid] [va]   (defaults: the VMID and VA latched in GCVM_L2_PROTECTION_FAULT_STATUS/ADDR)
 set -u
-P=/usr/local/sbin/phxctl
+P=${PHX_SBIN:-/usr/local/sbin}/phxctl
 reg() { "$P" regs "$1" | awk '{print $2}'; }
 st=$(reg 0x2828); lo=$(reg 0x2829); hi=$(reg 0x282a)
 vmid=${1:-$(( (st >> 20) & 15 ))}

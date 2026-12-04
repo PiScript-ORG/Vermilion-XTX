@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Template of the LaunchDaemon /Library/LaunchDaemons/local.phxboot.plist. Replace @PHX_ROOT@ with the absolute
-     install dir (the desktop user's ~/gpu) and @PHX_USER@ with that user's short name; docs/INSTALL.md. -->
+     install dir (this fork: /Library/Vermilion, root-owned; docs/INSTALL.md) and @PHX_USER@ with the desktop user's
+     short name. The daemon refuses to run when a non-root user can change anything it runs (PHX_ROOT, PHX_SBIN, the
+     script itself); PHXBOOT_ALLOW_INSECURE=1 in EnvironmentVariables turns that check off (not recommended). -->
 <plist version="1.0"><dict>
 <key>Label</key><string>local.phxboot</string>
 <key>ProgramArguments</key><array><string>/bin/bash</string><string>@PHX_ROOT@/phxboot-navi31.sh</string></array>
-<key>EnvironmentVariables</key><dict><key>PHX_USER</key><string>@PHX_USER@</string></dict>
+<key>EnvironmentVariables</key><dict>
+<key>PHX_USER</key><string>@PHX_USER@</string>
+<key>PHX_ROOT</key><string>@PHX_ROOT@</string>
+<key>PHX_SBIN</key><string>@PHX_ROOT@/sbin</string>
+</dict>
 <key>RunAtLoad</key><true/><key>LaunchOnlyOnce</key><true/>
 </dict></plist>

@@ -5,7 +5,7 @@
 # Without it the PMFW counts GFX as always busy (100 % activity, ~250 W and 110 C hotspot at idle).
 # "off" writes back the values our bring-up leaves (hardware reset values). Run with sudo on the box; GC must be idle.
 set -eu
-P=${PHXCTL:-$HOME/gpu/phxctl.bin}
+P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
 r() { "$P" regs "$1" | awk '{print $2}'; }
 w() { "$P" wreg "$1" "$2" >/dev/null; }
 show() { "$P" regs 0xec48 0xec49 0x21c2 0x3049 0x306a 0x12bc 0x18bc 0xee6b | tr '\n' ' '; echo; }
