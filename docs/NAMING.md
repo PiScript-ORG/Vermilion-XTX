@@ -1,4 +1,6 @@
-# Names: what was renamed and what keeps the `phx` prefix
+# Vermilion-XTX naming and compatibility
+
+Vermilion-XTX is the public name of this fork. The upstream kext names, bundle identifiers, executable names, source paths, build variables and runtime ABI remain unchanged to avoid breaking integration. The historical renaming and verification below were performed by upstream Vermilion.
 
 Vermilion grew out of nullarc, whose kexts, tools and sysctls carry the `Phx` / `phx` prefix (nullarc targets the
 Radeon 780M, AMD's "Phoenix" APU), and out of NullMoth's driver (`NMX`, `NV`, `nullmoth-`). The names a user installs,

@@ -1,37 +1,43 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/vermilion-logo-dark.svg">
-    <img alt="Vermilion" src="assets/brand/vermilion-logo-light.svg" width="480">
+    <img alt="Vermilion-XTX" src="assets/brand/vermilion-logo-light.svg" width="480">
   </picture>
 </p>
 
-# Vermilion
+# Vermilion-XTX
 
-**A GPU-accelerated macOS desktop on the AMD Radeon RX 7900 XT (Navi 31, RDNA 3).**
-Vermilion is a display and acceleration driver for macOS Tahoe 26.7.1: two kernel extensions, a Metal driver plugin
-running on Mesa RADV, and the boot-time bring-up that powers the GPU up before WindowServer opens the displays.
+**An experimental macOS GPU driver fork targeting the AMD Radeon RX 7900 XTX (24 GB, Navi 31 / RDNA 3).**
+
+Vermilion-XTX builds on [Vermilion by leolivm](https://github.com/leolivm/vermilion), a display and acceleration driver for macOS Tahoe 26.7.1. It combines two kernel extensions, a Metal plugin running on Mesa RADV, and boot-time GPU bring-up. This independent, noncommercial fork focuses on RX 7900 XTX compatibility, bug fixes and stability.
 
 > [!IMPORTANT]
-> Vermilion is specific to **one board**: an RX 7900 XT (PCI `1002:744c`, revision `0xcc`) on the reference machine,
-> with the firmware revisions listed in `tools/firmware/fw.lock`. Register plans, watermarks and display timings were measured
-> on that card and its two monitors. Other Navi 31 cards, other RDNA 3 GPUs and other macOS versions are untested and
-> will most likely not work as is.
+> The RX 7900 XTX is the only GPU targeted for development, builds and hardware validation in this fork. The RX 7900 XT may still function because of its shared Navi 31 architecture and upstream support, but it is not a supported or separately tested target of this fork. Other GPUs are outside the project's scope.
+>
+> RX 7900 XTX hardware validation is not yet documented. The inherited code was developed and verified upstream on an RX 7900 XT (PCI `1002:744c`, revision `0xcc`), with board-specific register plans, watermarks, display timings and firmware revisions. Do not assume these are safe or correct for every XTX board.
 
 > [!WARNING]
-> Vermilion is independent and unofficial. It is **not affiliated with, reviewed, endorsed or supported by** NullMoth
-> Systems, luuumi-dev (nullarc), AMD, Apple or any other project named in [CREDITS.md](CREDITS.md). Please do not ask
-> them for support with it.
+> This is an independent, experimental fork, not affiliated with or endorsed by leolivm, NullMoth Systems, luuumi-dev (nullarc), AMD, Apple or the other projects in [CREDITS.md](CREDITS.md). Please direct fork-specific issues to this repository, not the upstream developers. Keep a bootable rollback option and do not install on a production system.
+
+## Hardware support
+
+| GPU | Fork status |
+|---|---|
+| AMD Radeon RX 7900 XTX (24 GB) | Primary and only development / validation target; hardware verification pending |
+| AMD Radeon RX 7900 XT (20 GB) | May work; verified by upstream on its reference board, not supported or independently validated by this fork |
+| Other GPUs | Out of scope |
 
 ## Status
 
-| | |
-|---|---|
-| **Works** | Metal acceleration (WindowServer composites on the GPU; apps get the Metal device) · 144 Hz and 165 Hz refresh · two monitors at once (DisplayPort + HDMI) · hot-plug · display rotation |
-| **Not yet** | Sleep / wake · HDMI / DisplayPort audio from the GPU · a third or fourth monitor (see [Roadmap](#roadmap)) |
+The following results are inherited from upstream Vermilion's November 2026 RX 7900 XT reference machine. They are not RX 7900 XTX test results.
 
-Verified on the reference machine (November 2026) with the kexts under their Vermilion names: `VermilionBoot.kext`
-injected by OpenCore and `VermilionAccel.kext` loaded from the Auxiliary Kernel Collection give the accelerated
-desktop on two monitors at 144 Hz and 165 Hz. The kexts on that machine were built from this tree.
+| Feature | Upstream status |
+|---|---|
+| Metal acceleration | Working on upstream reference hardware |
+| 144 Hz / 165 Hz, dual monitors (DP + HDMI), hot-plug, display rotation | Working on upstream reference hardware |
+| Sleep / wake, GPU HDMI / DP audio, third or fourth monitor | Not yet working |
+
+The upstream verification used `VermilionBoot.kext` injected through OpenCore and `VermilionAccel.kext` loaded from the Auxiliary Kernel Collection. Vermilion-XTX retains these component names for compatibility.
 
 ## What is in here
 
@@ -71,7 +77,7 @@ There is no installer and none is planned: the kexts are installed the way other
 
 ## License
 
-**Source-available, with noncommercial parts.** Code written for Vermilion is MIT. `VermilionAccel` (`src/vermilion-accel`) and the
+**Source-available, with noncommercial parts.** Original Vermilion code is MIT; new original documentation changes in this fork are MIT. `VermilionAccel` (`src/vermilion-accel`) and the
 Metal plugin (`src/metal-plugin`) are derived from NullMoth's driver and are under the **PolyForm Noncommercial License
 1.0.0**: no commercial use. Files from nullarc keep nullarc's MIT-or-GPL-2.0 terms, material from Linux amdgpu keeps
 AMD's MIT notice, the shader translator (`src/translator`) is LGPL-3.0-or-later, and the Mesa and FFmpeg patches
@@ -82,11 +88,14 @@ No AMD firmware, VBIOS or Apple software is distributed with this repository.
 
 ## Credits
 
-Vermilion is built on NullMoth's macOS driver and its shader translator (metal2vulkan), nullarc, Cobalt64, RX4Darwin, RedNavi, Linux amdgpu, Mesa, FFmpeg and
-Acidanthera's tools: see [CREDITS.md](CREDITS.md) for what came from each.
+Vermilion-XTX is a downstream fork of [leolivm's Vermilion](https://github.com/leolivm/vermilion). Full credit to leolivm and the original Vermilion contributors for the driver and its integration work.
+
+The upstream project also builds on NullMoth's macOS driver, metal2vulkan, nullarc, Cobalt64, RX4Darwin, RedNavi, Linux amdgpu, Mesa, FFmpeg and Acidanthera's tools. See [CREDITS.md](CREDITS.md) for detailed attribution and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for licensing.
+
 
 ## Roadmap
 
-- **Sleep and wake.** Today the machine has to be kept awake ([INSTALL.md](docs/INSTALL.md#10-known-limits)).
+- **RX 7900 XTX bring-up and validation.** Audit board-specific initialization, memory configuration, firmware, power management and display timings against mature driver implementations; verify on target hardware before declaring support.
+- **Sleep and wake.** The upstream reference machine has to be kept awake ([INSTALL.md](docs/INSTALL.md#10-known-limits)).
 - **HDMI and DisplayPort audio** from the GPU.
 - **A third and fourth monitor** as macOS displays.

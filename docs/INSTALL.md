@@ -1,4 +1,7 @@
-# Installing Vermilion
+# Installing Vermilion-XTX
+
+> [!WARNING]
+> RX 7900 XTX is this fork's sole development and validation target, but hardware verification is pending. The instructions and measured values below are inherited from upstream Vermilion's RX 7900 XT reference system, not verified XTX installation instructions. Do not load the unvalidated driver on an XTX until board-specific bring-up, firmware, power and display configuration have been reviewed. The RX 7900 XT may still work but is not a supported target of this fork.
 
 There is no installer and none is planned. Every piece is installed by hand, the way other macOS kexts and GPU bundles
 are: the boot kext through OpenCore, the accelerator kext through the Auxiliary Kernel Collection, the Metal plugin and
@@ -128,7 +131,7 @@ tools/firmware/fetch_firmware.sh
    |---|---|
    | `Arch` | `x86_64` |
    | `BundlePath` | `VermilionBoot.kext` |
-   | `Comment` | `Vermilion boot kext` |
+   | `Comment` | `Vermilion-XTX boot kext` |
    | `Enabled` | `true` |
    | `ExecutablePath` | `Contents/MacOS/VermilionBoot` |
    | `MaxKernel` | (empty) |
@@ -209,7 +212,7 @@ as `_windowserver` and must read the bundle, the libraries and the allow list). 
 (`codesign -fs -`; the build scripts do it). **An unsigned plugin or dylib makes WindowServer fail to create its Metal
 device, and the boot falls back to the firmware framebuffer.**
 
-### 5.2 Runtime pieces Vermilion does not ship
+### 5.2 Runtime pieces Vermilion-XTX does not ship
 
 - **The `NVMTLDriver.bundle` skeleton** (its `Info.plist` and resources). Vermilion builds only the executable that
   goes into `Contents/MacOS`. On the reference machine the bundle came from NullMoth's driver package (the bundle that
@@ -598,7 +601,7 @@ Roll back one component by putting its previous binary back with the same copy /
 wait for `done`. Keep every previous binary (for example in `~/vermilion-rollback`) until the new one has survived a
 few boots.
 
-To remove Vermilion completely, in this order:
+To remove Vermilion-XTX completely, in this order:
 
 1. **Boot daemon** (stops the bring-up at the next boot):
 

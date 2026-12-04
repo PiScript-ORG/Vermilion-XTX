@@ -1,4 +1,5 @@
-Vermilion
+Vermilion-XTX (independent fork of Vermilion)
+Upstream: https://github.com/leolivm/vermilion
 Copyright (c) 2026 Vermilion contributors
 
 This product includes software derived from NullMoth's macOS driver, used under the
@@ -12,5 +13,5 @@ This product includes material from Linux amdgpu, Copyright Advanced Micro Devic
 Cobalt64 / Navi48-MacOS (MIT; navi48-bringup BSD-3-Clause), RX4Darwin (BSD-3-Clause), RedNavi
 (BSD-3-Clause), Mesa (MIT) and FFmpeg (LGPL-2.1-or-later). See THIRD_PARTY_NOTICES.md.
 
-Vermilion is independent and unofficial. It is not affiliated with, reviewed, endorsed or
+Vermilion-XTX is independent and unofficial. It is not affiliated with, reviewed, endorsed or
 supported by NullMoth Systems, luuumi-dev, AMD, Apple or any other project named here.
