@@ -347,6 +347,36 @@ failure scenarios in `docs/audit/kernel-report.md`):
   - GPU present refuses a scanout BO larger than 8 MiB, and the CPU copy path takes over.
   - Surface GPU marks are accepted only from uid 88.
 
+- **K-12, later, in its own commit** (`kext: a deferred BO free releases its pages only after the client's later
+  work`):
+  - **Change:** a deferred free is now two-phase. When the GPU retires `freeSeq`, `clearFreed` clears the BO's maps
+    (PTEs, TLB invalidation). If the GPU is already past the client's last submission, the pages go at once.
+    Otherwise `relSeq = lastSeq` is recorded, and `reap` releases the pages once that retires.
+  - `findBo` keeps refusing the handle, and `deferred` counts the BO, until the pages go. `settleOverlaps` (a new map
+    over a freed BO's VA) uses the same path instead of releasing at once.
+  - `finishFree` is split into `dropMaps` and `releasePages`. `debug.phxcalls` gains `late-releases`, the frees
+    whose pages waited for `relSeq`.
+  - **Repro and checks:** `docs/audit/repro/deferred_free_sim.sh` extracts the client's free, map, unmap, reap and
+    close code (not copied) and runs it against a GPU model. The model covers in-flight reach, per-page PTEs, maps of
+    any size and offset, stalls that make waits time out, the VRAM / hi / GTT / host pools, scanout BOs, and a
+    close ending.
+    - It checks every step: no release reachable by work in flight, no PTE cleared under work made before the
+      client let it go, no map over a live PTE, the `deferred` count, bounded progress of every pending item, the
+      pools and gBoBytes.
+    - The code before the fix (`20bc9c7`): 0 of 10 seeds. The fix: 20 of 20 seeds x 300,000 steps.
+    - `deferred_free_mut.sh`: 21 of 21 mutations caught by a violation. It runs the unmutated tree first; a mutant
+      the sim cannot build counts as bad, not caught.
+    - kcheck: 0 warnings with and without `PHX_VKBD`. recover_test 47/47, faultdef_test 18/18.
+  - **Reviewed:** two adversarial reviewers, one trying to break the fix and one on the simulator's adequacy.
+    - No break was found.
+    - The simulator gaps they found were closed: waits that never timed out, no liveness check, fixed map geometry,
+      a re-implemented `waitGpuPastLast` (now extracted), no scanout or host BOs, and a mutation runner that counted a
+      build failure as caught.
+  - **Behaviour change:** freed bytes stay charged to the client's pools and `gBoBytes` about one pipeline depth
+    longer, until `relSeq` instead of `freeSeq`, as on Linux.
+  - **Not verified:** on hardware. The GPU model retires in order. The real `gpuRetired()` counts a VCN submission
+    older than 200 ms as retired; that is older than K-12 and affects every free path equally.
+
 ### 5.9 Boot path, userspace and Mesa audit fixes
 
 Four commits after `docs/audit: boot path, userspace and Mesa audit`:
@@ -502,7 +532,7 @@ Homebrew-writable sbin). Also fixed: the mock harness writing into `/bin` (5.1).
 
 **Kernel audit (section 12.1):** the user client's input checks below hold, but its object lifetimes did not
 (K-01 to K-03, fixed). Still open and reachable by any app: K-08 (a 2 s stall of every GPU client, WindowServer
-included), K-11 and K-12 (stale translations and early page release, plausible), K-07 (contexts and page tables
+included), K-11 (stale translations, plausible; K-12, early page release, is fixed: 5.8), K-07 (contexts and page tables
 exhausted for the rest of the boot; partly fixed), K-15 and K-19 (a sysctl race, and physical addresses readable by
 any user).
 
@@ -562,6 +592,11 @@ bash tools/dev/linux-check/alltest.sh                            # 11/11
   tools/dev/linux-check/hostsuite.sh` (47/47) and `SUITE=faultdef_test.sh ...` (18/18). `fd3_shader_test.sh` and
   `phxctl_serve_test.sh` were not run.
 - The K-04 race model: `g++ -O2 -o /tmp/fuzz docs/audit/repro/retired_fix_fuzz.cpp && /tmp/fuzz`.
+- The K-12 model: `bash docs/audit/repro/deferred_free_sim.sh` (20 of 20 seeds ok; `.../deferred_free_sim.sh <dir>`
+  runs another copy of `src/vermilion-boot`, e.g. the code before the fix: 0 of 10) and `bash
+  docs/audit/repro/deferred_free_mut.sh` (21/21 caught). Both need only `g++` and `python3`.
+- The host suites need the clang sanitizer runtime: a fresh container fails them at link time (`unit_build`) until
+  `libclang-rt-18-dev` is installed.
 - `run.sh` has one known **timing flake** under load: `hp0_fail` failed once in a parallel full run and passed 3/3
   alone and in the next full run. It did again in the F11 run at `PAR=6` (204/205), and passed 3/3 alone.
 - `run.sh` runs the daemon from a copy in its scratch dir (F11, 5.10): the daemon checks its own file, so a
@@ -629,7 +664,7 @@ Report `docs/audit/kernel-report.md`, repro sources `docs/audit/repro/`.
 | K-09 | medium | fixed | the WindowServer gate on surface marks was by name; a matching dictionary leaked |
 | K-10 | medium | fixed | the `phxdebug=1` IB dump over-read |
 | K-11 | medium | open (plausible) | unacknowledged TLB invalidations are ignored |
-| K-12 | medium | open (plausible) | a deferred BO free leaves PTEs live and releases pages early |
+| K-12 | medium | fixed (5.8) | a deferred BO free left PTEs live and released pages early |
 | K-13 | low | open (VCN off) | the VCN 200 ms heuristic frees BOs under slow jobs |
 | K-14 | low | fixed | `pspRing` offset wrap (root + phxdebug) |
 | K-15 | low | open | `debug.phxih_stat` races `debug.phxih=0` |
@@ -696,8 +731,7 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
 2. **The owner's hardware bring-up** (section 14). Support them through it and collect logs.
 3. **The open kernel findings** (12.1), most valuable first:
    - K-08: wait for ring space and VMIDs without `gpuLock`;
-   - K-12: a two-phase deferred free;
-   - K-11: a per-VMID "flush pending" flag;
+   - K-11: a per-VMID "flush pending" flag (K-12, the two-phase deferred free, is done: 5.8);
    - per-process caps for K-06 and K-07, and page-table chunks given back to the pool;
    - then K-15, K-19, K-16, K-17, K-13, and K-18 (take the DDC/AUX line from the VBIOS connector table).
 4. **TMR size from LOAD_TOC: done, not run on hardware.** Right after `LOAD_TOC`, `bringup_navi31.sh` (`toc_tmr`)
@@ -842,3 +876,6 @@ What failure looks like and where to look:
   reviewer's gaps were closed. run.sh 204/205 at `PAR=6` (the `hp0_fail` flake, 3/3 alone), unsafe_mut 35/35,
   acl_test 421/421, and upfail, b21guard, bootflags, wsprefs and hotplug0 mutations all still caught through the
   changed harness.
+- K-12 (5.8): the two-phase deferred free. A host simulator around the extracted client code reproduced the bug, and
+  then two adversarial reviewers looked at it: no break, and six simulator gaps, all closed. kcheck clean, sim 20/20,
+  mutations 21/21, recover_test 47/47, faultdef_test 18/18.

@@ -45,7 +45,8 @@ to the N48N client directly or through the NMXAccel proxy. K-05 needs GPU presen
 (`/Library/GPUBundles/nvmtl/ws-gpu-present`, i.e. `debug.phxscan=1`), which your flags leave off.
 
 The patch fixes K-01 to K-06, K-07 (the `vmidAlloc` part only), K-09, K-10 and K-14. For K-08, K-11, K-12, K-13 and
-K-15 to K-19 the report describes the fix and the patch does not change the code.
+K-15 to K-19 the report describes the fix and the patch does not change the code. (K-12 was fixed later, in its own
+commit: see its section.)
 
 ---
 
@@ -555,6 +556,13 @@ It is PLAUSIBLE because whether the next page is mapped depends on the allocator
 **Fix (not in the patch):**
 1. Make it two-phase. When `retired >= freeSeq`, clear the PTEs and record `relSeq = lastSeq` (current).
 2. Release the pages only once `retired >= relSeq`. Until then, keep `findBo` refusing the handle.
+
+> **Fixed later, as described (HANDOFF.md 5.8).** `clearFreed` clears the maps once `freeSeq` retires. It releases
+> the pages then only if the GPU is already past the client's last submission; otherwise it records `relSeq`, and
+> `reap` releases them once that retires. `settleOverlaps` takes the same path. Reproduced and checked with
+> `repro/deferred_free_sim.sh`, which extracts the client code and runs it against a GPU model. The code before the
+> fix fails on every seed ("BO N released while submission M can reach it"); the fix passes 20 seeds x 300,000
+> steps. `repro/deferred_free_mut.sh` catches all 21 of its mutations.
 
 ---
 
