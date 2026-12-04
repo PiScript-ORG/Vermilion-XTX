@@ -128,7 +128,22 @@ static void gart(void)
    wr(SEG0(0x16f3), (uint32_t)((FB_PA + GART_PT) | 1)); wr(SEG0(0x16f4), (uint32_t)((FB_PA + GART_PT) >> 32));   // PDB base = physical (FB_PA + vram offset), as the Linux trace
    // system aperture / AGP / defaults exactly as the Linux trace (gfxhub_v3_0_init_system_aperture_regs)
    wr(SEG0(0x167c), 0); wr(SEG0(0x167b), 0x00ffffff); wr(SEG0(0x167a), 0);      // AGP_BASE/BOT/TOP (AGP off)
-   wr(SEG0(0x167d), 0x00200000); wr(SEG0(0x167e), 0x00213fbf);                  // SYSTEM_APERTURE LOW/HIGH = VRAM MC range (navi31: 20 GiB, Linux trace)
+   // SYSTEM_APERTURE LOW/HIGH = the VRAM MC range, as gfxhub_v3_0_init_system_aperture_regs (vram start / end >> 18).
+   // XTX fork: taken from the GC hub's FB location (GCMC_VM_FB_LOCATION_BASE/TOP, 16 MiB units, set before us by the
+   // VBIOS) instead of the 20 GiB constant of the XT trace: 0x00200000..0x00213fbf on the 20 GiB RX 7900 XT (the
+   // trace's values, unchanged), 0x00200000..0x00217fbf on the 24 GiB XTX. Anything unexpected keeps the XT values.
+   {
+      uint32_t ap_lo = 0x00200000, ap_hi = 0x00213fbf;
+      const uint32_t fb_base = rd(SEG0(0x1678)) & 0x00FFFFFFu, fb_top = rd(SEG0(0x1679)) & 0x00FFFFFFu;
+      if (fb_base == (uint32_t)(VRAM_MC >> 24) && fb_top > fb_base && fb_top - fb_base < 0x1000u) {   // < 64 GiB
+         ap_lo = (uint32_t)(((uint64_t)fb_base << 24) >> 18);
+         ap_hi = (uint32_t)((((uint64_t)fb_top << 24) | 0xFFFFFFull) >> 18);
+      } else {
+         fprintf(stderr, "mesboot: GCMC_VM_FB_LOCATION 0x%x..0x%x unexpected: system aperture left at the XT values\n", fb_base, fb_top);
+      }
+      printf("gart: system aperture 0x%08x..0x%08x (FB location 0x%x..0x%x)\n", ap_lo, ap_hi, fb_base, fb_top);
+      wr(SEG0(0x167d), ap_lo); wr(SEG0(0x167e), ap_hi);
+   }
    wr(SEG0(0x15a8), (uint32_t)(SAFE_PAGE >> 12));   /* navi31: our own VRAM page */ wr(SEG0(0x15a9), 0);                           // SYSTEM_APERTURE_DEFAULT_ADDR LSB/MSB
    wr(SEG0(0x15cb), (uint32_t)(SAFE_PAGE >> 12));   /* navi31: our own VRAM page */ wr(SEG0(0x15cc), 0);                           // L2 protection fault default addr
    wr(SEG0(0x15c5), 0x00060000);                                                // L2_PROTECTION_FAULT_CNTL2
