@@ -105,6 +105,15 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    generated serial, and Above 4G decoding + Resizable BAR on, CSM off. Install **macOS Tahoe 26.7.1** from a full
    installer of that exact version, and turn automatic updates off. macOS 27 needs Apple silicon, so Tahoe is the last
    macOS for this machine anyway. It boots on the firmware framebuffer: slow, no Liquid Glass. That's expected.
+
+   **Two Intel-specific must-haves** (the reference machine is not an Intel box, so upstream never hit them):
+   - **VT-d off in the BIOS, or `Kernel > Quirks > DisableIoMapper = true`.** The kexts hand the GPU raw physical
+     addresses of system memory (`getPhysicalSegment(..., kIOMemoryMapperNone)` everywhere: page tables, the IH ring,
+     every buffer). With an active Intel IOMMU in macOS, those DMAs would be blocked: GPU faults or a hang.
+   - **A 256 MiB (or larger) VRAM window.** Keep Above 4G decoding on. After the first boot with the kexts,
+     `ioreg -l | grep phx-bar0-len` must show `0x10000000` or more: the bring-up uses VRAM up to ~164 MiB through it,
+     and RADV's CPU-visible VRAM budget is 256 MiB. Upstream measured 256 MiB on an XT and an XTX with Resizable BAR on.
+     If yours is smaller, don't arm the desktop: check Resizable BAR and OpenCore's `ResizeAppleGpuBars` (leave it -1).
 2. **Build on that machine.** Install the Command Line Tools, Homebrew (`brew install meson ninja glslang`), Rust
    (rustup) and `python3 -m pip install --user mako pyyaml markupsafe packaging`. Then, in the repository:
 
