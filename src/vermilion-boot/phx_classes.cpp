@@ -39,7 +39,7 @@ public:
     bool gpuReady() const { return gq[0].ready || gq[1].ready; }
     // one GPUVM context (VMID 8..15) per client process: RADV instances allocate VAs independently
     uint32_t vmidAlloc();
-    void vmidFree(uint32_t vmid, uint64_t lastSeq);
+    bool vmidFree(uint32_t vmid, uint64_t lastSeq);   // false: the GPU was not past lastSeq, the tables still map the BOs
     IOReturn vmMap(uint32_t vmid, uint64_t va, IOMemoryDescriptor *md, uint64_t off, uint64_t size);
     IOReturn vmUnmap(uint32_t vmid, uint64_t va, uint64_t size);
     IOReturn gpuSubmit(uint32_t vmid, bool gfx, const uint64_t *ibVa, const uint32_t *ibDw, uint32_t n, uint64_t *seq);
@@ -442,6 +442,10 @@ private:
     IOLock *lock{nullptr};
     bool privileged{false};
     bool hello{false};
+    // set by clientClose under `lock`: every selector and clientMemoryForType refuses from then on. clientClose can run
+    // while another thread is inside a selector (XNU's out-of-band close when the owning task dies while another task holds
+    // the port, or the accelerator's proxy, which XNU does not serialize), so close and selectors meet only under `lock`
+    volatile bool closed{false};
     bool sessionClaimed{false};
     uint32_t vmid{0};        // this client's GPUVM context, taken on its first GPU mapping or submission
     uint64_t lastSeq{0};     // its newest submission: the context is released only once the GPU is past it

@@ -180,7 +180,11 @@ bool IOAccelPhxNativeClient::initWithTask(task_t owningTask, void *securityID, U
     if (!IOUserClient::initWithTask(owningTask, securityID, type))
         return false;
     privileged = clientHasPrivilege(owningTask, kIOClientPrivilegeAdministrator) == kIOReturnSuccess;
+    // a reference: the connection can outlive its owner (another task holding the port), and BOIMPORTHOST hands `task`
+    // to IOMemoryDescriptor::withAddressRange. Dropped in free().
     task = owningTask;
+    if (task)
+        task_reference(task);
     lock = IOLockAlloc();
     bos = static_cast<Bo *>(IOMallocZero(sizeof(Bo) * PHXN_MAX_BOS));
     maps = static_cast<Map *>(IOMallocZero(sizeof(Map) * kMaxMaps));
@@ -209,22 +213,27 @@ void IOAccelPhxNativeClient::freeAll() {
 }
 
 IOReturn IOAccelPhxNativeClient::clientClose() {
-    if (owner && owner->scanHeldBy(this))   // the panel back on the console before this client's BOs go
-        owner->scanRelease(this, nullptr);
-    // the GPU must be past this client's work before its pages go back to the system: wait first, free after
-    const bool idle = !vmid || waitGpuPastLast("close");
+    // Everything under `lock`, `closed` first: a selector already inside (a SUBMIT on another thread) finishes before this
+    // goes on, none starts after it, so lastSeq below is final. Deciding "idle" before taking the lock let a concurrent
+    // SUBMIT queue work on BOs that freeAll then released while the GPU ran it.
     if (lock)
         IOLockLock(lock);
-    if (idle)
+    closed = true;
+    if (owner && owner->scanHeldBy(this))   // the panel back on the console before this client's BOs go
+        owner->scanRelease(this, nullptr);
+    // the GPU must be past this client's work before its pages go back to the system: vmidFree waits for that (bounded,
+    // ~2 s) and clears the tables (TLB invalidated) before the pages go, never after
+    bool released = true;
+    if (vmid && owner) {
+        released = owner->vmidFree(vmid, lastSeq);
+        vmid = 0;
+    }
+    if (released)
         freeAll();
     else
         leaked = true;   // BOs stay wired and mapped for the rest of the boot
     if (lock)
         IOLockUnlock(lock);
-    if (vmid && owner) {
-        owner->vmidFree(vmid, lastSeq);
-        vmid = 0;
-    }
     if (sessionClaimed && owner) {
         owner->releaseSession();
         sessionClaimed = false;
@@ -234,14 +243,19 @@ IOReturn IOAccelPhxNativeClient::clientClose() {
 }
 
 void IOAccelPhxNativeClient::free() {
+    bool released = true;
     if (vmid && owner) {
-        owner->vmidFree(vmid, lastSeq);
+        released = owner->vmidFree(vmid, lastSeq);
         vmid = 0;
     }
-    if (!leaked)
+    if (!leaked && released)   // a context still running keeps its tables, so its pages stay too
         freeAll();
     if (sessionClaimed && owner)
         owner->releaseSession();
+    if (task) {
+        task_deallocate(task);
+        task = nullptr;
+    }
     if (bos)
         IOFree(bos, sizeof(Bo) * PHXN_MAX_BOS);
     if (maps)
@@ -259,7 +273,7 @@ IOAccelPhxNativeClient::Bo *IOAccelPhxNativeClient::findBo(uint32_t h) {
 
 IOReturn IOAccelPhxNativeClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) {
     IOLockLock(lock);
-    Bo *b = findBo(type);
+    Bo *b = closed ? nullptr : findBo(type);
     if (!b) {
         IOLockUnlock(lock);
         return kIOReturnNotFound;
@@ -305,6 +319,7 @@ IOReturn IOAccelPhxNativeClient::doSurfGpuMark(IOExternalMethodArguments *a) {
 
 IOReturn IOAccelPhxNativeClient::externalMethod(uint32_t selector, IOExternalMethodArguments *a,
                                                 IOExternalMethodDispatch *, OSObject *, void *) {
+    if (closed) return kIOReturnNotAttached;   // rechecked under `lock` below; WAITSEQ rechecks in doWaitSeq
     if (selector == PHXN_SEL_SURFGPUMARK) return hello ? doSurfGpuMark(a) : kIOReturnNotReady;
     if (selector == PHXN_SEL_WAITSEQ) {
         const uint64_t w0 = phxNowNs();
@@ -316,9 +331,12 @@ IOReturn IOAccelPhxNativeClient::externalMethod(uint32_t selector, IOExternalMet
     const uint64_t t0 = phxNowNs();
     IOLockLock(lock);
     const uint64_t t1 = phxNowNs();
-    reap();
+    if (!closed)
+        reap();
     IOReturn r;
-    if (selector != PHXN_SEL_HELLO && !hello) {
+    if (closed) {
+        r = kIOReturnNotAttached;   // clientClose ran (or ran while this call waited for the lock): nothing is left to use
+    } else if (selector != PHXN_SEL_HELLO && !hello) {
         r = kIOReturnNotReady;
     } else {
         switch (selector) {
@@ -666,7 +684,11 @@ IOReturn IOAccelPhxNativeClient::doBoImportHost(IOExternalMethodArguments *a) {
     const uint64_t va = a->scalarInput[0], size = a->scalarInput[1];
     if (!va || !size || (va & 4095) || (size & 4095) || a->scalarInput[2] || a->scalarInput[3] || !task)
         return kIOReturnBadArgument;
-    if (size > kHostMaxBo || hostUsed + size > kHostCap)
+    // only the owner imports, and only its own pages: another task holding this connection's port must not wire the
+    // owner's address space (or, once the owner is gone, whatever `task` would name)
+    if (current_task() != task)
+        return kIOReturnNotPermitted;
+    if (size > kHostMaxBo || hostUsed + size > kHostCap || !phxWiredRoom(size))
         return kIOReturnNoMemory;
     uint32_t h = 1;
     while (h < PHXN_MAX_BOS && bos[h].md)

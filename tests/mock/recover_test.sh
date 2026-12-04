@@ -35,7 +35,7 @@ ok sysctls_registered '[ "$(grep -c "sysctl_register_oid(&sysctl__debug_phxrecov
 ok ms_bounds 'grep -q "if (v < 200 || v > 30000)" "$SY"'
 ok poll_in_waitseq 'body "IOReturn IOAccelPhxNativeClient::doWaitSeq" "$WT" | grep -q "owner->recoverPoll();"'
 ok poll_in_client_waits 'awk "/bool waitGpuPastLast/,/return false; }/" "$CS" | grep -q "owner->recoverPoll();" && body "bool IOAccelPhxNativeClient::waitRetired" "$CL" | grep -q "owner->recoverPoll();"'
-ok poll_in_vmidfree 'body "void PhxBringup::vmidFree" "$VM" | awk "/recoverPoll/{p=NR} /IOLockLock\(gpuLock\)/{l=NR} END{exit !(p && l && p < l)}"'
+ok poll_in_vmidfree 'body "bool PhxBringup::vmidFree" "$VM" | awk "/recoverPoll/{p=NR} /IOLockLock\(gpuLock\)/{l=NR} END{exit !(p && l && p < l)}"'
 ok poll_never_under_gpulock '! body "IOReturn PhxBringup::gpuSubmit" "$QU" | grep -q recoverPoll && ! body "uint32_t PhxBringup::vmBind" "$VM" | grep -q recoverPoll && ! body "int PhxBringup::faultDefCtl" "$VM" | grep -q recoverPoll && ! body "uint32_t PhxBringup::vmidAlloc" "$VM" | grep -q recoverPoll'
 ok poll_trylock 'body "void PhxBringup::recoverPoll" "$RC" | grep -q "if (!IOLockTryLock(gRecLock))"'
 ok poll_gates 'body "void PhxBringup::recoverPoll" "$RC" | grep -q "phxrec::Input in{gRecOn != 0, gFdOn != 0, stalled, thr, false, st, owned}"'

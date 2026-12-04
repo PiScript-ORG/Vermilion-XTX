@@ -205,12 +205,12 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
 
 // Returns a context once the GPU is past the client's last submission (bounded wait): the tables used so far are
 // cleared, so nothing the client mapped stays reachable, and its hardware VMID (if any) is freed.
-void PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
+bool PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
     if (!vmCtx(handle))
-        return;
+        return true;
     int waited = 0;
     for (; waited < 2000 && gpuRetired() < lastSeq; waited++) {
-        recoverPoll();   // b127: no lock held here
+        recoverPoll();   // b127: never under gpuLock (clientClose holds the client lock: order client -> gpuLock)
         IOSleep(1);
     }
     const uint64_t done = gpuRetired();
@@ -226,7 +226,7 @@ void PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
     OSIncrementAtomic(&gVmCtxCloses);
     if (done < lastSeq) {
         OSIncrementAtomic(&gVmCtxRetired);
-        return;
+        return false;   // the caller must keep the pages these tables still map
     }
     IOLockLock(gpuLock);
     VmCtx &c = vm[handle - 1];
@@ -248,6 +248,7 @@ void PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
     c.used = 1;
     c.busy = false;
     IOLockUnlock(gpuLock);
+    return true;
 }
 
 // debug.phxpt_stat (b77): reclaim counters, then per busy context its tables by kind and its leaves by valid PTEs
