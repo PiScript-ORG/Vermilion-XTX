@@ -29,7 +29,7 @@ It does not prove the stack runs on your machine. Read [What is still unknown](#
 A deep audit of upstream's two kexts found bugs that **any app using the GPU** could hit, by accident or on purpose:
 the GPU or the kernel using memory that had already been freed (memory corruption or a kernel panic), and one app
 wiring all of your RAM until the machine hangs. The critical and high ones are fixed here, each in its own commit.
-The full report, with the ones still open, is [docs/audit/kernel-report.md](audit/kernel-report.md).
+The full report, with the ones still open, is kept in the project's private development notes.
 
 | Finding | Upstream | This fork |
 |---|---|---|
@@ -43,8 +43,8 @@ The full report, with the ones still open, is [docs/audit/kernel-report.md](audi
 
 ### Boot-path bugs found by the second audit
 
-The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch. Report:
-[docs/audit/boot-userspace-report.md](audit/boot-userspace-report.md).
+The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch. Its report is kept in the
+project's private development notes.
 
 | Finding | Upstream | This fork |
 |---|---|---|
