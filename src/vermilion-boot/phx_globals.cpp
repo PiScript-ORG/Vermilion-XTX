@@ -37,6 +37,13 @@ static volatile SInt32 gVmMapFails, gVmUnmapTimeouts, gVmCtxCloses, gVmCtxRetire
 static volatile UInt32 gVmInvMaxUs;
 // bytes of BOs alive in each pool, all clients: 0 visible VRAM, 1 hi VRAM, 2 GTT, 3 host imports (debug.phxvm)
 static volatile SInt64 gBoBytes[4];
+// Every BO is wired kernel memory (or wired user pages): the per-connection budgets below do not bound a process that
+// opens many connections, and wiring all of RAM hangs the machine. All clients together stay under half of it.
+static bool phxWiredRoom(uint64_t size) {
+    const uint64_t cap = max_mem / 2;
+    const SInt64 used = gBoBytes[0] + gBoBytes[1] + gBoBytes[2] + gBoBytes[3];
+    return size <= cap && (used < 0 || static_cast<uint64_t>(used) <= cap - size);
+}
 static char gVmLastFail[192];
 // BO creations refused, by cause: 0 visible VRAM budget, 1 hi VRAM budget, 2 GTT, 3 handle table, 4 page allocation
 // (debug.phxvm), and the last refusal with that client's pools as they were

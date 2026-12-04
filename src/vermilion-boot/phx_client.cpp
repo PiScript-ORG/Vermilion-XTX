@@ -490,6 +490,8 @@ IOReturn IOAccelPhxNativeClient::doBoCreate(IOExternalMethodArguments *a) {
         h++;
     if (h >= PHXN_MAX_BOS)
         return boRefused(3, size, d, f, kIOReturnNoResources);
+    if (!phxWiredRoom(size))   // all clients' wired BOs: half of RAM at most
+        return boRefused(4, size, d, f, kIOReturnNoMemory);
 
     // Page alignment only: the GPU maps BOs page by page, and the client picks the VA (GEMVA) with its own alignment.
     // Handed to IOBufferMemoryDescriptor, RADV's 64 KiB..2 MiB alignment made every allocation PHYSICALLY CONTIGUOUS
