@@ -93,8 +93,10 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
 - SIP is relaxed. `csr-active-config` `03 0A 00 00` is the reference machine's value. Upstream says its `0x800` bit
   (unauthenticated root) is only needed for the optional video decoder. Skip that decoder and you can leave the bit off.
 - `ipc_control_port_options=0` weakens a kernel protection of task ports.
-- The Metal plugin needs the `NVMTLDriver.bundle` skeleton from NullMoth's driver package (upstream INSTALL.md 5.2).
-  It isn't in this repository.
+- The Metal plugin needs the `NVMTLDriver.bundle` skeleton (its `Info.plist` and resources) from NullMoth's NVIDIA
+  driver package ([nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver); upstream used the
+  bundle of NullMoth 2.4.1, INSTALL.md 5.2). Only the skeleton is used: the executable inside is replaced by the one
+  you build. It isn't in this repository.
 
 ## Trying it on an Intel Core i9-14900K + B760 + RX 7900 XTX
 
