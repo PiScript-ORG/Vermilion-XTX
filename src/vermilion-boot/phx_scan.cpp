@@ -8,6 +8,14 @@
 IOReturn PhxBringup::vmMapVram(uint32_t handle, uint64_t va, uint64_t vramOff, uint64_t size) {
     if (!vmCtx(handle))
         return kIOReturnNotReady;
+    // only ever one scanout slot: anything else in VRAM (PSP ring, TMR, firmware, SMU tables, the page-table pool at
+    // PHX_VRAM_PT_OFF) mapped into a client's GPU VM would let it rewrite PTEs and reach all of physical memory
+    {
+        const uint64_t lo = PHXN_SCAN_SLOT_VRAM(0), span = PHXN_SCAN_SLOT_BYTES * PHXN_SCAN_MAX_SLOTS;
+        if (!size || vramOff < lo || vramOff - lo >= span || size > span - (vramOff - lo) ||
+            (vramOff - lo) / PHXN_SCAN_SLOT_BYTES != (vramOff - lo + size - 1) / PHXN_SCAN_SLOT_BYTES)
+            return kIOReturnBadArgument;
+    }
     VmCtx &c = vm[handle - 1];
     IOReturn r = kIOReturnSuccess;
     IOLockLock(gpuLock);
