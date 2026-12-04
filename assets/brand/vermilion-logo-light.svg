@@ -3,6 +3,9 @@
   <polygon points="104,128 212,128 256,288 256,400" fill="#e34234"/>
   <polygon points="408,128 300,128 256,288 256,400" fill="#a92a1c"/>
   <rect x="176" y="424" width="160" height="12" rx="6" fill="#e34234"/>
+  <path d="M176 448 H188 L198 460 L208 448 H220 L204 466 L220 484 H208 L198 472 L188 484 H176 L192 466 Z" fill="#e34234"/>
+  <path d="M234 448 H278 V457 H261 V484 H251 V457 H234 Z" fill="#e34234"/>
+  <path d="M292 448 H304 L314 460 L324 448 H336 L320 466 L336 484 H324 L314 472 L304 484 H292 L308 466 Z" fill="#e34234"/>
 </g>
   <text x="320" y="166" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="83" font-weight="600" letter-spacing="-2" fill="#17100f">Vermilion-XTX</text>
   <text x="324" y="222" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="32" font-weight="400" fill="#6e504a">RX 7900 XTX driver for macOS</text>
