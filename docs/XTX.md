@@ -105,10 +105,24 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    generated serial, and Above 4G decoding + Resizable BAR on, CSM off. Install **macOS Tahoe 26.7.1** from a full
    installer of that exact version, and turn automatic updates off. macOS 27 needs Apple silicon, so Tahoe is the last
    macOS for this machine anyway. It boots on the firmware framebuffer: slow, no Liquid Glass. That's expected.
-2. **Build on that machine.** Install the Command Line Tools, then follow [BUILD.md](BUILD.md). RADV needs a Mesa
-   checkout at `f5cb8ee0` and `scripts/build/radv.sh apply`, which now also applies patch 0018.
+2. **Build on that machine.** Install the Command Line Tools, Homebrew (`brew install meson ninja glslang`), Rust
+   (rustup) and `python3 -m pip install --user mako pyyaml markupsafe packaging`. Then, in the repository:
+
+   ```sh
+   scripts/build/all.sh --check   # lists anything still missing, changes nothing
+   scripts/build/all.sh           # fetches MacKernelSDK, Mesa f5cb8ee0 (+ patches 0001-0018) and the AMD firmware, builds everything
+   ```
+
+   Everything lands in `build/`. The single scripts in [BUILD.md](BUILD.md) still work one by one. `all.sh` was
+   tested here only with stand-ins for the macOS tools and for each component build (the order, the checks, what it
+   fetches and when it stops). Its first real run will be yours.
 3. **Install** following [INSTALL.md](INSTALL.md). Sections 6 and 7 now use `/Library/Vermilion`.
-4. **First boot: one monitor connected.** Set only the flags `phxboot-sdma`, `phxboot-cg` and `phxboot-uclk` (`456`),
+4. **Pick the monitor and its resolution in OpenCore.** Connect only the monitor you want macOS on while you set this
+   up: the GPU firmware (GOP) lights one display at boot, and that is the one Vermilion drives. In `config.plist`, set
+   `UEFI > Output > Resolution` to `Max` (or your monitor's native size, e.g. `1600x900`). OpenCore then asks the GOP
+   for that resolution before macOS starts, and that is the mode you keep: there is no mode switching on this path,
+   and the refresh rate is whatever timing the GOP uses for it (usually 60 Hz, even on a 75 Hz monitor).
+5. **First boot: one monitor connected.** Set only the flags `phxboot-sdma`, `phxboot-cg` and `phxboot-uclk` (`456`),
    as root. Leave the `m7`, `aoc`, `b15`, `dispovr`, `hotplug` and `dpwatch` flags off: they are tuned to upstream's
    monitors.
 
@@ -116,12 +130,12 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    sudo touch /Library/Vermilion/phxboot-sdma /Library/Vermilion/phxboot-cg
    echo 456 | sudo tee /Library/Vermilion/phxboot-uclk
    ```
-5. **Check the XTX-specific parts** after `done` shows up in `/var/log/phxboot.log`:
+6. **Check the XTX-specific parts** after `done` shows up in `/var/log/phxboot.log`:
    - `ioreg -l | grep '"model"'` names an `AMD Radeon RX 7900 XTX`.
    - `sudo /Library/Vermilion/sbin/phxctl regs 0x28dd 0x28de` (the GC system aperture, read-only) shows
      `0x00200000` and `0x00217fbf`. An XT would show `0x00213fbf`.
    - `/Library/Vermilion/metaltest` prints `Metal devices: 1` and `COMPUTE RESULT: 4096/4096 correct`.
-6. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 5 looks right. If anything fails, the
+7. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 6 looks right. If anything fails, the
    daemon falls back to the firmware framebuffer on the next boot. `sudo touch /Library/Vermilion/phxboot-off` (or
    `-phxbringupoff` in boot-args) turns the GPU path off.
 

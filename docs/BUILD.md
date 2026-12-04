@@ -10,6 +10,12 @@ either (`homecheck` in `scripts/build/lib.sh`).
 
 Dependencies may sit in `deps/`, which git ignores: `deps/MacKernelSDK` (pass it as `MKSDK`), `deps/Vulkan-Headers` and `deps/ffmpeg-lib/prefix`.
 
+**XTX fork: `scripts/build/all.sh`** checks every prerequisite (`--check` only checks), fetches what is missing
+(MacKernelSDK, Mesa at f5cb8ee0 with `patches/mesa` applied, the AMD firmware) and runs `kext.sh`, `accel.sh`,
+`tools.sh`, `metaltest.sh`, `translator.sh`, `radv.sh` and `plugin.sh` in that order, stopping at the first failure.
+Without `VULKAN_HEADERS` and `deps/Vulkan-Headers`, the plugin builds against Mesa's own `include/` (the headers RADV
+is built with).
+
 | Script | Builds | Needs |
 |---|---|---|
 | `kext.sh` | `VermilionBoot.kext` | `MKSDK` (https://github.com/acidanthera/MacKernelSDK), the firmware of [FIRMWARE.md](FIRMWARE.md) (`PHX_FW`, default `~/gpu/fw/navi31`) for the generated `phx_c3_image.inc`; `PHX_VKBD=1` builds the debug virtual keyboard (`debug.phxkey`) in, which this fork leaves out by default |
