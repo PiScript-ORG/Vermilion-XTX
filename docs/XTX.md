@@ -62,14 +62,15 @@ All of this ran on Linux. No Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 169/169 (166 upstream + 3 new `unsafe_*` scenarios) |
+  | `run.sh` | 181/181 (166 upstream + 3 new `unsafe_*` + 12 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 62/62 |
   | `dettest.sh` | 11/11 |
   | `wm144_guard_test.sh` | 16/16 |
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
-  | New `unsafe_mut.sh` | 7/7 |
+  | New `unsafe_mut.sh` | 9/9 |
+  | New `upfail_mut.sh` (the bring-up mark) | 6/6 |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
   Linux's `amdgpu_drm.h` structs, and its CU bitmap counts 96.
@@ -128,6 +129,7 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    - **VT-d off in the BIOS, or `Kernel > Quirks > DisableIoMapper = true`.** The kexts hand the GPU raw physical
      addresses of system memory (`getPhysicalSegment(..., kIOMemoryMapperNone)` everywhere: page tables, the IH ring,
      every buffer). With an active Intel IOMMU in macOS, those DMAs would be blocked: GPU faults or a hang.
+     `ioreg -l | grep -c AppleVTD` must print 0 (the boot daemon logs a `WARNING: AppleVTD` line otherwise).
    - **A 256 MiB (or larger) VRAM window.** Keep Above 4G decoding on. After the first boot with the kexts,
      `ioreg -l | grep phx-bar0-len` must show `0x10000000` or more: the kexts use VRAM up to 240 MiB through it
      (firmware, rings, then the GPU page tables at 164-240 MiB), and RADV's CPU-visible VRAM budget is 256 MiB.
@@ -163,8 +165,11 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    - `sudo /Library/Vermilion/sbin/phxctl regs 0x28dd 0x28de` (the GC system aperture, read-only) shows
      `0x00200000` and `0x00217fbf`. An XT would show `0x00213fbf`.
    - `/Library/Vermilion/metaltest` prints `Metal devices: 1` and `COMPUTE RESULT: 4096/4096 correct`.
-7. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 6 looks right. If anything fails, the
-   daemon falls back to the firmware framebuffer on the next boot. `sudo touch /Library/Vermilion/phxboot-off` (or
-   `-phxbringupoff` in boot-args) turns the GPU path off.
+7. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 6 looks right. If the desktop attempt fails,
+   the daemon falls back to the firmware framebuffer on the next boot. If the **bring-up** itself fails (or the box
+   hangs or goes down during it), `bringup_navi31.sh` may still reboot the box once (its 3-minute PSP watchdog), and
+   the daemon sets the kill switch `/Library/Vermilion/phxboot-off`, so the next boot does not try again: the log
+   says `bring-up FAILED` or `previous bring-up did not finish`; remove the kill switch to retry.
+   `sudo touch /Library/Vermilion/phxboot-off` (or `-phxbringupoff` in boot-args) turns the GPU path off.
 
 Keep a copy of your working EFI on a USB stick through all of this.

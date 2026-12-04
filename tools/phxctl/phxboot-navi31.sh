@@ -27,7 +27,7 @@ fi
 G=${PHXBOOT_G:-${PHX_ROOT:-${PHX_UHOME:-}/gpu}}; export HOME=${PHXBOOT_HOME:-${PHX_UHOME:-}}
 # every helper script finds the tools dir through PHX_ROOT (falling back to ~/gpu), and phxctl / mesboot through PHX_SBIN
 export PHX_ROOT="$G"; PHX_SBIN=${PHX_SBIN:-/usr/local/sbin}; export PHX_SBIN
-LOG=${PHXBOOT_LOG:-/var/log/phxboot.log}; MARK=${PHXBOOT_MARK:-/var/db/phxboot.pending}
+LOG=${PHXBOOT_LOG:-/var/log/phxboot.log}; MARK=${PHXBOOT_MARK:-/var/db/phxboot.pending}; BMARK=${PHXBOOT_BMARK:-/var/db/phxboot.bringup}
 OFF=${PHXBOOT_OFF:-$G/phxboot-off}; DESKTOP=${PHXBOOT_DESKTOP:-$G/phxboot-desktop}
 # Failure marker (11-02): every revert to GOP leaves it; while it exists a GOP boot does NOT re-arm
 # phxfb-squat (no reboot loop after a real failure). Remove it by hand (or a SUCCESS boot removes it).
@@ -158,7 +158,39 @@ b21_off(){ b21_ok || return 0
   if [ "$now" = "$want" ]; then rm -f "$B21ORIG"; sync
     echo "b21guard: $(date '+%T') OFF before the Metal WindowServer restart: SHOWFULLNAME back to the user's '$o' (rc $rc, reads '$now'): avatar on the accelerated login"
   else echo "b21guard: $(date '+%T') OFF FAILED: SHOWFULLNAME reads '$now', not the user's '$o' (rc $rc): name + password this login, the user's value kept in $B21ORIG"; fi; }
-if b21_ok; then b21_on "daemon start"
+# Fork hardening: this daemon runs as root and runs this script, everything in $G and $PHX_SBIN's phxctl / mesboot. If
+# a non-root user can change any of them (or a directory above one), that user runs code as root at the next boot. Such
+# an install is refused like the kill switch below (no bring-up; a squat boot reboots onto IONDRV) unless the
+# LaunchDaemon sets PHXBOOT_ALLOW_INSECURE=1. Prints the first such path, or nothing.
+# Audit fix: a symbolic link is unsafe wherever it is (find without -L reads the link's own owner and mode, never its
+# target's, so a root-owned link to a user's file used to pass), a dangling one too; symlinked parent directories are
+# resolved (cd -P) and the real ones walked. It runs before anything reads or writes $G (the login-window guard did).
+unsafe_install(){
+  local p d
+  for p in "$0" "$G" "$MB" "$PHXCTL"; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done
+    d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || { echo "$p"; continue; }
+    p=${d%/}/${p##*/}
+    # the path and what is below it: owned by root, never group- or other-writable, no symbolic link
+    find "$p" -maxdepth 4 \( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \) -print 2>/dev/null | head -1
+    # every directory above it (whoever can write one can swap what is below; a sticky /tmp-style directory cannot)
+    while :; do
+      find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
+      [ "$d" = / ] && break
+      d=$(dirname "$d")
+    done
+  done | head -1; }
+UNSAFE=$(unsafe_install); REFUSE=0
+if [ -n "$UNSAFE" ]; then
+  if [ "${PHXBOOT_ALLOW_INSECURE:-0}" = 1 ]; then
+    echo "WARNING: $UNSAFE can be changed by a non-root user (who can write it runs code as root here); going on: PHXBOOT_ALLOW_INSECURE=1"
+  else
+    REFUSE=1   # refused below, once the squat detection says whether to reboot; until then nothing touches $G
+  fi
+fi
+if [ $REFUSE = 1 ]; then echo "b21guard: not run (unsafe install, refused below)"
+elif b21_ok; then b21_on "daemon start"
 else echo "b21guard: off (~/gpu/phxboot-b21guard = 0): SHOWFULLNAME not managed$([ -e "$B21ORIG" ] && echo " (a guard ON left by an earlier boot stays: the user's value '$(cat "$B21ORIG")' is in $B21ORIG)")"; fi
 # Squat detection (11-02): poll until PhxFBSquatter (squat boot) or an
 # IOFramebuffer (IONDRV/GOP boot) appears, up to 60 s. The old one-shot check ran before the squatter attached on fast
@@ -180,7 +212,11 @@ gpu_dump(){ local d="$HANGDIR/phxhang-$(date '+%Y%m%d-%H%M%S')"; mkdir -p "$d"
             { echo "$1"; date; sysctl -n debug.phxvm 2>&1; "$PHXCTL" regs 0x2004 0x2828 0x2829 0x282a 2>&1; } > "$d/state.txt"
             [ -f "$PTWALK" ] && bash "$PTWALK" > "$d/ptwalk.txt" 2>&1
             ps -axo pid,stat,comm > "$d/ps.txt" 2>&1
-            find /tmp /private/var/folders -name 'nvmtl*.log' 2>/dev/null | while read -r f; do cp "$f" "$d/$(echo "$f" | tr '/' '_')" 2>/dev/null; done
+            # audit fix: regular files only (a FIFO named nvmtl*.log in /tmp, which any user can make, blocked cp and with it
+            # the revert to GOP below), at most 20 MiB each, and the copy gets 5 s at most (best effort: the revert goes on).
+            # /private/tmp, not /tmp: /tmp is a symbolic link on macOS, and find does not descend into a link it is given
+            ( find ${PHXBOOT_DUMPSRC:-/private/tmp /private/var/folders} -type f -name 'nvmtl*.log' -size -20M 2>/dev/null | while read -r f; do cp "$f" "$d/$(echo "$f" | tr '/' '_')" 2>/dev/null; done ) & local cpp=$! w
+            for w in 1 2 3 4 5; do kill -0 $cpp 2>/dev/null || break; sleep 1; done; kill -9 $cpp 2>/dev/null
             grep -E 'fault|VMID' "$d/state.txt" | head -12; }
 # A sleep that a TERM ends at once. Bash runs a trap only after the foreground child exits, so a plain `sleep 5` held
 # the TERM trap below for up to 5 s, the time launchd gives the job before SIGKILL at shutdown (its default ExitTimeOut);
@@ -191,43 +227,31 @@ rearm(){ nvram phxfb-squat=1 || return 1; sync; if nvram phxfb-squat >/dev/null 
 wait_fb(){ for i in $(seq 1 90); do ioreg -rc IOFramebuffer -d0 | grep -q 'class ' && break; sleep 1; done; }
 
 echo "squat boot (PhxFBSquatter holds IOFramebuffer, no IONDRV console): $SQUAT (decided by $SQWHY)"
-# Fork hardening: this daemon runs as root and runs this script, everything in $G and $PHX_SBIN's phxctl / mesboot. If
-# a non-root user can change any of them (or a directory above one), that user runs code as root at the next boot. Such
-# an install is refused like the kill switch below (no bring-up; a squat boot reboots onto IONDRV) unless the
-# LaunchDaemon sets PHXBOOT_ALLOW_INSECURE=1. Prints the first such path, or nothing.
-unsafe_install(){
-  local p d
-  for p in "$0" "$G" "$MB" "$PHXCTL"; do
-    [ -e "$p" ] || continue
-    # the path and what is below it: owned by root, never group- or other-writable (a symlink's own mode is 0777: skipped)
-    find "$p" -maxdepth 4 \( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \) -print 2>/dev/null | head -1
-    # every directory above it (whoever can write one can swap what is below; a sticky /tmp-style directory cannot)
-    d=$(dirname "$p")
-    while :; do
-      find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
-      { [ "$d" = / ] || [ "$d" = . ]; } && break
-      d=$(dirname "$d")
-    done
-  done | head -1; }
-UNSAFE=$(unsafe_install)
-if [ -n "$UNSAFE" ]; then
-  if [ "${PHXBOOT_ALLOW_INSECURE:-0}" = 1 ]; then
-    echo "WARNING: $UNSAFE can be changed by a non-root user (who can write it runs code as root here); going on: PHXBOOT_ALLOW_INSECURE=1"
-  else
+if [ $REFUSE = 1 ]; then
     echo "refusing: $UNSAFE can be changed by a non-root user, who could then run code as root here (docs/INSTALL.md: root-owned PHX_ROOT and PHX_SBIN; PHXBOOT_ALLOW_INSECURE=1 in the LaunchDaemon overrides)"; release
     [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
     exit 0
-  fi
 fi
 # a squat boot has no display until we arm, so every early exit on one must reboot (back to IONDRV) instead
 if [ -e "$OFF" ]; then
-  echo "kill switch present"; release
+  echo "kill switch present"; rm -f "$BMARK"; release   # a bring-up mark left with it would set it again after rm phxboot-off
   [ $SQUAT = 1 ] && { echo "squat boot with the kill switch on: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
   exit 0
 fi
 if [ -e "$MARK" ]; then
   echo "previous attempt did not finish -> GOP (kill switch on, one-shots cleared)"; touch "$OFF"
   rm -f "$MARK" "$DESKTOP"; nvram -d phxfb-boot; nvram -d phxfb-squat; sync
+  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; shutdown -r now; }
+  exit 0
+fi
+# Audit fix (bring-up reboot loop): bringup_navi31.sh arms `shutdown -r +3` (its PSP watchdog) and leaves it armed when a
+# step fails, and a failure that repeats on every boot (untested board, firmware, VBIOS) used to reboot the box every few
+# minutes, forever. BMARK is set before the bring-up and cleared once NMXAccel is up (it covers the SDMA / clock gating /
+# UCLK steps and the claim too; MARK takes over from there on a desktop boot); a failed bring-up sets the kill switch, and
+# a boot that finds BMARK (the box hung or went down in between) does the same without a second try.
+if [ -e "$BMARK" ]; then
+  echo "previous bring-up did not finish (it hung, or the box went down during it) -> GOP (kill switch on, one-shots cleared; rm $OFF to try again)"
+  touch "$OFF"; rm -f "$BMARK" "$DESKTOP"; nvram -d phxfb-boot; nvram -d phxfb-squat; release; sync
   [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; shutdown -r now; }
   exit 0
 fi
@@ -244,7 +268,17 @@ ioreg -l | grep -q '"phx-build"' || { [ $DESK = 1 ] && m2_fail "PhxBringup not l
 # PhxAccel lives in the AuxKC, which does not always load it at boot
 kmutil showloaded 2>/dev/null | grep -q org.vermilion.accel || kmutil load -p "$ACCEL" 2>&1 | tail -2
 echo "== bring-up + claim =="
+# audit: the kexts give the GPU physical system-memory addresses (kIOMemoryMapperNone); an active VT-d remapper does not map them
+ioreg -rc AppleVTD -d0 2>/dev/null | grep -q AppleVTD && echo "WARNING: AppleVTD (VT-d DMA remapping) is active: the GPU's system-memory accesses are not mapped for it (docs/XTX.md: VT-d off or OpenCore DisableIoMapper)"
+touch "$BMARK"; sync
 UPOUT=$(bash "$G/phxctl/navi31_up.sh" 2>&1); echo "$UPOUT" | tail -4
+if ! echo "$UPOUT" | grep -q "navi31 up:"; then
+  # no claim on a GPU whose queues did not pass their tests (a GOP boot would hand it to every app)
+  touch "$OFF"; rm -f "$BMARK"; sync
+  echo "bring-up FAILED: kill switch on ($OFF) so the next boot does not repeat it (its PSP watchdog may still reboot this one); no claim this boot"
+  [ $DESK = 1 ] && m2_fail "bring-up failed"
+  release; exit 0
+fi
 # Idle power: clock gating and the UCLK pin right after the GPU is up, not only after `done`: without them the card sat at
 # ~110 C hotspot / 260 W for the ~2 min of the boot; the late calls below re-apply them after
 # vcn_boot.
@@ -406,9 +440,11 @@ WS0=$(wspid)                 # the first WindowServer (up since boot; it read co
 sysctl -w debug.phxbos_flush=0 >/dev/null 2>&1
 for i in $(seq 1 20); do ioreg -rc NMXAccel -d0 | grep -q NMXAccel && break; sleep 1; done
 if ! ioreg -rc NMXAccel -d0 | grep -q NMXAccel; then
+  rm -f "$BMARK"; sync
   [ $DESK = 1 ] && m2_fail "NMXAccel did not start"
   echo "NMXAccel did not start (apps-only this boot)"; release; exit 0
 fi
+rm -f "$BMARK"; sync
 echo "NMXAccel up"
 
 if [ $DESK = 1 ]; then
