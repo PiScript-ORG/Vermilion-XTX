@@ -1,0 +1,44 @@
+#!/bin/bash
+# alltest.sh [repo]: scenario tests of scripts/build/all.sh with stub tools and stub component scripts.
+set -u
+R=$(cd "${1:-$(dirname "$0")/../../..}" && pwd)
+pass=0; fail=0
+mkworld() {   # a copy of the build scripts with every component script replaced by a recorder
+  W=$(mktemp -d /tmp/alltest.XXXXXX) && [ -d "$W" ] || exit 1
+  mkdir -p "$W/repo/scripts/build" "$W/repo/tools/firmware" "$W/bin" "$W/home"
+  cp "$R/scripts/build/all.sh" "$R/scripts/build/lib.sh" "$W/repo/scripts/build/"
+  for s in kext accel tools metaltest translator radv plugin; do
+    printf '#!/bin/sh\necho "STEP %s $*" >> "%s/calls"\n[ "${FAIL_STEP:-}" = %s ] && exit 3\nexit 0\n' "$s" "$W" "$s" > "$W/repo/scripts/build/$s.sh"
+  done
+  printf '#!/bin/sh\necho "FETCHFW $*" >> "%s/calls"\nmkdir -p "$1"; : > "$1/dcn_3_2_0_dmcub.bin"; : > "$1/psp_13_0_0_sos.bin"\n' "$W" > "$W/repo/tools/firmware/fetch_firmware.sh"
+  for t in xcrun codesign install_name_tool cargo meson ninja glslangValidator; do printf '#!/bin/sh\nexit 0\n' > "$W/bin/$t"; done
+  printf '#!/bin/sh\n[ "$1" = target ] && echo x86_64-apple-darwin\nexit 0\n' > "$W/bin/rustup"
+  printf '#!/bin/sh\necho Darwin\n' > "$W/bin/uname"
+  printf '#!/bin/sh\nexit 0\n' > "$W/bin/python3"
+  chmod +x "$W"/bin/* "$W"/repo/scripts/build/*.sh "$W"/repo/tools/firmware/*.sh
+  # deps present by default: MacKernelSDK, a patched Mesa (git repo), firmware
+  mkdir -p "$W/repo/deps/MacKernelSDK/Headers" "$W/repo/deps/mesa/src/amd/common/darwin" "$W/repo/deps/mesa/include/vulkan"
+  git -C "$W/repo/deps/mesa" init -q
+  echo "int acd_iokit_pci_revision(void);" > "$W/repo/deps/mesa/src/amd/common/darwin/ac_darwin_iokit.c"
+  : > "$W/repo/deps/mesa/include/vulkan/vulkan.h"
+  mkdir -p "$W/home/gpu/fw/navi31"; : > "$W/home/gpu/fw/navi31/dcn_3_2_0_dmcub.bin"; : > "$W/home/gpu/fw/navi31/psp_13_0_0_sos.bin"
+}
+run() { (cd "$W/repo" && env -u MKSDK -u MESA_DIR -u VULKAN_HEADERS -u PHX_FW HOME="$W/home" PATH="$W/bin:/usr/bin:/bin" sh scripts/build/all.sh ${ARG:-} > "$W/out" 2>&1); echo $? > "$W/rc"; }
+check() {   # check <name> <cond...>
+  local n=$1; shift
+  if eval "$*"; then pass=$((pass+1)); echo "PASS $n"; else fail=$((fail+1)); echo "FAIL $n: $*"; sed 's/^/    /' "$W/out" | tail -8; fi
+  rm -rf "$W"; }
+
+mkworld; ARG=--check run; check check_ok '[ "$(cat $W/rc)" = 0 ] && grep -q "prerequisites: ok" $W/out && [ ! -e $W/calls ]'
+mkworld; rm "$W/bin/meson" "$W/bin/glslangValidator"; ARG=--check run; check check_missing '[ "$(cat $W/rc)" = 1 ] && grep -q "meson: brew install meson" $W/out && grep -q "glslangValidator: brew install glslang" $W/out'
+mkworld; printf '#!/bin/sh\necho Linux\n' > "$W/bin/uname"; ARG=--check run; check check_not_mac '[ "$(cat $W/rc)" = 1 ] && grep -q "macOS:" $W/out'
+mkworld; run; check full_order '[ "$(cat $W/rc)" = 0 ] && [ "$(grep -c ^STEP $W/calls)" = 7 ] && [ "$(awk "{print \$2}" $W/calls | tr "\n" " ")" = "kext accel tools metaltest translator radv plugin " ] && grep -q "already applied" $W/out'
+mkworld; FAIL_STEP=translator run; check step_fails '[ "$(cat $W/rc)" = 1 ] && grep -q "translator.sh failed" $W/out && ! grep -q "STEP radv" $W/calls && ! grep -q "STEP plugin" $W/calls'
+mkworld; rm "$W/home/gpu/fw/navi31/psp_13_0_0_sos.bin"; run; check fetch_fw '[ "$(cat $W/rc)" = 0 ] && grep -q "^FETCHFW $W/home/gpu/fw/navi31" $W/calls'
+mkworld; echo "old" > "$W/repo/deps/mesa/src/amd/common/darwin/ac_darwin_iokit.c"; : > "$W/repo/deps/mesa/src/amd/common/darwin/ac_darwin_drm.c"; run; check old_series '[ "$(cat $W/rc)" = 1 ] && grep -q "older patch series" $W/out && [ ! -e $W/calls ]'
+mkworld; rm -rf "$W/repo/deps/mesa/src"; run; check incomplete_mesa '[ "$(cat $W/rc)" = 1 ] && grep -q "incomplete checkout" $W/out'
+mkworld; rm -rf "$W/repo/deps/mesa/src"; git -C "$W/repo/deps/mesa" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x; run; check wrong_rev '[ "$(cat $W/rc)" = 1 ] && grep -q "not f5cb8ee0" $W/out'
+mkworld; rm -rf "$W/repo/deps/mesa/include"; run; check no_vk_headers '[ "$(cat $W/rc)" = 1 ] && grep -q "has no vulkan/vulkan.h" $W/out'
+mkworld; mkdir -p "$W/repo/deps/Vulkan-Headers/include/vulkan"; : > "$W/repo/deps/Vulkan-Headers/include/vulkan/vulkan.h"; printf '#!/bin/sh\necho "VKH=$VULKAN_HEADERS MKSDK=$MKSDK FW=$PHX_FW" >> "%s/calls"\nexit 0\n' "$W" > "$W/repo/scripts/build/plugin.sh"; run; check env_passed '[ "$(cat $W/rc)" = 0 ] && grep -q "VKH=$W/repo/deps/Vulkan-Headers/include MKSDK=$W/repo/deps/MacKernelSDK FW=$W/home/gpu/fw/navi31" $W/calls'
+echo "alltest: $pass passed, $fail failed"
+[ $fail = 0 ]

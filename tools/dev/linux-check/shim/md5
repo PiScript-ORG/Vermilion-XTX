@@ -1,0 +1,4 @@
+#!/bin/sh
+# md5 -q FILE (BSD) on Linux
+[ "$1" = -q ] && shift
+md5sum "$1" | cut -d' ' -f1

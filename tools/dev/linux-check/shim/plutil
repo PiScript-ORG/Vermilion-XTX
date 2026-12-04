@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# Minimal plutil stand-in for the Vermilion mock harness on Linux:
+#   plutil -convert json -o - FILE | plutil -extract KEY raw -o - FILE | plutil -lint FILE
+import plistlib, sys, json, base64
+
+def load(f):
+    with open(f, 'rb') as fh:
+        return plistlib.load(fh)
+
+def jsonable(v):
+    if isinstance(v, dict):
+        return {k: jsonable(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [jsonable(x) for x in v]
+    if isinstance(v, bytes):
+        return base64.b64encode(v).decode()
+    if hasattr(v, 'isoformat'):
+        return v.isoformat()
+    return v
+
+a = sys.argv[1:]
+try:
+    if a[0] == '-lint':
+        load(a[1]); print(a[1] + ': OK'); sys.exit(0)
+    if a[0] == '-convert' and a[1] == 'json':
+        print(json.dumps(jsonable(load(a[-1])), sort_keys=True, separators=(',', ':'))); sys.exit(0)
+    if a[0] == '-extract':
+        key, fmt, f = a[1], a[2], a[-1]
+        v = load(f)
+        for k in key.split('.'):
+            v = v[int(k)] if isinstance(v, list) else v[k]
+        if isinstance(v, bytes):
+            print(base64.b64encode(v).decode())
+        elif isinstance(v, bool):
+            print('true' if v else 'false')
+        elif isinstance(v, (dict, list)):
+            print(json.dumps(jsonable(v)))
+        else:
+            print(v)
+        sys.exit(0)
+except Exception as e:
+    print('plutil: %s' % e, file=sys.stderr); sys.exit(1)
+print('plutil shim: unsupported %r' % a, file=sys.stderr); sys.exit(2)
