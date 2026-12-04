@@ -1,6 +1,6 @@
 # Vermilion-XTX brand
 
-- `vermilion-mark.svg`: the icon (two-tone V on a dark rounded square).
+- `vermilion-mark.svg`: the icon (two-tone V and XTX lettering on a dark rounded square).
 - `vermilion-logo-dark.svg` / `vermilion-logo-light.svg`: adapted upstream icon + Vermilion-XTX wordmark, for dark and light backgrounds.
 - `vermilion-social.png`: original upstream 1280×640 social preview, retained for attribution; it does not represent current fork branding.
 
