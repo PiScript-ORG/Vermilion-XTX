@@ -156,10 +156,10 @@ diff --git a/src/amd/common/amdgpu_devices.c b/src/amd/common/amdgpu_devices.c
        .name = "navi33",
        .radeon_family = CHIP_NAVI33,
 diff --git a/src/amd/common/darwin/ac_darwin_drm.c b/src/amd/common/darwin/ac_darwin_drm.c
-index 0577685..e049ec0 100644
+index 0577685..a9108e7 100644
 --- a/src/amd/common/darwin/ac_darwin_drm.c
 +++ b/src/amd/common/darwin/ac_darwin_drm.c
-@@ -107,7 +107,15 @@ const struct amdgpu_device *
+@@ -107,7 +107,20 @@ const struct amdgpu_device *
  acd_canned_device(void)
  {
     const char *name = getenv("RADV_DARWIN_CANNED");
@@ -168,15 +168,20 @@ index 0577685..e049ec0 100644
 +      return find_canned(name);
 +   /* XTX fork: the RX 7900 XTX (PCI revision 0xC8) gets its own entry (all 96 CUs, 384-bit). Any other revision, or
 +    * no answer from the registry, keeps navi31_xt: its CU masks are a subset of the XTX's, so it is safe on both
-+    * (an XTX then runs on 84 of its 96 CUs). Looked up once; a race only repeats the same read. */
++    * (an XTX is then described as an XT: 84 CUs reported, 20 GL2 channels, extra L2 flushes). Looked up once; the
++    * cache is read and written atomically and only through the local copy, so two first calls on two threads at
++    * worst both read the registry (the same answer) instead of racing on a plain static. */
 +   static int rev = -2;
-+   if (rev == -2)
-+      rev = acd_iokit_pci_revision();
-+   return find_canned(rev == 0xC8 ? "navi31_xtx" : "navi31_xt");
++   int r = p_atomic_read(&rev);
++   if (r == -2) {
++      r = acd_iokit_pci_revision();
++      p_atomic_set(&rev, r);
++   }
++   return find_canned(r == 0xC8 ? "navi31_xtx" : "navi31_xt");
  }
  
  uint32_t
-@@ -380,6 +388,8 @@ acd_get_marketing_name(acd_device_handle dev)
+@@ -380,6 +393,8 @@ acd_get_marketing_name(acd_device_handle dev)
        return "AMD Radeon 780M Graphics";
     if (!strcmp(dev->canned->name, "navi31_xt"))
        return "AMD Radeon RX 7900 XT";
@@ -185,7 +190,7 @@ index 0577685..e049ec0 100644
     return ACD_MARKETING_NAME;
  }
  
-@@ -491,7 +501,7 @@ acd_info_memory(struct acd_device *dev, const struct drm_amdgpu_info *info, void
+@@ -491,7 +506,7 @@ acd_info_memory(struct acd_device *dev, const struct drm_amdgpu_info *info, void
  static bool
  acd_vcn(const struct acd_device *dev)
  {
