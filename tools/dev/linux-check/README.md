@@ -8,6 +8,7 @@ Linux (or macOS) with clang, python3 and bash. No GPU, nothing is installed on a
 | `kcheck.sh [repo]` | Compiles every translation unit of both kexts for `x86_64-apple-macos11` against [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) headers, with the flags of the kexts' `build.sh`. Nothing is linked: that needs Apple's `ld64`. `EXTRA=-DPHX_VKBD` checks the opt-in keyboard build. Expected: every unit `ok`, `warnings=0` |
 | `mock.sh [repo] [scenarios]` | Runs a `tests/mock` suite on Linux (`SUITE=run.sh`, `b15test.sh`, `m7test.sh`, `dettest.sh`, `wm144_guard_test.sh`, `unsafe_mut.sh`, the other `*_mut.sh`). Needs `sudo ./install-shims.sh` once |
 | `alltest.sh [repo]` | 11 scenarios of `scripts/build/all.sh` with stand-ins for the macOS tools and for every component build script |
+| `hostsuite.sh [repo]` | Runs the suites that build host C++ with `xcrun clang++` and ASan/UBSan (`SUITE=recover_test.sh`, `faultdef_test.sh`), with `xcrun` as a pass-through. Needs the sanitizer runtimes (Ubuntu 24.04: `sudo apt-get install -y libclang-rt-18-dev`) |
 | `install-shims.sh` | Linux only, as root: puts `shim/PlistBuddy`, `shim/plutil` and `shim/md5` (Python / shell stand-ins with only the verbs the suites use) at `/usr/libexec/PlistBuddy`, `/usr/bin/plutil`, `/usr/bin/md5`, never over an existing file |
 
 Results at the time of the handoff (December 2026, Linux, clang 18):
@@ -23,7 +24,10 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=unsafe_mut.sh` | 7/7 caught |
 | `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` mutations | all caught |
 | `bootrate_mut.sh` | 52/56: the same 4 `p0pf` misses as upstream (they need a register dump of the target) |
-| `faultdef_test.sh`, `recover_test.sh`, `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need `xcrun` / macOS: not run on Linux |
+| `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |
+| `SUITE=faultdef_test.sh hostsuite.sh` | 18/18, before and after the kernel audit fixes |
+| `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
+| `docs/audit/repro/retired_fix_fuzz.cpp` (`g++ -O2`) | original 1386 of 2,000,000 reads over-report, fixed 0 |
 | `alltest.sh` | 11/11 |
 
 **Never run `tests/mock/*.sh` directly on Linux without a scratch dir.** Upstream's `run.sh` wrote its fake `sleep`,
