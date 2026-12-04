@@ -106,7 +106,8 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    installer of that exact version, and turn automatic updates off. macOS 27 needs Apple silicon, so Tahoe is the last
    macOS for this machine anyway. It boots on the firmware framebuffer: slow, no Liquid Glass. That's expected.
 
-   **Two Intel-specific must-haves** (the reference machine is not an Intel box, so upstream never hit them):
+   **Two Intel-specific must-haves.** Upstream's development began on an AMD Phoenix machine, and macOS has no IOMMU
+   driver for AMD, so the first one never came up there:
    - **VT-d off in the BIOS, or `Kernel > Quirks > DisableIoMapper = true`.** The kexts hand the GPU raw physical
      addresses of system memory (`getPhysicalSegment(..., kIOMemoryMapperNone)` everywhere: page tables, the IH ring,
      every buffer). With an active Intel IOMMU in macOS, those DMAs would be blocked: GPU faults or a hang.
