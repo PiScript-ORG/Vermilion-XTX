@@ -1,0 +1,249 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vermilion XTX fork <vermilion-xtx@example.invalid>
+Date: Fri, 4 Dec 2026 16:00:00 +0000
+Subject: [PATCH 18/18] radv/darwin: canned navi31_xtx (RX 7900 XTX), picked by
+ PCI revision
+
+The RX 7900 XTX (1002:744c revision 0xc8) is the full Navi 31: 96 CUs, 384-bit,
+24 GL2 channels. navi31_xtx is navi31_xt with those values (they match upstream
+Mesa's Navi 31 / gfx1100 entry, which was taken on an XTX). acd_canned_device()
+now reads the GPU's PCI revision from the IORegistry (the "revision-id" of
+PhxBringup's IOPCIDevice) when RADV_DARWIN_CANNED is unset: 0xc8 selects
+navi31_xtx, anything else (or no answer, e.g. in a sandbox) keeps navi31_xt,
+whose CU masks are a subset of the XTX's. Marketing name and the VCN gate know
+the new entry.
+
+---
+diff --git a/src/amd/common/amdgpu_devices.c b/src/amd/common/amdgpu_devices.c
+--- a/src/amd/common/amdgpu_devices.c
++++ b/src/amd/common/amdgpu_devices.c
+@@ -2314,6 +2314,137 @@ const struct amdgpu_device amdgpu_devices[] = {
+          },
+       },
+    },
++   {
++      .name = "navi31_xtx",
++      .radeon_family = CHIP_NAVI31,
++      .hw_ip_gfx = {
++         .hw_ip_version_major = 11,
++         .hw_ip_version_minor = 0,
++         .capabilities_flags = UINT64_C(0),
++         .ib_start_alignment = 32,
++         .ib_size_alignment = 32,
++         .available_rings = 0x1,
++         .ip_discovery_version = 0xb0000,
++      },
++      .hw_ip_compute = {
++         .hw_ip_version_major = 11,
++         .hw_ip_version_minor = 0,
++         .capabilities_flags = UINT64_C(0),
++         .ib_start_alignment = 32,
++         .ib_size_alignment = 32,
++         .available_rings = 0xf,
++         .ip_discovery_version = 0xb0000,
++      },
++      .fw_gfx_me = {
++         .ver = 1486,
++         .feature = 29,
++      },
++      .fw_gfx_pfp = {
++         .ver = 1525,
++         .feature = 29,
++      },
++      .fw_gfx_mec = {
++         .ver = 494,
++         .feature = 29,
++      },
++      .mmr_regs = {
++         0x263e, 0xffffffff, 0x00000545,
++      },
++      .mmr_reg_count = 1,
++      .dev = {
++         .device_id = 0x744c,
++         .chip_rev = 0x00,
++         .external_rev = 0x01,
++         .pci_rev = 0xc8,
++         .family = AMDGPU_FAMILY_GC_11_0_0,
++         .num_shader_engines = 6,
++         .num_shader_arrays_per_engine = 2,
++         .gpu_counter_freq = 100000,
++         .max_engine_clock = UINT64_C(2371000),
++         .max_memory_clock = UINT64_C(1249000),
++         .cu_active_number = 96,
++         .cu_ao_mask = 0x0,
++         .cu_bitmap = {
++            /* RX 7900 XTX: the full Navi 31, nothing harvested (6 SE x 2 SA x 8 CU = 96; upstream Mesa's
++             * Navi 31 entry, PCI revision 0xc8). Layout as gfx_v11_0_get_cu_info: [se % 4][sa + (se / 4) * 2]. */
++            { 0xff, 0xff, 0xff, 0xff, },
++            { 0xff, 0xff, 0xff, 0xff, },
++            { 0xff, 0xff, 0x0, 0x0, },
++            { 0xff, 0xff, 0x0, 0x0, },
++         },
++         .enabled_rb_pipes_mask = 0xffffff,
++         .num_rb_pipes = 24,
++         .num_hw_gfx_contexts = 8,
++         .pcie_gen = 4,
++         .ids_flags = UINT64_C(0x8),
++         .virtual_address_offset = UINT64_C(0x200000),
++         .virtual_address_max = UINT64_C(0x800000000000),
++         .virtual_address_alignment = 4096,
++         .pte_fragment_size = 2097152,
++         .gart_page_size = 4096,
++         .ce_ram_size = 0,
++         .vram_type = 9,
++         .vram_bit_width = 384,
++         .vce_harvest_config = 0,
++         .gc_double_offchip_lds_buf = 0,
++         .prim_buf_gpu_addr = UINT64_C(0),
++         .pos_buf_gpu_addr = UINT64_C(0),
++         .cntl_sb_buf_gpu_addr = UINT64_C(0),
++         .param_buf_gpu_addr = UINT64_C(0),
++         .prim_buf_size = 0,
++         .pos_buf_size = 0,
++         .cntl_sb_buf_size = 0,
++         .param_buf_size = 0,
++         .wave_front_size = 32,
++         .num_shader_visible_vgprs = 1536,
++         .num_cu_per_sh = 8,
++         .num_tcc_blocks = 24,
++         .gs_vgt_table_depth = 32,
++         .gs_prim_buffer_depth = 1792,
++         .max_gs_waves_per_vgt = 32,
++         .pcie_num_lanes = 16,
++         .cu_ao_bitmap = {
++            { 0x0, 0x0, 0x0, 0x0, },
++            { 0x0, 0x0, 0x0, 0x0, },
++            { 0x0, 0x0, 0x0, 0x0, },
++            { 0x0, 0x0, 0x0, 0x0, },
++         },
++         .high_va_offset = UINT64_C(0xffff800000000000),
++         .high_va_max = UINT64_C(0xffffffffffe00000),
++         .pa_sc_tile_steering_override = 0,
++         .tcc_disabled_mask = UINT64_C(0) /* all 24 GL2 channels (6 memory dies) */,
++         .min_engine_clock = UINT64_C(500000),
++         .min_memory_clock = UINT64_C(96000),
++         .tcp_cache_size = 32,
++         .num_sqc_per_wgp = 1,
++         .sqc_data_cache_size = 16,
++         .sqc_inst_cache_size = 32,
++         .gl1c_cache_size = 256,
++         .gl2c_cache_size = 6144,
++         .mall_size = UINT64_C(100663296),
++         .enabled_rb_pipes_mask_hi = 0,
++      },
++      .mem = {
++         .vram = {
++            .total_heap_size = UINT64_C(25753026560),
++            .usable_heap_size = UINT64_C(25681096704),
++            .heap_usage = UINT64_C(7515435008),
++            .max_allocation = UINT64_C(19260822528),
++         },
++         .cpu_accessible_vram = {
++            .total_heap_size = UINT64_C(25753026560),
++            .usable_heap_size = UINT64_C(25681096704),
++            .heap_usage = UINT64_C(7515435008),
++            .max_allocation = UINT64_C(19260822528),
++         },
++         .gtt = {
++            .total_heap_size = UINT64_C(33254252544),
++            .usable_heap_size = UINT64_C(33240895488),
++            .heap_usage = UINT64_C(142462976),
++            .max_allocation = UINT64_C(24930671616),
++         },
++      },
++   },
+    {
+       .name = "navi33",
+       .radeon_family = CHIP_NAVI33,
+diff --git a/src/amd/common/darwin/ac_darwin_drm.c b/src/amd/common/darwin/ac_darwin_drm.c
+index 0577685..e049ec0 100644
+--- a/src/amd/common/darwin/ac_darwin_drm.c
++++ b/src/amd/common/darwin/ac_darwin_drm.c
+@@ -107,7 +107,15 @@ const struct amdgpu_device *
+ acd_canned_device(void)
+ {
+    const char *name = getenv("RADV_DARWIN_CANNED");
+-   return find_canned(name && *name ? name : "navi31_xt");   /* navi31 fork: RX 7900 XT */
++   if (name && *name)
++      return find_canned(name);
++   /* XTX fork: the RX 7900 XTX (PCI revision 0xC8) gets its own entry (all 96 CUs, 384-bit). Any other revision, or
++    * no answer from the registry, keeps navi31_xt: its CU masks are a subset of the XTX's, so it is safe on both
++    * (an XTX then runs on 84 of its 96 CUs). Looked up once; a race only repeats the same read. */
++   static int rev = -2;
++   if (rev == -2)
++      rev = acd_iokit_pci_revision();
++   return find_canned(rev == 0xC8 ? "navi31_xtx" : "navi31_xt");
+ }
+ 
+ uint32_t
+@@ -380,6 +388,8 @@ acd_get_marketing_name(acd_device_handle dev)
+       return "AMD Radeon 780M Graphics";
+    if (!strcmp(dev->canned->name, "navi31_xt"))
+       return "AMD Radeon RX 7900 XT";
++   if (!strcmp(dev->canned->name, "navi31_xtx"))
++      return "AMD Radeon RX 7900 XTX";
+    return ACD_MARKETING_NAME;
+ }
+ 
+@@ -491,7 +501,7 @@ acd_info_memory(struct acd_device *dev, const struct drm_amdgpu_info *info, void
+ static bool
+ acd_vcn(const struct acd_device *dev)
+ {
+-   if (!dev->core->kext || strcmp(dev->canned->name, "navi31_xt"))
++   if (!dev->core->kext || (strcmp(dev->canned->name, "navi31_xt") && strcmp(dev->canned->name, "navi31_xtx")))
+       return false;
+    if (env_is_1("RADV_DARWIN_VCN"))
+       return true;
+diff --git a/src/amd/common/darwin/ac_darwin_iokit.c b/src/amd/common/darwin/ac_darwin_iokit.c
+index 1b04b99..7aee04b 100644
+--- a/src/amd/common/darwin/ac_darwin_iokit.c
++++ b/src/amd/common/darwin/ac_darwin_iokit.c
+@@ -15,6 +15,7 @@
+ #include <stdbool.h>
+ #include <unistd.h>
+ 
++#include <CoreFoundation/CoreFoundation.h>
+ #include <IOKit/IOKitLib.h>
+ #include <mach/mach.h>
+ 
+@@ -140,3 +141,24 @@ acd_kext_open_iokit(struct acd_kext **out)
+    *out = acd_kext_create(&ops, c);
+    return *out ? 0 : -ENOMEM;
+ }
++
++/* fork (XTX): which Navi 31 this is. PhxBringup matches the IOPCIDevice 1002:744c, so the "revision-id" of its
++ * provider (OSData, 4 bytes, little endian) names the board: 0xC8 RX 7900 XTX, 0xCC RX 7900 XT, 0xCE 7900 GRE.
++ * Only reads the registry; -1 when anything is missing. */
++int
++acd_iokit_pci_revision(void)
++{
++   io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(ACD_SERVICE_PHOENIX));
++   if (!svc)
++      return -1;
++   int rev = -1;
++   CFTypeRef p = IORegistryEntrySearchCFProperty(svc, kIOServicePlane, CFSTR("revision-id"), kCFAllocatorDefault,
++                                                 kIORegistryIterateRecursively | kIORegistryIterateParents);
++   if (p) {
++      if (CFGetTypeID(p) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)p) >= 1)
++         rev = CFDataGetBytePtr((CFDataRef)p)[0];
++      CFRelease(p);
++   }
++   IOObjectRelease(svc);
++   return rev;
++}
+diff --git a/src/amd/common/darwin/ac_darwin_kext.h b/src/amd/common/darwin/ac_darwin_kext.h
+index b5c6832..c5e8e58 100644
+--- a/src/amd/common/darwin/ac_darwin_kext.h
++++ b/src/amd/common/darwin/ac_darwin_kext.h
+@@ -114,6 +114,9 @@ int acd_kext_open(struct acd_kext **out);
+ int acd_kext_set_service_class(const char *cls);
+ const char *acd_kext_service_class(void);
+ int acd_kext_open_iokit(struct acd_kext **out);      /* ac_darwin_iokit.c */
++/* fork (XTX): the PCI revision of the GPU behind PhxBringup (its IOPCIDevice's "revision-id"), -1 when the registry
++ * gives no answer (no PhxBringup, or a sandbox that may not read it). 0xC8 = RX 7900 XTX, 0xCC = RX 7900 XT. */
++int acd_iokit_pci_revision(void);                     /* ac_darwin_iokit.c */
+ int acd_mock_open(struct acd_kext **out);            /* ac_darwin_mock.c */
+ 
+ /* Error mapping, contract section 1.1. Logs the "sel %u -> 0x%08x" line for unknown codes. */
+-- 
+2.43.0
