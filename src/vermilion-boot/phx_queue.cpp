@@ -20,17 +20,31 @@ uint64_t PhxBringup::queueFence(const GpuQueue &q) const {
 }
 
 // Everything up to the returned sequence has finished: the oldest submission still running on any queue, minus one.
-// Lock-free reader: an entry is written before `tail` moves past it.
+// Lock-free reader: an entry is written before `tail` moves past it. A reader preempted after taking head can be lapped:
+// gpuSubmit retires entries and reuses their slots (64 of them) with newer submissions, and the first such slot it then
+// meets ended the scan as if nothing older were pending (the global retired jumped to everything emitted: BOs freed,
+// tables zeroed under running work). A slot holding a sequence newer than the one emitted when the scan began was reused
+// after the scan began, so its original entry had retired: skip it. head is read before tail, and at most 64 slots.
 uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask) const {
-    uint64_t r = gSeq;
+    const uint64_t emitted = gSeq;
+    __asm__ __volatile__("" ::: "memory");   // emitted, then head, then tail, then the slots (x86 keeps loads in order)
+    uint64_t r = emitted;
     for (uint32_t qi = 0; qi < 3; qi++) {
         const GpuQueue &q = gq[qi];
         if (!q.ready || !(qmask & (1u << qi)))
             continue;
         const uint64_t done = queueFence(q);
+        const uint32_t head = q.head;
+        __asm__ __volatile__("" ::: "memory");
         const uint32_t tail = q.tail;
-        for (uint32_t i = q.head; i != tail; i++) {
-            if (q.fseq[i & 63] > done && q.vcn) {
+        __asm__ __volatile__("" ::: "memory");
+        const uint32_t pending = tail - head;
+        for (uint32_t k = 0; k < pending && k < 64; k++) {
+            const uint32_t i = head + k;
+            const uint64_t s = q.fseq[i & 63];   // read once: the slot may be reused while this runs
+            if (s > emitted)
+                continue;   // slot reused after this scan began
+            if (s > done && q.vcn) {
                 // b68: a hung VCN must not stall the GFX waits: past 200 ms the entry stops counting
                 if (gVcnStuck)
                     break;
@@ -44,9 +58,9 @@ uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask) const {
                     break;
                 }
             }
-            if (q.fseq[i & 63] > done) {
-                if (q.fseq[i & 63] - 1 < r)
-                    r = q.fseq[i & 63] - 1;
+            if (s > done) {
+                if (s - 1 < r)
+                    r = s - 1;
                 break;
             }
         }
