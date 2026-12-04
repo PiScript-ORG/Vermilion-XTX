@@ -456,10 +456,13 @@ SYSCTL_PROC(_debug, OID_AUTO, phxpt_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_
             "B-14 page-table census per context (leaves by valid PTEs, parked) and reclaim counters");
 static int phxshot_sysctl SYSCTL_HANDLER_ARGS {
     (void)oidp; (void)arg1; (void)arg2;
+    // the frame on the panel is a picture of the desktop: root only, as debug.phxfb1_shot already was (an unprivileged
+    // read here was a screen capture with no Screen Recording permission)
+    if (proc_suser(req->p)) return EPERM;
     return gPhx ? gPhx->shot(req) : ENXIO;
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxshot, CTLTYPE_OPAQUE | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxshot_sysctl, "S",
-            "the scanned-out frame: 'PSHT', width, height, VRAM offset, then BGRA rows");
+            "the scanned-out frame: 'PSHT', width, height, VRAM offset, then BGRA rows (root)");
 static int gEdidSrc = 0x10;
 // b80: phxEdidRead (PhxAMDFB) reads the EDID of the connector lit on pipe 0 (phxddc::scanoutSource); 0 = always gEdidSrc
 static int gEdidAuto = 1, gEdidAutoSrc = -1;

@@ -22,7 +22,9 @@
 #include <IOKit/IOMessage.h>
 #include <IOKit/pwr_mgt/RootDomain.h>
 #include <IOKit/pci/IOPCIDevice.h>
+#ifdef PHX_VKBD   // the debug virtual keyboard (phx_vkbd.cpp) is opt-in: build with PHX_VKBD=1 (src/vermilion-boot/build.sh)
 #include <IOKit/hid/IOHIDDevice.h>
+#endif
 #include <libkern/OSAtomic.h>
 #include <pexpert/pexpert.h>
 #include <sys/sysctl.h>
@@ -40,7 +42,9 @@
 #include "PhxEdid.h"
 #include "PhxHpd.h"   // b102 hot-plug K1 + A2 (phx_hpd.cpp)
 
+#ifdef PHX_VKBD
 extern struct sysctl_oid sysctl__debug_phxkey;   // debug.phxkey, the virtual keyboard (phx_vkbd.cpp)
+#endif
 // b82 (M7 S2): the pipe-1 ladder and the DMCUB ring (phx_pipe2.cpp)
 extern struct sysctl_oid sysctl__debug_phxpipe2, sysctl__debug_phxpipe2_stat, sysctl__debug_phxpipe2_plan,
     sysctl__debug_phxdmub_ring, sysctl__debug_phxdmub_dead, sysctl__debug_phxpipe2_head1, sysctl__debug_phxdmub_trace, sysctl__debug_phxpipe2_mode,   // b87 head1, b88 trace, b90 mode
@@ -84,7 +88,9 @@ static void phxC3LatchPowerOn(uint32_t gpioA);   // b113, phx_pipe2.cpp: called 
 #include "phx_client.cpp"
 #include "phx_debug.cpp"
 #include "phx_wait.cpp"
+#ifdef PHX_VKBD   // a HID keyboard any root process can type through, past the login window: off unless asked for
 #include "phx_vkbd.cpp"
+#endif
 #include "phx_scan_client.cpp"
 #include "phx_pipe2.cpp"
 #include "phx_gamma.cpp"

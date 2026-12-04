@@ -1181,6 +1181,7 @@ static int phxfb1ShotSysctl SYSCTL_HANDLER_ARGS
 }
 static int phxfb1SumSysctl SYSCTL_HANDLER_ARGS
 {
+    if (proc_suser(req->p)) return EPERM;   // samples of head 1's surface: root only, like debug.phxfb1_shot (fork hardening)
     uint32_t v[7] = { 0x4d533150u, 0, 0, 0, 0, 0, 0 };   // 'P1SM'
     IOLock *l = headsLock();
     PhxAMDFB *fb = nullptr;
