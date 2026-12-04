@@ -1,0 +1,4 @@
+#!/bin/sh
+# BSD `sed -i ''` on GNU sed
+if [ "${1:-}" = -i ] && [ "${2+set}" = set ] && [ -z "$2" ]; then shift 2; exec /usr/bin/sed -i "$@"; fi
+exec /usr/bin/sed "$@"
