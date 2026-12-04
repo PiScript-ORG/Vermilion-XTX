@@ -208,24 +208,53 @@ OSDefineMetaClassAndStructors(IOAccelNVRMCarrier, IOService)
 // (com.apple.WebKit.GPUProcess.sb: iokit-connection "IOAccelerator"), so there RADV could not reach PhxBringup and
 // WebGL/WebGPU had no Metal device. The proxy holds a PhxBringup client made for the same task and hands it every call,
 // taking BO_CREATE (3) and BO_IMPORT_HOST (21) also as 15 and 16, numbers the sandbox's message filter passes.
+// Each call holds a reference on the inner client for as long as it runs: XNU does not serialize this class's close with
+// its calls (this kext depends on IOSurface, so no default user-client locking), and a clientClose on one thread used to
+// drop the inner client's last reference while another thread was still inside it (WAITSEQ sleeps up to 2 s there).
 class IOAccelNMXNativeProxy : public IOUserClient {
     OSDeclareDefaultStructors(IOAccelNMXNativeProxy)
 public:
-    IOUserClient *fInner = nullptr;
+    IOUserClient *fInner = nullptr;   // under fInnerLock
+    IOLock *fInnerLock = nullptr;
+    bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE {
+        if (!IOUserClient::initWithTask(owningTask, securityID, type)) return false;
+        fInnerLock = IOLockAlloc();
+        return fInnerLock != nullptr;
+    }
+    void setInner(IOUserClient *in) { IOLockLock(fInnerLock); fInner = in; IOLockUnlock(fInnerLock); }
+    IOUserClient *copyInner() {
+        IOUserClient *in = nullptr;
+        if (!fInnerLock) return nullptr;
+        IOLockLock(fInnerLock);
+        if ((in = fInner)) in->retain();
+        IOLockUnlock(fInnerLock);
+        return in;
+    }
     IOReturn externalMethod(uint32_t sel, IOExternalMethodArguments *a, IOExternalMethodDispatch *, OSObject *, void *) APPLE_KEXT_OVERRIDE {
-        IOUserClient *in = fInner;
+        IOUserClient *in = copyInner();
         if (!in) return kIOReturnNotAttached;
-        return in->externalMethod(sel == 15 ? 3 : sel == 16 ? 21 : sel, a, nullptr, nullptr, nullptr);
+        const IOReturn r = in->externalMethod(sel == 15 ? 3 : sel == 16 ? 21 : sel, a, nullptr, nullptr, nullptr);
+        in->release();
+        return r;
     }
     IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory) APPLE_KEXT_OVERRIDE {
-        return fInner ? fInner->clientMemoryForType(type, options, memory) : kIOReturnNotAttached;
+        IOUserClient *in = copyInner();
+        if (!in) return kIOReturnNotAttached;
+        const IOReturn r = in->clientMemoryForType(type, options, memory);
+        in->release();
+        return r;
     }
     void dropInner() {
-        IOUserClient *in = (IOUserClient *)__atomic_exchange_n((void **)&fInner, nullptr, __ATOMIC_ACQ_REL);
-        if (in) { in->clientClose(); in->release(); }
+        IOUserClient *in = nullptr;
+        if (fInnerLock) { IOLockLock(fInnerLock); in = fInner; fInner = nullptr; IOLockUnlock(fInnerLock); }
+        if (in) { in->clientClose(); in->release(); }   // a call still inside keeps it alive; its clientClose waits for it
     }
     IOReturn clientClose() APPLE_KEXT_OVERRIDE { dropInner(); terminate(); return kIOReturnSuccess; }
-    void free() APPLE_KEXT_OVERRIDE { dropInner(); IOUserClient::free(); }
+    void free() APPLE_KEXT_OVERRIDE {
+        dropInner();
+        if (fInnerLock) { IOLockFree(fInnerLock); fInnerLock = nullptr; }
+        IOUserClient::free();
+    }
 };
 OSDefineMetaClassAndStructors(IOAccelNMXNativeProxy, IOUserClient)
 #endif
@@ -623,7 +652,7 @@ public:
             inner->clientClose(); inner->release();
             return kIOReturnNoMemory;
         }
-        p->fInner = inner;
+        p->setInner(inner);
         if (!p->start(carrier)) { p->detach(carrier); p->release(); return kIOReturnInternalError; }
         static SInt32 logged;
         if (OSIncrementAtomic(&logged) < 8) ALOG("newUserClient('N48N'): RADV's native client through the accelerator (proxy %p)", p);
