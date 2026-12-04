@@ -3,15 +3,18 @@
 # unsafe_mut.sh (XTX fork): mutation check of the daemon's unsafe-install refusal (unsafe_install / UNSAFE in
 # tools/phxctl/phxboot-navi31.sh). Each mutation breaks one property on a copy of the daemon; run.sh must then FAIL at
 # least one of the named unsafe_* scenarios. A mutation whose text is not found is an error. Exit 0 iff all are caught.
-# It also runs docs/audit/hosttests/acl_test.sh (the ACL patterns, entry by entry) and checks that the daemon lists ACLs
-# with /bin/ls when PHXBOOT_LS is not set. As root only: run.sh skips the unsafe_* / acl_* scenarios otherwise.
+# It also runs acl_test.sh (the ACL patterns, entry by entry; kept in the private development repository at
+# docs/audit/hosttests/, or ACL_TEST=<path>; skipped when absent) and checks that the daemon lists ACLs with /bin/ls
+# when PHXBOOT_LS is not set. As root only: run.sh skips the unsafe_* / acl_* scenarios otherwise.
 #   PAR=1 nice -n 19 sudo bash tests/mock/unsafe_mut.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${DAEMON:-$HERE/../../tools/phxctl/phxboot-navi31.sh}
 [ "$(id -u)" = 0 ] || { echo "unsafe_mut: the scenarios it runs need a root-owned fake root: run it as root (sudo)" >&2; exit 2; }
 PRE=0
-if out=$(DAEMON=$SRC bash "$HERE/../../docs/audit/hosttests/acl_test.sh" 2>&1); then echo "OK      ${out##*$'\n'}"
+ACL_TEST=${ACL_TEST:-$HERE/../../docs/audit/hosttests/acl_test.sh}
+if ! [ -e "$ACL_TEST" ]; then echo "SKIP    acl_test.sh (not in this checkout; ACL_TEST=<path> runs it)"
+elif out=$(DAEMON=$SRC bash "$ACL_TEST" 2>&1); then echo "OK      ${out##*$'\n'}"
 else echo "$out" | tail -20; echo "BAD     acl_test.sh failed"; PRE=1; fi
 if grep -qx 'LSACL=${PHXBOOT_LS:-/bin/ls}' "$SRC"; then echo "OK      LSACL defaults to /bin/ls"
 else echo "BAD     the daemon has no line LSACL=\${PHXBOOT_LS:-/bin/ls}"; PRE=1; fi
@@ -37,7 +40,7 @@ mut refusal_goes_on     "unsafe_refused"        '    [ $SQUAT = 1 ] && { echo "s
     exit 0' '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }'
 mut allow_ignored       "unsafe_allowed"        'if [ "${PHXBOOT_ALLOW_INSECURE:-0}" = 1 ]; then' 'if false; then'
 # audit F11: the ACL check. In the trees every allow entry is refused, above them all but the read-only ones; the
-# patterns themselves are covered entry by entry by docs/audit/hosttests/acl_test.sh, these break the wiring
+# patterns themselves are covered entry by entry by acl_test.sh, these break the wiring
 mut acl_never          "acl_write acl_add_file acl_squat" 'if ! o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null) || echo "$o" | grep -Eq "$ACLA"; then' 'if false; then'
 mut acl_tree_fail_open "acl_ls_fails" 'if ! o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null) || echo' 'o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null); if echo'
 mut acl_path_fail_open "acl_ls_fails" 'o=$("$LSACL" -led "$f" 2>/dev/null) || { echo "${f//$nl/?} (ls -led failed)"; continue; }' 'o=$("$LSACL" -led "$f" 2>/dev/null) || continue'

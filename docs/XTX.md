@@ -88,7 +88,7 @@ All of this ran on Linux. No Mac, no GPU.
   | `wm144_guard_test.sh` | 16/16 |
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
-  | New `unsafe_mut.sh` | 43/43 (and `docs/audit/hosttests/acl_test.sh` 421/421) |
+  | New `unsafe_mut.sh` | 43/43 (and `acl_test.sh`, where present, 421/421) |
   | New `upfail_mut.sh` (the bring-up mark) | 6/6 |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
