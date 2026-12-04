@@ -1,7 +1,7 @@
 > **Provenance.** Written on 4 Dec 2026 by an audit subagent of the Claude Code session that made this fork, against
 > branch `xtx-hardened` before its rebase onto PiScript-ORG `main` (the `src/` trees are identical). Paths under
 > `/home/claude/audit/` were that sandbox's: the repro sources are in `docs/audit/repro/` here. The fixes marked "in the
-> patch" are the commits that follow this report on the branch (one per finding group, each naming its K-number);
+> patch" are the commits that follow this report on `main` (one per finding group, each naming its K-number);
 > the rest are open work (HANDOFF.md section 13).
 
 # VermilionBoot.kext + VermilionAccel.kext: kernel bug audit

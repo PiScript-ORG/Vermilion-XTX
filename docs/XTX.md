@@ -41,6 +41,25 @@ The full report, with the ones still open, is [docs/audit/kernel-report.md](audi
 | K-06 | no limit on the RAM all GPU apps together could wire | at most half of your RAM; past that an allocation fails instead of the machine hanging |
 | K-07, K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed (K-07 only in part) |
 
+### Boot-path bugs found by the second audit
+
+The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch. Report:
+[docs/audit/boot-userspace-report.md](audit/boot-userspace-report.md).
+
+| Finding | Upstream | This fork |
+|---|---|---|
+| F1 (critical) | if the GPU start-up failed or hung (the likeliest failure on a card it has never run on), its 3-minute safety reboot fired at every boot: the machine rebooted every few minutes, forever | a failed or unfinished start-up turns the GPU path off (`phxboot-off`), so the next boot is a normal one; delete that file to try again |
+| F2, F3 | the "only root can change what root runs" check could be fooled by a symbolic link, and one step ran before it | links are refused, and the check runs first |
+| F4 | nothing warned you when VT-d would block the GPU's memory access | a `WARNING: AppleVTD` line in the boot log |
+| F5, F6 | PSP errors were ignored, and the 3-minute reboot could stay armed after a start-up that looked fine | the start-up stops at the first PSP error, and a reboot still armed counts as a failure |
+| F7 | a file anyone can create in a temp folder could freeze the crash handler, so the fallback never happened | fixed |
+| F8, F9 | the memory-clock pin took any number; the clock-gating script could leave part of the GPU in safe mode | values checked; safe mode always exited |
+| F10 | a thread-safety slip in how the XTX's device entry is picked | fixed |
+
+One behaviour change: if the machine reboots or shuts down during the first minute or two after boot (while the GPU
+starts up), the next boot treats that as a failed start-up and turns the GPU path off. Wait for `done` in
+`/var/log/phxboot.log` before rebooting, as INSTALL.md already says.
+
 ### RX 7900 XTX
 
 | Piece | Upstream | This fork |

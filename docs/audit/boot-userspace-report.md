@@ -1,8 +1,8 @@
 > **Provenance.** Written on 4 Dec 2026 by the second audit subagent of the Claude Code session that made this fork,
 > against branch `xtx-hardened` at `446a8ff` (before its rebase onto PiScript-ORG `main`; the scripts are identical).
 > Paths under `/home/claude/audit/` were that sandbox's: the host tests are in `docs/audit/hosttests/` here (run
-> them from anywhere; they read this checkout). Every finding's fix is in the commits that follow this report on the
-> branch, F11 aside (a recommendation). One change on top of the patch: the hang dump searches `/private/tmp`, not
+> them from anywhere; they read this checkout). Every finding's fix is in the commits that follow this report on
+> `main`, F11 aside (a recommendation). One change on top of the patch: the hang dump searches `/private/tmp`, not
 > `/tmp`, which is a symbolic link on macOS that `find` does not descend into.
 
 # Vermilion XTX fork: boot-time bring-up and user-space audit

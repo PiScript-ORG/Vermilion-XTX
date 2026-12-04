@@ -13,17 +13,18 @@ could not check is marked as such. Please keep that discipline. The owner explic
 ## 0. The state in twelve lines
 
 1. **Repository:** [`PiScript-ORG/Vermilion-XTX`](https://github.com/PiScript-ORG/Vermilion-XTX) (renamed from
-   `PiScript-ORG/vermilion`; a fork of [leolivm/vermilion](https://github.com/leolivm/vermilion)). The work is on
-   branch **`xtx-hardened`**: started on the owner's `main` at `5632f1e` (branding), with the owner's later `main`
-   (`a4bba0b`: restructured README, `docs/VALIDATION.md`) merged in. It is not merged into `main`: that is the
-   owner's call.
+   `PiScript-ORG/vermilion`; a fork of [leolivm/vermilion](https://github.com/leolivm/vermilion)). Everything is on
+   **`main`**. The work was done on a branch, `xtx-hardened`, which merged the owner's `main` (`a4bba0b`: restructured
+   README, `docs/VALIDATION.md`). At the owner's request `main` was then fast-forwarded to it and the branch deleted.
 2. **Goal:** an accelerated macOS Tahoe desktop (Metal, Liquid Glass) on the owner's **RX 7900 XTX** hackintosh.
 3. **Upstream** supports one machine: an RX 7900 **XT** with two specific 1080p monitors.
 4. **Done:** security hardening (screen capture and root escalation for unprivileged processes closed, debug keyboard
    out of the default build, a root-owned install the boot daemon checks), XTX preparation (a RADV device entry for 96
    CUs / 384-bit, a GART aperture sized from VRAM), `scripts/build/all.sh`, docs (`docs/XTX.md`), dev tooling
-   (`tools/dev/linux-check`), and the fixes from a kernel audit: three critical bugs in upstream's kexts that let any
-   app make the GPU or the kernel use freed memory, three high ones and four smaller ones (section 12).
+   (`tools/dev/linux-check`), and the fixes from two audits (section 12). The kernel audit found three critical bugs
+   in upstream's kexts that let any app make the GPU or the kernel use freed memory, three high ones and four smaller
+   ones. The boot-path audit found that a bring-up failing on the XTX would have rebooted the box every few minutes,
+   forever, plus ten smaller issues.
 5. **Nothing has run on hardware.** The kexts were compiled for the macOS kext target but never linked (no `ld64`
    in the sandbox). No `.kext` binaries exist anywhere: build them on a Mac (the hackintosh itself works).
 6. **Verified so far:** both kexts compile clean (0 warnings). All upstream mock suites pass on the changed scripts
@@ -31,9 +32,9 @@ could not check is marked as such. Please keep that discipline. The owner explic
    are new tests for the new code (unsafe_mut 7/7, alltest 11/11). Patch 0018 applies with `git am`. The host suites
    of the kernel's recovery and fault code pass before and after the audit fixes (recover_test 47/47, faultdef_test
    18/18, with ASan/UBSan).
-7. **Two audit subagents** reviewed the code. The kernel audit is done: 19 findings, with the report and repro
-   sources in `docs/audit/`. The critical and high ones are fixed on the branch, one commit per finding group
-   (section 12). For the boot/userspace audit, see the Audit log at the end of this file.
+7. **Two audit subagents** reviewed the code, and both are done. Kernel: 19 findings, the critical and high ones
+   fixed. Boot path, userspace and Mesa: 11 findings, all fixed except a recommendation. Reports, repro sources and
+   host tests are in `docs/audit/`, and the fixes are one commit per finding group (section 12).
 8. **The owner's hardware right now:** Ryzen 9 5950X on a Gigabyte B550 Gaming X V2 (rev 1.3). **Moving to** an Intel
    i9-14900K on an MSI B760 GAMING PLUS WIFI DDR4. GPU: RX 7900 XTX. Monitors: **two, both below 1080p, 60 or 75 Hz**.
 9. **Second monitor:** not supported, and not fixable without data captured on the owner's own hardware. Plan on one
@@ -118,7 +119,8 @@ When something here disagrees with the code, the code wins: re-check and fix thi
 6. **Ask: GitHub + this handoff.** The branch was rebased onto the owner's `main` (their branding commit), the kernel
    audit's fixes were integrated, and it was pushed as `xtx-hardened`. The repository was then found renamed to
    `PiScript-ORG/Vermilion-XTX`, and the owner's newer `main` (a restructured README and `docs/VALIDATION.md`) was
-   merged into the branch.
+   merged into the branch. The boot-path audit's fixes followed. The owner then asked for everything on `main`:
+   `main` was fast-forwarded to the branch, and the branch was deleted.
 
 ---
 
@@ -177,9 +179,9 @@ the repository.
 
 ## 5. What the fork changed
 
-Commits on `xtx-hardened` (oldest first), on top of `origin/main` = `5632f1e`, which is on top of upstream `9f138ed`.
-Use `git log --oneline origin/main..xtx-hardened` for hashes: they change with every rebase, so they're not repeated
-here.
+The fork's commits sit on `main` after the owner's branding commit `5632f1e`, which is on top of upstream `9f138ed`.
+Use `git log --oneline 5632f1e..main` for the list. Hashes are not repeated here, so this file stays right after a
+rebase.
 
 ### 5.1 tests/mock: refuse to run without a scratch dir; `PHX_MOCK_TMP`
 
@@ -344,6 +346,38 @@ failure scenarios in `docs/audit/kernel-report.md`):
     upstream's "NOT IDLE" path, which now also covers a close that races a submission.
   - GPU present refuses a scanout BO larger than 8 MiB, and the CPU copy path takes over.
   - Surface GPU marks are accepted only from uid 88.
+
+### 5.9 Boot path, userspace and Mesa audit fixes
+
+Four commits after `docs/audit: boot path, userspace and Mesa audit`:
+
+| Commit subject starts with | Findings | What changed |
+|---|---|---|
+| `boot daemon: a failed or hung bring-up` | F1 (critical), F2, F3, F4, F7 | the bring-up mark `/var/db/phxboot.bringup` and the kill switch on a failed or unfinished bring-up, no claim after a failure; symbolic links refused by the unsafe-install check; the check before the login-window guard; an AppleVTD warning; the hang dump takes regular files only, with a time limit, from `/private/tmp` |
+| `bringup_navi31.sh: stop at a refused` | F5, F6 | `psp_ok` / `psp_die` after every PSP command; "watchdog cancelled" only once no `shutdown` is left |
+| `uclk.sh refuses a malformed MHz value` | F8, F9 | MHz validated (digits, no leading 0, at most 65535); an EXIT trap always takes the RLC out of safe mode; `(error)` reads no longer count as 0 |
+| `Mesa 0018: the cached PCI revision` | F10 | `p_atomic_read` / `p_atomic_set` on the revision cache (patch 0018 regenerated); XTX.md's CU statement corrected |
+
+- **Checks, all re-run by the session after integration:**
+  - run.sh 181 scenarios, all passing. `b15_on` failed once in the full run: the harness checked before the
+    background b15 stub had written its line, which the kept log shows. It passed 3/3 alone. Same race as `hp0_fail`.
+  - b15test 159/159, m7test 62/62, dettest 11/11, wm144 16/16.
+  - Mutation runners: unsafe_mut 9/9, upfail_mut 6/6, b21guard 15/15, bootflags 16/16, wsprefs 17/17, watchsrv
+    11/11, relight 50/50.
+  - Host tests in `docs/audit/hosttests/`: psp_ok 10/10, watchdog_tail 3/3, helpers 11/11, pcirev and aperture pass.
+  - The regenerated 0018 reproduces the fixed darwin files exactly.
+- **Reviewed against the code by the session:**
+  - phxctl prints `kr 0x%08x` and `status 0x%08x` for every command `psp_ok` reads, so a good bring-up is not taken
+    for a failed one;
+  - the bring-up mark's window (bring-up to `NMXAccel up`) has no exit that leaves the mark behind, other than a hang
+    or a shutdown;
+  - the documented install creates no symbolic link (`fetch_firmware.sh` and INSTALL.md copy files), so the stricter
+    check refuses nothing on a normal install.
+- **One change on top of the audit's patch:** the hang dump's default search is `/private/tmp /private/var/folders`.
+  `/tmp` is a symbolic link on macOS, and `find` does not descend into a link given as its start point, so upstream's
+  dump never collected `/tmp/nvmtl*.log`.
+- **Behaviour change to know:** a reboot or shutdown during the first minute or two of a boot (from the bring-up to
+  `NMXAccel up`) now leaves the kill switch on. Remove `/Library/Vermilion/phxboot-off` to try again.
 
 ---
 
@@ -550,18 +584,44 @@ Report `docs/audit/kernel-report.md`, repro sources `docs/audit/repro/`.
 - **The fork's own kernel changes (5.2)** were found correct and complete.
 - **XTX:** nothing on the owner's kernel path is tied to the XT, 20 GiB, 84 CUs or revision `0xCC`.
 
-### 12.2 Boot path, userspace and Mesa audit
+### 12.2 Boot path, userspace and Mesa audit: done
 
-See the Audit log at the end of this file for its state.
+Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`.
+
+| id | severity | state | in one line |
+|---|---|---|---|
+| F1 | critical | fixed | a failed or hung bring-up was retried at every boot, and its PSP watchdog rebooted the box each time, forever; a failed bring-up was still claimed |
+| F2 | medium | fixed | the unsafe-install check trusted symbolic links |
+| F3 | medium | fixed | the login-window guard read and wrote the tools dir before that check |
+| F4 | medium (plausible) | warned + documented | VT-d / AppleVTD leaves the GPU's DMA unmapped on the owner's Intel board |
+| F5 | low | fixed | PSP failures and timeouts were ignored |
+| F6 | low | fixed | "watchdog cancelled" printed even when the cancel failed |
+| F7 | low | fixed | the hang dump blocked forever on a FIFO, and the revert to GOP with it |
+| F8 | low | fixed | `uclk.sh pin` took any number (99999 pinned an FCLK minimum; 0456 was octal) |
+| F9 | low | fixed | `gfx_cg.sh` could leave the RLC in safe mode, and clobber CP_INT_CNTL |
+| F10 | low | fixed | the 0018 revision cache was unsynchronised; XTX.md's "84 of 96 CUs" was wrong |
+| F11 | low (plausible) | open | macOS ACLs are not part of the unsafe-install check |
+
+- **Verified correct, with no finding:**
+  - mesboot's aperture, bit-identical to Linux for XT and XTX;
+  - the firmware choice and every firmware offset;
+  - the SMU message IDs and init order (Linux with SCPM);
+  - the GC register offsets;
+  - `smumetrics.py`'s struct offsets;
+  - 0018's IOKit lookup;
+  - the darwin backend's handle bounds and sync locking;
+  - the Metal plugin, which has no XT constants.
+- **Residual notes:** running the daemon twice in one boot reloads the SMU firmware (INSTALL.md 7.1 forbids it), and
+  mesboot's MES/KIQ ring writers never wrap (fine for the boot path).
 
 ---
 
 ## 13. Open work, in priority order
 
-1. **The boot/userspace audit**, if 12.2 / the Audit log says it is not integrated yet. For each CONFIRMED finding:
-   reproduce it, review the proposed diff against the code, apply it, re-run the checks (section 10), and commit one
-   finding group per commit with the evidence in the message. For PLAUSIBLE findings, investigate before touching
-   anything.
+1. **Audit leftovers:** F11 (refuse any path whose `ls -led` shows an ACL entry granting write, append, add_file,
+   add_subdirectory, delete_child or writesecurity, tolerating the stock `group:everyone deny delete` entries). The
+   same discipline as before applies to anything new: reproduce, review against the code, apply, re-run section 10's
+   checks, one finding group per commit with the evidence.
 2. **The owner's hardware bring-up** (section 14). Support them through it and collect logs.
 3. **The open kernel findings** (12.1), most valuable first:
    - K-08: wait for ring space and VMIDs without `gpuLock`;
@@ -584,8 +644,8 @@ See the Audit log at the end of this file for its state.
    lighting the owner's monitor on its port (ftrace on the `amdgpu_dc_wreg` tracepoint + kprobes on the DMUB
    command submission), a generator to the `phx_s2_step` format, new allow-lists in `PhxPipe2.h` for that DIG/PHY,
    and the survey's pipe-0 requirement generalized.
-8. **Keep up with upstream** (`leolivm/vermilion`): rebase `xtx-hardened` with `git am -3`. Expect conflicts in
-   README/INSTALL (branding).
+8. **Keep up with upstream** (`leolivm/vermilion`): bring its new commits in with `git am -3` or a merge. Expect
+   conflicts in README/INSTALL (branding).
 9. **Wording/doc debt:** several daemon log messages still say `~/gpu/<flag>` (cosmetic; the mock suites match some
    of them, so change them together).
 
@@ -607,7 +667,7 @@ Prereqs: plain macOS Tahoe 26.7.1 boots through OpenCore. VT-d off / `DisableIoM
 
 1. `xcode-select --install`, Homebrew, `brew install meson ninja glslang`, rustup (+ target x86_64-apple-darwin),
    `python3 -m pip install --user mako pyyaml markupsafe packaging`.
-2. `git clone -b xtx-hardened https://github.com/PiScript-ORG/Vermilion-XTX && cd Vermilion-XTX && scripts/build/all.sh
+2. `git clone https://github.com/PiScript-ORG/Vermilion-XTX && cd Vermilion-XTX && scripts/build/all.sh
    --check`, then `scripts/build/all.sh`. If a step fails, keep the full output: it's the first real run of all.sh,
    so its bugs are yours to fix.
 3. Install per `docs/INSTALL.md` sections 1-7 (`/Library/Vermilion`). Get the NVMTLDriver.bundle skeleton from
@@ -650,7 +710,7 @@ What failure looks like and where to look:
 ## 15. Reference data
 
 - **Upstream:** https://github.com/leolivm/vermilion (base `9f138ed`, "docs: spirv-val is not needed at run time").
-- **Fork:** https://github.com/PiScript-ORG/Vermilion-XTX (formerly `PiScript-ORG/vermilion`), branch `xtx-hardened`.
+- **Fork:** https://github.com/PiScript-ORG/Vermilion-XTX (formerly `PiScript-ORG/vermilion`), branch `main`.
 - **Mesa:** `f5cb8ee032adabef599ae892ec4e42d796b84da9` (gitlab.freedesktop.org/mesa/mesa). Upstream Mesa's canned
   XTX: `src/amd/drm-shim/amdgpu_devices.c` entry `gfx1100` (Android mirror `a334fb005bc`).
 - **linux-firmware:** pinned commit `add225168d0d1ba4c174d5eb15272b53de01ad5a` (tag 20250917; unchanged to 20251111).
@@ -688,4 +748,8 @@ What failure looks like and where to look:
 - Pushed `xtx-hardened`. The repository turned out to be renamed `PiScript-ORG/Vermilion-XTX`, and the owner's
   `main` had moved to `a4bba0b` (restructured README, `docs/VALIDATION.md`). That `main` was merged into the branch;
   README and INSTALL.md conflicts were resolved by keeping the owner's text plus this branch's pointers.
-- The boot/userspace audit was still running at this point.
+- ~17:08 UTC: the boot/userspace audit finished (section 12.2). Its report and host tests were committed, and its
+  patch was reviewed and integrated as four commits (5.9), with the hang dump's `/private/tmp` change on top. Patch
+  0018 was regenerated and checked against the reconstruction. Every suite was re-run.
+- The owner asked for everything on `main`. `main` was fast-forwarded to the branch (it already contained the
+  owner's `a4bba0b`), and `xtx-hardened` was deleted on GitHub.
