@@ -22,7 +22,8 @@ RING_OFF=0x3000000
 TOC_BUF=0xF00000            # fw_buf-relative
 TOC_MC_LO=0x08F00000        # 0x80_0000_0000 + 128 MiB + 15 MiB
 TMR_MC_LO=0x06000000        # 0x80_0000_0000 + 96 MiB
-TMR_SIZE=0x1300000          # Linux SETUP_TMR size on this card
+TMR_SIZE=0x1300000          # Linux SETUP_TMR size on the reference XT; the PSP's LOAD_TOC answer replaces it (toc_tmr)
+TMR_CAP=0x1400000           # the TMR room the VRAM layout keeps at 96 MiB (PhxNativeABI.h PHX_VRAM_TMR_CAP)
 TMR_PA_LO=0x06000000        # system_phy_addr = VRAM offset (MMMC_VM_FB_OFFSET reads 0 on this dGPU)
 
 for f in psp_13_0_0_sos.bin smu_13_0_0.bin sdma_6_0_0.bin gc_11_0_0_pfp.bin gc_11_0_0_me.bin gc_11_0_0_mec.bin \
@@ -64,6 +65,30 @@ psp_ok(){ case "$1" in *"kr 0x00000000"*) case "$1" in *"status 0xffffffff"*) re
 psp_die(){ echo "PSP $1 failed or timed out ($(echo "$2" | tail -1)); stopping, the watchdog reboots in a few minutes"; exit 1; }
 L(){ local out; out=$(P loadfw "$@" 2>&1 | grep loadfw); echo "$out" | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
      psp_ok "$out" || psp_die "LOAD_IP_FW (fw type $4)" "$out"; }
+# The TMR size the PSP asks for: Linux takes it from the LOAD_TOC response (psp_load_toc: resp.tmr_size, psp_gfx_if.h
+# struct psp_gfx_resp +16, the response being at +864 of the 1 KiB command buffer) and SETUP_TMR reserves that much
+# (psp_tmr_init; the buffer is page-sized, amdgpu_bo_create_kernel). The kext keeps the command buffer in VRAM at
+# ring + 0x4000 (PHX_PSP_CMD_REL) and clears it only when the next command is written, so it is read right after
+# LOAD_TOC. A size the layout's TMR room holds is used, as Linux would; a bigger one stops the bring-up (it would
+# reach towards fw_buf). An unreadable or zero answer keeps the reference XT's 0x1300000, which is what ran before.
+# The line also goes to fwaddr.log: on a good bring-up the boot log keeps only the last lines of this script's output.
+tmr_log(){ echo "$1" | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"; }
+toc_tmr(){ local out v
+  out=$(P vram "$(printf '0x%x' $((RING_OFF + 0x4000 + 864 + 16)))" 1 2>&1)
+  v=$(echo "$out" | sed -n 's/^vram+0x[0-9a-fA-F]\{8\}: \([0-9a-fA-F]\{8\}\)$/\1/p' | head -1)
+  if [ -z "$v" ] || [ $((16#$v)) -eq 0 ]; then
+    tmr_log "TMR: no size in the LOAD_TOC response ($(echo "$out" | tail -1)); keeping $TMR_SIZE, the reference XT's"; return 0
+  fi
+  v=$(( (16#$v + 0xfff) & ~0xfff ))
+  if [ $v -eq $((TMR_SIZE)) ]; then
+    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), as on the reference XT"
+  elif [ $v -le $((TMR_CAP)) ]; then
+    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), not the reference XT's $TMR_SIZE: using the PSP's size, as Linux does"
+    TMR_SIZE=$(printf '0x%x' $v)
+  else
+    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), more than the $TMR_CAP the VRAM layout keeps for it at 96 MiB; stopping, the watchdog reboots in a few minutes"
+    return 1
+  fi; }
 
 # RESUME=after_tmr: continue on the ring left by an earlier STOP_AFTER=smu run (sOS up, SMU fw + TMR already
 # loaded). Loading the SMU firmware a second time into a running SMU is something Linux never does.
@@ -91,6 +116,7 @@ if [ "${RESUME:-}" != after_tmr ]; then
   echo "== LOAD_TOC (from psp_13_0_0_sos.bin) =="
   P stage "$FW/psp_13_0_0_sos.bin" 257040 2304 $TOC_BUF >/dev/null
   out=$(P raw 0x20 $TOC_MC_LO 0x80 0x900 0 0 0 2>&1); echo "$out"; psp_ok "$out" || psp_die LOAD_TOC "$out"
+  toc_tmr || exit 1
 
   echo "== load firmware =="
   L "$FW/smu_13_0_0.bin" 256 261632 18 0x000000            # SMC (before SETUP_TMR, as Linux)
