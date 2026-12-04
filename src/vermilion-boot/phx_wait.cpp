@@ -54,7 +54,10 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
     const uint64_t l1 = phxNowNs();
     uint64_t target = a->scalarInput[0];
     const uint64_t em = emitted;
+    const bool gone = closed;
     IOLockUnlock(lock);
+    if (gone)
+        return kIOReturnNotAttached;
     phxCallNote(64, l1 - l0, phxNowNs() - l1);
     if (target == PHXN_SEQ_LAST)
         target = em;
@@ -139,9 +142,11 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
             const uint64_t r0 = phxNowNs();
             IOLockLock(lock);
             const uint64_t r1 = phxNowNs();
-            reap();
-            flushBos();
-            if (pendFenceSeq && pendFenceSeq <= retired) {
+            if (!closed) {   // clientClose ran during the wait: its BOs are gone or kept for good, nothing to flush or write
+                reap();
+                flushBos();
+            }
+            if (!closed && pendFenceSeq && pendFenceSeq <= retired) {
                 Bo *fb = findBo(pendFenceHandle);
                 if (fb && fb->kva && pendFenceOffset + 8 <= fb->size)
                     bcopy(&pendFenceSeq, fb->kva + pendFenceOffset, 8);
