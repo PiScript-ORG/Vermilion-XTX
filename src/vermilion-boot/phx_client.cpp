@@ -302,7 +302,9 @@ IOReturn IOAccelPhxNativeClient::doSurfGpuMark(IOExternalMethodArguments *a) {
     static IOService *accel;   // PhxAccel's accelerator never unloads once matched
     if (!accel) {
         // b96: its class is NMXAccel (nmx_accel_names.h renames NVAccel); b95 matched "NVAccel" and found nothing
-        IOService *s = IOService::copyMatchingService(IOService::serviceMatching("NMXAccel"));
+        OSDictionary *m = IOService::serviceMatching("NMXAccel");   // retained: released here, not leaked per call
+        IOService *s = m ? IOService::copyMatchingService(m) : nullptr;
+        OSSafeReleaseNULL(m);
         if (!s) return kIOReturnSuccess;
         if (!OSCompareAndSwapPtr(nullptr, s, &accel)) s->release();
     }
@@ -912,7 +914,11 @@ IOReturn IOAccelPhxNativeClient::doSubmit(IOExternalMethodArguments *a) {
                     if (!bo || !bo->kva)
                         break;
                     const uint32_t *d = reinterpret_cast<const uint32_t *>(bo->kva + maps[m].off + (va[i] - maps[m].va));
-                    const uint32_t cnt = dw[i] < 96 ? dw[i] : 96;
+                    // the IB may run on into the next map (ibCovered accepts that): dump only what lies in this one,
+                    // never past the end of this BO's kernel buffer
+                    const uint64_t inMap = (maps[m].va + maps[m].size - va[i]) / 4;
+                    uint32_t cnt = dw[i] < 96 ? dw[i] : 96;
+                    if (cnt > inMap) cnt = static_cast<uint32_t>(inMap);
                     for (uint32_t j = 0; j < cnt; j += 8)
                         IOLog("PhxIB %u.%u +%02x: %08x %08x %08x %08x %08x %08x %08x %08x\n", (unsigned)(emitted + 1), i, j,
                               d[j], j + 1 < cnt ? d[j + 1] : 0, j + 2 < cnt ? d[j + 2] : 0, j + 3 < cnt ? d[j + 3] : 0,

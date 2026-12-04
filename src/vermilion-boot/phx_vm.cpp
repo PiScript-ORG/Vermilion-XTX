@@ -130,7 +130,7 @@ uint32_t PhxBringup::vmidAlloc() {
         if (!c.chunk[0]) {
             c.phys = ptTablePhys(c, 0);
             if (!c.phys)
-                break;
+                continue;   // pool exhausted: a free context that already owns tables may still be further on
             c.pages = kPtChunks * kPtChunkPages;
         }
         c.used = 1;

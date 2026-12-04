@@ -56,6 +56,7 @@ OSDefineMetaClassAndStructors(PhxDisplay, IOService)
 #include "nvkms-kapi.h"
 #endif
 #include <sys/sysctl.h>
+#include <sys/kauth.h>   // kauth_getuid: nvSurfGpuEscape's WindowServer check
 #include <libkern/OSAtomic.h>
 extern "C" {   // kern/thread_call.h and kern/clock.h clash with the family headers here, so the KPIs are declared by hand
 struct thread_call *thread_call_allocate(void (*func)(void *, void *), void *param0);
@@ -2142,6 +2143,9 @@ static bool nvAccelRestoreParkedForDirty(NVResource *res, NVVidMemory *vm, unsig
 static unsigned nvSurfGpuEscape(const struct NVRMSurfShareEsc *p)
 {
     if (!gSurfGpuOn) return NVRM_SS_OFF;
+    // the process name alone is anyone's to pick (it is the executable's file name): WindowServer also runs as
+    // _windowserver (uid 88, as PhxBringup's scanout selectors require), which another user's process cannot be
+    if (kauth_getuid() != 88) return NVRM_SS_OFF;
     char nm[32] = { 0 };
     proc_selfname(nm, sizeof nm);
     if (strcmp(nm, "WindowServer")) return NVRM_SS_OFF;
