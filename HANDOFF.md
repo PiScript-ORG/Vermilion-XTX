@@ -12,8 +12,11 @@ could not check is marked as such. Please keep that discipline. The owner explic
 
 ## 0. The state in twelve lines
 
-1. **Repository:** `PiScript-ORG/vermilion` (a fork of [leolivm/vermilion](https://github.com/leolivm/vermilion)). The
-   work is on branch **`xtx-hardened`**, on top of the owner's `main` commit `5632f1e` (Vermilion-XTX branding).
+1. **Repository:** [`PiScript-ORG/Vermilion-XTX`](https://github.com/PiScript-ORG/Vermilion-XTX) (renamed from
+   `PiScript-ORG/vermilion`; a fork of [leolivm/vermilion](https://github.com/leolivm/vermilion)). The work is on
+   branch **`xtx-hardened`**: started on the owner's `main` at `5632f1e` (branding), with the owner's later `main`
+   (`a4bba0b`: restructured README, `docs/VALIDATION.md`) merged in. It is not merged into `main`: that is the
+   owner's call.
 2. **Goal:** an accelerated macOS Tahoe desktop (Metal, Liquid Glass) on the owner's **RX 7900 XTX** hackintosh.
 3. **Upstream** supports one machine: an RX 7900 **XT** with two specific 1080p monitors.
 4. **Done:** security hardening (screen capture and root escalation for unprivileged processes closed, debug keyboard
@@ -112,8 +115,10 @@ When something here disagrees with the code, the code wins: re-check and fix thi
 5. **Ask: fix the other issues, and run subagents for an "insane depth check".** Two audit subagents were launched
    (kernel; boot path + userspace + Mesa). The session added the OpenCore resolution guidance and the Intel
    must-haves (VT-d, BAR0) to `docs/XTX.md`.
-6. **Ask: GitHub + this handoff.** The branch was rebased onto the owner's `main` (their branding commit) and pushed
-   to `PiScript-ORG/vermilion` as `xtx-hardened`.
+6. **Ask: GitHub + this handoff.** The branch was rebased onto the owner's `main` (their branding commit), the kernel
+   audit's fixes were integrated, and it was pushed as `xtx-hardened`. The repository was then found renamed to
+   `PiScript-ORG/Vermilion-XTX`, and the owner's newer `main` (a restructured README and `docs/VALIDATION.md`) was
+   merged into the branch.
 
 ---
 
@@ -588,12 +593,21 @@ See the Audit log at the end of this file for its state.
 
 ## 14. Hardware playbook (first attempt on the owner's Intel build)
 
+The owner's `docs/VALIDATION.md` sets the rules for any hardware run, and they come first:
+- a static review before anything is loaded;
+- a recoverable test system with an independent boot path;
+- one subsystem at a time;
+- stop on any unexpected clock, voltage, temperature, power, memory or firmware error;
+- a test record for every run: commit, macOS build, board model and revision, firmware, monitors, results, logs.
+
+The steps below are a concrete first pass within those rules. Fill in the test record as you go.
+
 Prereqs: plain macOS Tahoe 26.7.1 boots through OpenCore. VT-d off / `DisableIoMapper`, iGPU off, Above 4G on,
 `MacPro7,1` + RestrictEvents. **One monitor connected.** A copy of the working EFI on a USB stick.
 
 1. `xcode-select --install`, Homebrew, `brew install meson ninja glslang`, rustup (+ target x86_64-apple-darwin),
    `python3 -m pip install --user mako pyyaml markupsafe packaging`.
-2. `git clone -b xtx-hardened https://github.com/PiScript-ORG/vermilion && cd vermilion && scripts/build/all.sh
+2. `git clone -b xtx-hardened https://github.com/PiScript-ORG/Vermilion-XTX && cd Vermilion-XTX && scripts/build/all.sh
    --check`, then `scripts/build/all.sh`. If a step fails, keep the full output: it's the first real run of all.sh,
    so its bugs are yours to fix.
 3. Install per `docs/INSTALL.md` sections 1-7 (`/Library/Vermilion`). Get the NVMTLDriver.bundle skeleton from
@@ -636,7 +650,7 @@ What failure looks like and where to look:
 ## 15. Reference data
 
 - **Upstream:** https://github.com/leolivm/vermilion (base `9f138ed`, "docs: spirv-val is not needed at run time").
-- **Fork:** https://github.com/PiScript-ORG/vermilion, branch `xtx-hardened`.
+- **Fork:** https://github.com/PiScript-ORG/Vermilion-XTX (formerly `PiScript-ORG/vermilion`), branch `xtx-hardened`.
 - **Mesa:** `f5cb8ee032adabef599ae892ec4e42d796b84da9` (gitlab.freedesktop.org/mesa/mesa). Upstream Mesa's canned
   XTX: `src/amd/drm-shim/amdgpu_devices.c` entry `gfx1100` (Android mirror `a334fb005bc`).
 - **linux-firmware:** pinned commit `add225168d0d1ba4c174d5eb15272b53de01ad5a` (tag 20250917; unchanged to 20251111).
@@ -671,4 +685,7 @@ What failure looks like and where to look:
 - ~16:50 UTC: the kernel audit finished. Its report and repro sources were committed as `docs/audit/`, and its patch
   was reviewed and integrated as six commits (5.8). Each commit compiles on its own; the host suites are unchanged.
   `docs/XTX.md`'s VRAM-window note was corrected (240 MiB, not ~164).
+- Pushed `xtx-hardened`. The repository turned out to be renamed `PiScript-ORG/Vermilion-XTX`, and the owner's
+  `main` had moved to `a4bba0b` (restructured README, `docs/VALIDATION.md`). That `main` was merged into the branch;
+  README and INSTALL.md conflicts were resolved by keeping the owner's text plus this branch's pointers.
 - The boot/userspace audit was still running at this point.
