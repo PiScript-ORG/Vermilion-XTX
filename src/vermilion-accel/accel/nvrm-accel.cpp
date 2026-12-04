@@ -1813,6 +1813,7 @@ SYSCTL_INT(_debug, OID_AUTO, nvaccel_h1dump_at, CTLFLAG_RW | CTLFLAG_LOCKED, &gH
 static int nvaccel_h1trace_sysctl SYSCTL_HANDLER_ARGS {
     (void)oidp; (void)arg1; (void)arg2;
     if (req->newptr) return EPERM;
+    if (proc_suser(req->p)) return EPERM;   // row signatures of head-1 frames: root only (fork hardening)
     const unsigned n = (unsigned)(gH1N < gH1Want ? gH1N : gH1Want) > kH1Max ? kH1Max : (unsigned)(gH1N < gH1Want ? gH1N : gH1Want);
     const unsigned cap = 96 * kH1Max + 128;
     char *b = (char *)IOMalloc(cap);
@@ -1832,6 +1833,9 @@ SYSCTL_PROC(_debug, OID_AUTO, nvaccel_h1trace, CTLTYPE_STRING | CTLFLAG_RD | CTL
 static int nvaccel_h1dump_sysctl SYSCTL_HANDLER_ARGS {
     (void)oidp; (void)arg1; (void)arg2;
     if (req->newptr) return EPERM;
+    // a kept head-1 frame is a picture of the desktop: root only, as debug.phxfb1_shot (once root armed
+    // debug.nvaccel_h1dump_at, any user could read it back for the rest of the boot)
+    if (proc_suser(req->p)) return EPERM;
     if (!gH1Dump || gH1DumpHdr[0] != 0x54485350u) return ENOENT;
     const size_t len = (size_t)gH1DumpHdr[1] * 4 * gH1DumpHdr[2];
     if (!req->oldptr) return SYSCTL_OUT(req, nullptr, sizeof gH1DumpHdr + len);

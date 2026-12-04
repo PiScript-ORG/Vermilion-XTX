@@ -13,8 +13,10 @@ rm -rf "$HERE/build"
 mkdir -p "$OUT/Contents/MacOS"
 [ -f "$HERE/phx_c3_image.inc" ] || { echo "missing phx_c3_image.inc: run tools/firmware/c3_image.py (needs linux-firmware dcn_3_2_0_dmcub.bin, tools/firmware/fetch_firmware.sh)" >&2; exit 1; }
 
+# PHX_VKBD=1 builds the debug virtual keyboard (debug.phxkey, phx_vkbd.cpp) in; it is left out by default.
+VKBD=""; [ "${PHX_VKBD:-0}" = 1 ] && VKBD="-DPHX_VKBD"
 CFLAGS="-arch x86_64 -mmacosx-version-min=11.0 -mkernel -fno-builtin -fno-common -nostdinc
-  -I$MKSDK/Headers -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -Os -Wall $PFX"
+  -I$MKSDK/Headers -DKERNEL -DKERNEL_PRIVATE -DDRIVER_PRIVATE -DAPPLE -DNeXT -Os -Wall $VKBD $PFX"
 
 clang -x c $CFLAGS -c "$HERE/kmod_info.c" -o "$HERE/build/kmod_info.o"
 clang++ $CFLAGS -std=c++17 -fapple-kext -fno-rtti -fno-exceptions \
