@@ -18,8 +18,11 @@ mut_check() { local out
   if echo "$out" | grep -q '^FAIL'; then echo "CAUGHT  $1 ($(echo "$out" | grep '^FAIL' | awk '{print $2}' | tr '\n' ' '))"
   else echo "MISSED  $1 (all of: $2 passed)"; fi; }
 mut never_unsafe        "unsafe_refused unsafe_squat" 'UNSAFE=$(unsafe_install)' 'UNSAFE='
-mut no_group_write      "unsafe_refused"        '\( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \)' '\( ! -user root -o \( ! -type l -perm -0002 \) \)'
-mut no_other_write_dir  "unsafe_squat"          '\( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \)' '\( ! -user root -o \( ! -type d ! -type l \( -perm -0020 -o -perm -0002 \) \) \)'
+mut no_group_write      "unsafe_refused"        '\( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \)' '\( -type l -o ! -user root -o -perm -0002 \)'
+mut no_other_write_dir  "unsafe_squat"          '\( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \)' '\( -type l -o ! -user root -o \( ! -type d \( -perm -0020 -o -perm -0002 \) \) \)'
+mut symlink_trusted     "audit_unsafe_symlink audit_unsafe_symlink_mb" '\( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \)' '\( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \)'
+mut guard_before_check  "audit_unsafe_b21_leak audit_unsafe_b21_create" 'if [ $REFUSE = 1 ]; then echo "b21guard: not run (unsafe install, refused below)"
+elif b21_ok' 'if b21_ok'
 mut tools_dir_skipped   "unsafe_refused unsafe_squat" 'for p in "$0" "$G" "$MB" "$PHXCTL"; do' 'for p in "$0" "$MB" "$PHXCTL"; do'
 mut squat_no_reboot     "unsafe_squat"          '[ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }' ':'
 mut refusal_goes_on     "unsafe_refused"        '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }

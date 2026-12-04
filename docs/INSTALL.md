@@ -20,7 +20,9 @@ Before any future hardware testing, prepare a separate bootable recovery environ
   untested on hardware: see [XTX.md](XTX.md), which also says what to expect with other monitors (one monitor, at the
   firmware's mode).
 - BIOS: Above 4G decoding and Resizable BAR on, CSM off, plus the usual OpenCore settings for your board
-  (unverified: whether the kexts need the full BAR has not been tested).
+  (unverified: whether the kexts need the full BAR has not been tested). On an Intel board, VT-d off, or OpenCore
+  `Kernel > Quirks > DisableIoMapper` = `true`: the kexts hand the GPU physical system-memory addresses, which an
+  active `AppleVTD` does not map for it ([XTX.md](XTX.md)).
 - No other driver may bind the GPU: leave WhateverGreen out or disabled (it is disabled on the upstream reference machine).
 
 ### OpenCore
@@ -416,13 +418,16 @@ firmware, and loading it again into a running SMU is something the Linux driver 
 2. Stops if the kill switch `/Library/Vermilion/phxboot-off` exists (a squat boot first reboots onto the firmware framebuffer).
 3. Stops if the in-progress mark `/var/db/phxboot.pending` exists, i.e. the previous desktop attempt never finished:
    it creates the kill switch, clears the one-shots and stays on the firmware framebuffer (rebooting first on a squat
-   boot).
+   boot). The same for the bring-up mark `/var/db/phxboot.bringup` (set from the bring-up until `NMXAccel` is up):
+   the box hung or went down during the bring-up (`previous bring-up did not finish`).
 4. A **desktop-arm boot** is a squat boot or one with `/Library/Vermilion/phxboot-desktop`. On it, the daemon sets `phxfb-boot`
    (read once by `PhxAMDFB`).
 5. Waits for `phx-build` in ioreg, loads `VermilionAccel.kext` with `kmutil load -p` if the AuxKC did not, and runs the
    bring-up (`/Library/Vermilion/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES, KIQ, compute and gfx queues; it arms a 3-minute
    reboot in case the PSP hangs and cancels it at the end). Then SDMA idle, clock gating and the memory clock pin, each
-   behind its flag, and `mesboot claim`.
+   behind its flag, and `mesboot claim`. A bring-up that fails sets the kill switch (`bring-up FAILED`: a failure that
+   repeats would otherwise reboot the box through that watchdog at every boot), claims nothing, and on a desktop-arm
+   boot reverts to the firmware framebuffer.
 6. Without a desktop arm: writes an allow list that gives every app Metal (WindowServer stays on the firmware
    framebuffer), logs `no desktop arm: GOP + Metal for apps` and `done`.
 7. With a desktop arm: touches the in-progress mark, waits for `PhxAMDFB` on the panel and for `metaltest`, refuses if
@@ -446,7 +451,7 @@ stated.
 
 | Flag | Read when | Effect |
 |---|---|---|
-| `phxboot-off` | start | **kill switch**: the daemon does nothing (a squat boot reboots onto the firmware framebuffer). Set by the daemon after an unfinished attempt |
+| `phxboot-off` | start | **kill switch**: the daemon does nothing (a squat boot reboots onto the firmware framebuffer). Set by the daemon after an unfinished attempt and after a failed or unfinished bring-up |
 | `phxboot-desktop` | start | one desktop-arm attempt on a non-squat boot; removed by the daemon (one-shot) |
 | `phxboot-auto` | success / GOP boot | re-arms `phxfb-squat` for the next boot after a `SUCCESS`, and on a GOP boot unless `phxboot-failed` exists: the accelerated desktop at every boot |
 | `phxboot-failed` | GOP boot | written by the daemon at every revert to the firmware framebuffer; while it exists a GOP boot does not re-arm `phxfb-squat` (no reboot loop after a real failure). A `SUCCESS` removes it; remove it by hand after fixing the cause |
@@ -574,10 +579,11 @@ power cycle.
 
 - The login window shows name and password fields instead of the avatar (the guard of 7.4).
 - The desktop works but is composited on the CPU; apps may still get Metal.
-- `/var/log/phxboot.log` says why: `kill switch present`, `previous attempt did not finish -> GOP`, or
-  `FAIL (<reason>): reverting to GOP` (the reason names the step: no `phx-build`, `NMXAccel did not start`,
-  `PhxAMDFB never took the panel`, `Metal device never came up`, `a user is logged in`, `AGDC never armed`,
-  `WindowServer crashed/hung N times`). A GPU hang also leaves a dump in `/var/log/phxhang-<time>/`.
+- `/var/log/phxboot.log` says why: `kill switch present`, `previous attempt did not finish -> GOP`,
+  `bring-up FAILED`, `previous bring-up did not finish`, or `FAIL (<reason>): reverting to GOP` (the reason names the
+  step: no `phx-build`, `NMXAccel did not start`, `PhxAMDFB never took the panel`, `Metal device never came up`,
+  `a user is logged in`, `AGDC never armed`, `WindowServer crashed/hung N times`). A GPU hang also leaves a dump in
+  `/var/log/phxhang-<time>/`.
 
 ### 8.5 Recover and re-arm
 
@@ -611,7 +617,7 @@ To remove the inherited driver stack completely, in this order:
 
    ```sh
    sudo launchctl bootout system/local.phxboot
-   sudo rm -f /Library/LaunchDaemons/local.phxboot.plist /var/db/phxboot.pending
+   sudo rm -f /Library/LaunchDaemons/local.phxboot.plist /var/db/phxboot.pending /var/db/phxboot.bringup
    sudo nvram -d phxfb-squat
    sudo nvram -d phxfb-boot
    ```
