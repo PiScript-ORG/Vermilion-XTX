@@ -641,9 +641,14 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
    GOP mode (DTD from OTG0's timing, a neutral name) instead of upstream's AOC/Acer. That means `PhxEdid.h` /
    `phxhead.h` (kernel-free, host-testable) + `phxfb.cpp` `loadEdid`. Only matters if DDC fails on the owner's
    monitor (`phx-edid-live` = `No`).
-6. **A Linux-side diagnostic script for the owner** (optional): on a Linux live USB with amdgpu, dump which connector
-   maps to which DIG/PHY, each monitor's EDID, and the GOP's timings. That is the first step to any second-monitor
-   work.
+6. **A Linux-side diagnostic script for the owner: done, not run on hardware.** `tools/linux-diag/xtx-linux-diag.sh`
+   (README next to it): on a Linux live USB with amdgpu, `sudo bash xtx-linux-diag.sh` writes a tarball with the
+   card's PCI revision and BARs, firmware versions, each connector's status, modes and EDID, the DRM atomic state
+   (connector to CRTC, modes), DC's hardware state log (OTG timings, link encoders), per-connector DP link/PHY state,
+   the GOP mode and the TMR line from the kernel log, and a one-screen `summary.txt`. Read-only: it opens only the
+   debugfs files on its fixed lists (several amdgpu debugfs files act when read: `amdgpu_gpu_recover` resets the
+   GPU). `bash tools/linux-diag/test.sh` runs it on a fake sysfs/debugfs tree where those files carry a marker that
+   must never reach the output (22 checks). Ask the owner to run it once: it is the data 13.5, 13.7 and K-18 need.
 7. **Second monitor** (big, needs hardware): new captures of DC register writes **and** DMUB commands from Linux
    lighting the owner's monitor on its port (ftrace on the `amdgpu_dc_wreg` tracepoint + kprobes on the DMUB
    command submission), a generator to the `phx_s2_step` format, new allow-lists in `PhxPipe2.h` for that DIG/PHY,
@@ -697,6 +702,9 @@ Prereqs: plain macOS Tahoe 26.7.1 boots through OpenCore. VT-d off / `DisableIoM
 8. **Rollback:** `sudo touch /Library/Vermilion/phxboot-off` (kill switch), `-phxbringupoff` / `-phxacceloff`
    boot-args, or disable the `VermilionBoot.kext` entry in OpenCore. Upstream INSTALL.md section 9 covers the full
    uninstall.
+
+Before or after this, one Linux live USB session with `tools/linux-diag/xtx-linux-diag.sh` (13.6) records what Linux
+sees on the same card and monitor: the reference for every comparison below.
 
 What failure looks like and where to look:
 - **No `phx-build`:** OpenCore didn't inject the kext (check the entry, `SecureBootModel`, the OC log).
