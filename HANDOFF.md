@@ -629,10 +629,14 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
    - K-11: a per-VMID "flush pending" flag;
    - per-process caps for K-06 and K-07, and page-table chunks given back to the pool;
    - then K-15, K-19, K-16, K-17, K-13, and K-18 (take the DDC/AUX line from the VBIOS connector table).
-4. **TMR size from LOAD_TOC** (`bringup_navi31.sh`): read `tmr_size` from the PSP response of the `LOAD_TOC` command
-   (`P raw 0x20 ...`) and use it for `SETUP_TMR`, as Linux does, failing loudly if it differs from `0x1300000`.
-   Check first what `phxctl raw` prints (tools/phxctl/phxctl.c) and the response layout (`psp_gfx_if.h`,
-   `struct psp_gfx_resp`).
+4. **TMR size from LOAD_TOC: done, not run on hardware.** Right after `LOAD_TOC`, `bringup_navi31.sh` (`toc_tmr`)
+   reads `resp.tmr_size` from the PSP command buffer the kext leaves in VRAM (ring + 0x4000, response at +864, size
+   at +16 of it: VRAM 0x3004370, one `phxctl vram` read) and uses it for `SETUP_TMR`, as Linux's `psp_load_toc` /
+   `psp_tmr_init` do. A size up to the 20 MiB the VRAM layout keeps at 96 MiB (`PHX_VRAM_TMR_CAP`; nothing else lives
+   below `fw_buf` at 128 MiB) is used; a bigger one stops the bring-up (`psp_die`-style, the watchdog reboots); an
+   unreadable or zero one keeps the XT's `0x1300000`, which is what ran before. Each outcome prints a `TMR:` line,
+   also appended to `fwaddr.log`. Host test `docs/audit/hosttests/tmr_test.sh` (52 checks: same, page round-up,
+   smaller, at cap, over cap, zero, read error, malformed output, the offset read).
 5. **EDID fallback for unknown monitors** (goes with K-18): when the live read fails, serve an EDID built from the
    GOP mode (DTD from OTG0's timing, a neutral name) instead of upstream's AOC/Acer. That means `PhxEdid.h` /
    `phxhead.h` (kernel-free, host-testable) + `phxfb.cpp` `loadEdid`. Only matters if DDC fails on the owner's
@@ -696,8 +700,9 @@ Prereqs: plain macOS Tahoe 26.7.1 boots through OpenCore. VT-d off / `DisableIoM
 
 What failure looks like and where to look:
 - **No `phx-build`:** OpenCore didn't inject the kext (check the entry, `SecureBootModel`, the OC log).
-- **Bring-up failed** (`navi31_up.sh` output in the log): the PSP/SMU replay. Compare with Linux. A wrong TMR size
-  would show at `SETUP_TMR` (see 13.3).
+- **Bring-up failed** (`navi31_up.sh` output in the log): the PSP/SMU replay. Compare with Linux. The `TMR:` line in
+  `/Library/Vermilion/fwaddr.log` says what TMR size the PSP asked for at `LOAD_TOC` and what the bring-up did with it
+  (13.4); a Linux live USB shows the same number (`reserve 0x... for PSP TMR`, 13.6).
 - **`Metal device never came up`:** RADV/plugin. Run `metaltest` by hand. RADV logs to stderr (`radv-darwin: ...`):
   look for the canned device line and any `GB_ADDR_CONFIG` mismatch.
 - **WindowServer crash loop → GOP:** plugin/translator. The `.ips` files are in `/Library/Logs/DiagnosticReports`.
