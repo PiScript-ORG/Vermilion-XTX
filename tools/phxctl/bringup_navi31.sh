@@ -56,7 +56,14 @@ bl_load(){   # <name> <offset in sos.bin> <size> <bootloader cmd>
 echo "== watchdog: reboot in 3 min unless cancelled =="
 ( $SUDO /sbin/shutdown -r +3 >/dev/null 2>&1 & )   # matches the navi31 sudoers rule exactly
 
-L(){ P loadfw "$@" 2>&1 | grep loadfw | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"; }
+# Audit fix: a PSP command that IOKit refused or whose fence never came back (status 0xffffffff, after the kext's 5 s)
+# stops the bring-up there, as Linux's psp_cmd_submit_buf fails on a timeout; the watchdog stays armed (the PSP may be
+# hung). Before, every later command went to the hung PSP (5 s each) until the watchdog rebooted mid-sequence. A nonzero
+# PSP status alone is only logged, as Linux does.
+psp_ok(){ case "$1" in *"kr 0x00000000"*) case "$1" in *"status 0xffffffff"*) return 1;; esac; return 0;; esac; return 1; }
+psp_die(){ echo "PSP $1 failed or timed out ($(echo "$2" | tail -1)); stopping, the watchdog reboots in a few minutes"; exit 1; }
+L(){ local out; out=$(P loadfw "$@" 2>&1 | grep loadfw); echo "$out" | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
+     psp_ok "$out" || psp_die "LOAD_IP_FW (fw type $4)" "$out"; }
 
 # RESUME=after_tmr: continue on the ring left by an earlier STOP_AFTER=smu run (sOS up, SMU fw + TMR already
 # loaded). Loading the SMU firmware a second time into a running SMU is something Linux never does.
@@ -80,15 +87,15 @@ if [ "${RESUME:-}" != after_tmr ]; then
   if [ "${STOP_AFTER:-}" = sos ]; then
     $SUDO /usr/bin/killall shutdown 2>/dev/null; echo "STOP_AFTER=sos: stopped with the sOS up, watchdog cancelled"; exit 0
   fi
-  P psp create $RING_OFF
+  out=$(P psp create $RING_OFF 2>&1); echo "$out"; psp_ok "$out" || psp_die "ring create" "$out"
   echo "== LOAD_TOC (from psp_13_0_0_sos.bin) =="
   P stage "$FW/psp_13_0_0_sos.bin" 257040 2304 $TOC_BUF >/dev/null
-  P raw 0x20 $TOC_MC_LO 0x80 0x900 0 0 0
+  out=$(P raw 0x20 $TOC_MC_LO 0x80 0x900 0 0 0 2>&1); echo "$out"; psp_ok "$out" || psp_die LOAD_TOC "$out"
 
   echo "== load firmware =="
   L "$FW/smu_13_0_0.bin" 256 261632 18 0x000000            # SMC (before SETUP_TMR, as Linux)
   echo "== SETUP_TMR =="
-  P raw 0x5 $TMR_MC_LO 0x80 $TMR_SIZE 0x2 $TMR_PA_LO 0x0
+  out=$(P raw 0x5 $TMR_MC_LO 0x80 $TMR_SIZE 0x2 $TMR_PA_LO 0x0 2>&1); echo "$out"; psp_ok "$out" || psp_die SETUP_TMR "$out"
   if [ "${STOP_AFTER:-}" = smu ]; then
     echo "== SMU check: TestMessage(0x1234) -> 0x1235, GetSmuVersion (Linux: 0x004e8200 = 78.130.0), GetDriverIfVersion (0x40) =="
     P smu 0x01 0x1234; P smu 0x02 0; P smu 0x03 0
@@ -127,7 +134,7 @@ L "$FW/gc_11_0_0_rlc.bin" 172576 12800 7 0x3a0000         # RLC_V
 L "$FW/gc_11_0_0_rlc.bin" 256 25088 8 0x3b0000            # RLC_G
 
 echo "== AUTOLOAD_RLC =="
-P autoload
+out=$(P autoload 2>&1); echo "$out"; psp_ok "$out" || psp_die AUTOLOAD_RLC "$out"
 
 # On a dGPU the SMU powers GFX up: Linux sent this right after AUTOLOAD_RLC (+745 ms), and the RLC autoload only
 # completed afterwards. Tables go to our VRAM (+144 MiB driver table, +145 MiB tools table, MC 0x80_09xx_xxxx);
@@ -211,4 +218,9 @@ P regs 0xc904 0xa803
 
 echo "== state: CP_STAT, GRBM_STATUS, CP_ME_CNTL, CP_MEC_RS64_CNTL, IMU fw (expect 0x0b1f4b00) =="
 P regs 0x21a0 0x2004 0xa803 0xc904 0xe068
-$SUDO /usr/bin/killall shutdown 2>/dev/null; echo "watchdog cancelled rc=$?"
+$SUDO /usr/bin/killall shutdown 2>/dev/null; rc=$?
+# audit fix: "watchdog cancelled" is what navi31_up.sh takes as success: say it only when no shutdown is left pending
+# (an uncancelled watchdog reboots the box mid-session, 3 minutes after every boot)
+for _ in $(seq 1 25); do pgrep -x shutdown >/dev/null 2>&1 || break; sleep 0.2; done   # its TERM handler unlinks /etc/nologin first
+if pgrep -x shutdown >/dev/null 2>&1; then echo "watchdog NOT cancelled (killall rc=$rc, a shutdown is still pending): the box reboots in a few minutes"; exit 1; fi
+echo "watchdog cancelled rc=$rc"
