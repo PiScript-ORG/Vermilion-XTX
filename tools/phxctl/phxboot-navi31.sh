@@ -158,10 +158,14 @@ b21_off(){ b21_ok || return 0
   if [ "$now" = "$want" ]; then rm -f "$B21ORIG"; sync
     echo "b21guard: $(date '+%T') OFF before the Metal WindowServer restart: SHOWFULLNAME back to the user's '$o' (rc $rc, reads '$now'): avatar on the accelerated login"
   else echo "b21guard: $(date '+%T') OFF FAILED: SHOWFULLNAME reads '$now', not the user's '$o' (rc $rc): name + password this login, the user's value kept in $B21ORIG"; fi; }
-# Fork hardening: this daemon runs as root and runs this script, everything in $G and $PHX_SBIN's phxctl / mesboot. If
-# a non-root user can change any of them (or a directory above one), that user runs code as root at the next boot. Such
-# an install is refused like the kill switch below (no bring-up; a squat boot reboots onto IONDRV) unless the
-# LaunchDaemon sets PHXBOOT_ALLOW_INSECURE=1. Prints the first such path, or nothing.
+# Fork hardening: this daemon runs as root and runs this script, everything in $G and $PHX_SBIN's phxctl / mesboot, and
+# loads $ACCEL into the kernel. If a non-root user can change any of them (or a directory above one), that user runs
+# code as root at the next boot. Such an install is refused like the kill switch below (no bring-up; a squat boot
+# reboots onto IONDRV) unless the LaunchDaemon sets PHXBOOT_ALLOW_INSECURE=1. Prints the first such path, or nothing.
+# Audit fixes (found in F11's review): a path that does not exist is judged by the directory it would be created in
+# (whoever can create it there runs code as root once it appears: no sticky exception there); every symbolic link on the
+# way to a path, as named, must be root-owned in a directory only root can change (the check reads the resolved path,
+# the daemon then uses the named one); and $ACCEL is checked too.
 # Audit fix: a symbolic link is unsafe wherever it is (find without -L reads the link's own owner and mode, never its
 # target's, so a root-owned link to a user's file used to pass), a dangling one too; symlinked parent directories are
 # resolved (cd -P) and the real ones walked. It runs before anything reads or writes $G (the login-window guard did).
@@ -193,12 +197,41 @@ acl_bad(){ local m=$1 f o e nl=$'\n'; shift
 acl_selftest(){ echo ' 0: user:a allow write' | grep -Eq "$ACLA" && echo ' 1: group:b inherited allow' | grep -Eq "$ACLA" &&
   ! echo ' 0: user:a deny write' | grep -Eq "$ACLA" && echo ' 2: user:a allow list,search,file_inherit' | grep -Eq "$ACLS" &&
   ! echo ' 0: user:a allow list,add_file' | grep -Eq "$ACLS"; }
+# above_bad <directory, resolved>: it and every directory above it: owned by root, not group/other-writable unless
+# sticky (a /tmp-style directory: whoever can write one can swap what is below; a sticky one, only their own), no allow
+# ACL entry beyond the read-only rights
+above_bad(){ local d=$1
+  while :; do
+    find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
+    acl_bad above "$d"
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done; }
+# links_bad <path>: each symbolic link among the directories on the way to it, as named: owned by root, and the
+# directories it is in safe as above (else it can be pointed elsewhere between this check and the daemon's use)
+links_bad(){ local c=$1 d n=${1##*/} o
+  while c=$(dirname "$c"); [ "$c" != / ] && [ "$c" != . ]; do
+    [ -L "$c" ] || continue
+    [ -z "$(find "$c" -maxdepth 0 ! -user root -print 2>/dev/null)" ] || echo "$c (a symbolic link on the way to $n, not owned by root)"
+    d=$(cd -P "$(dirname "$c")" 2>/dev/null && pwd -P) || { echo "$c (a symbolic link on the way to $n)"; continue; }
+    o=$(above_bad "$d" | head -1); [ -z "$o" ] || echo "$o (above the symbolic link $c on the way to $n)"
+  done; }
 unsafe_install(){
-  local p d o
+  local p d a o
   acl_selftest || { echo "$0 (its ACL check does not work with this grep)"; return 0; }
-  for p in "$0" "$G" "$MB" "$PHXCTL"; do
-    [ -e "$p" ] || [ -L "$p" ] || continue
+  for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do
     while [ "$p" != / ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done
+    links_bad "$p"
+    if ! [ -e "$p" ] && ! [ -L "$p" ]; then
+      # absent: the nearest existing directory on its way is where it (or a directory holding it) would be created
+      a=$(dirname "$p"); while ! [ -e "$a" ] && ! [ -L "$a" ]; do a=$(dirname "$a"); done
+      d=$(cd -P "$a" 2>/dev/null && pwd -P) || { echo "$a (on the way to the absent ${p##*/})"; continue; }
+      o=$({ find "$d" -maxdepth 0 \( ! -user root -o -perm -0020 -o -perm -0002 \) -print 2>/dev/null
+            acl_bad above "$d"; } | head -1)
+      [ -z "$o" ] || echo "$o (the absent ${p##*/} could be created there)"
+      [ "$d" = / ] || above_bad "$(dirname "$d")"
+      continue
+    fi
     d=$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P) || { echo "$p"; continue; }
     p=${d%/}/${p##*/}
     # the path and what is below it: owned by root, never group- or other-writable, no symbolic link
@@ -210,13 +243,7 @@ unsafe_install(){
       o=$(find "$p" -maxdepth 4 -print0 2>/dev/null | while IFS= read -r -d '' o; do acl_bad tree "$o"; done | head -1)
       echo "${o:-$p (an allow ACL entry or an ls failure in it that no single listing named)}"
     fi
-    # every directory above it (whoever can write one can swap what is below; a sticky /tmp-style directory cannot)
-    while :; do
-      find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print 2>/dev/null
-      acl_bad above "$d"
-      [ "$d" = / ] && break
-      d=$(dirname "$d")
-    done
+    above_bad "$d"   # every directory above it
   done | head -1; }
 UNSAFE=$(unsafe_install); REFUSE=0
 if [ -n "$UNSAFE" ]; then

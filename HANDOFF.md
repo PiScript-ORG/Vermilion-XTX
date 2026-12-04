@@ -28,8 +28,8 @@ could not check is marked as such. Please keep that discipline. The owner explic
 5. **Nothing has run on hardware.** The kexts were compiled for the macOS kext target but never linked (no `ld64`
    in the sandbox). No `.kext` binaries exist anywhere: build them on a Mac (the hackintosh itself works).
 6. **Verified so far:** both kexts compile clean (0 warnings). All upstream mock suites pass on the changed scripts
-   (run.sh 205/205 as root, b15test 159/159, m7test 62/62, dettest 11/11, wm144 16/16, every mutation runner as
-   upstream). There are new tests for the new code (unsafe_mut 35/35, acl_test 421/421, alltest 11/11). Patch 0018 applies with `git am`. The host suites
+   (run.sh 214/214 as root, b15test 159/159, m7test 62/62, dettest 11/11, wm144 16/16, every mutation runner as
+   upstream). There are new tests for the new code (unsafe_mut 43/43, acl_test 421/421, alltest 11/11). Patch 0018 applies with `git am`. The host suites
    of the kernel's recovery and fault code pass before and after the audit fixes (recover_test 47/47, faultdef_test
    18/18, with ASan/UBSan).
 7. **Two audit subagents** reviewed the code, and both are done. Kernel: 19 findings, the critical and high ones
@@ -230,7 +230,8 @@ rebase.
   - `tools/phxctl/local.phxboot.plist.in` sets `PHX_USER`, `PHX_ROOT=@PHX_ROOT@` and `PHX_SBIN=@PHX_ROOT@/sbin`.
     INSTALL.md renders it with `@PHX_ROOT@ = /Library/Vermilion`.
   - **`unsafe_install()`** in the daemon runs right after the squat detection. It checks, with `find` (BSD and GNU
-    compatible): `$0`, the whole `$G` tree (`-maxdepth 4`), `$MB` and `$PHXCTL`. Each must be owned by root and not
+    compatible): `$0`, the whole `$G` tree (`-maxdepth 4`), `$MB` and `$PHXCTL` (later also the kext, absent
+    paths and symbolic links on the way: 5.11). Each must be owned by root and not
     group- or other-writable; symlinks are judged by owner only, since their mode is always 0777. It also checks
     **every directory above each of them**: owned by root, and either not group/other-writable or sticky (a
     `/tmp`-style dir). The first offending path is reported. Unsafe and not `PHXBOOT_ALLOW_INSECURE=1`: it logs
@@ -442,7 +443,7 @@ Four commits after `docs/audit: boot path, userspace and Mesa audit`:
   - run.sh: 24 `acl_*` scenarios. They cover every checked path (the daemon itself, phxctl, mesboot, depth 4, `/`),
     tolerated entries (each must have been listed, so a check that never looked fails), ls failures in a tree, above
     it and in the batch listing, the squat-boot reboot, and the override.
-  - unsafe_mut.sh: 35 mutations, all caught (26 for F11). It also runs acl_test.sh and checks the `/bin/ls` default.
+  - unsafe_mut.sh: 35 mutations, all caught (26 for F11; 43 after 5.11). It also runs acl_test.sh and checks the `/bin/ls` default.
 - **Harness changes in run.sh:**
   - The daemon runs from a copy in the scratch dir. Its own file is a checked path, so a checkout owned by the user
     made every refusal scenario name it instead (on the owner's Mac, every one failed).
@@ -464,6 +465,34 @@ Four commits after `docs/audit: boot path, userspace and Mesa audit`:
   - BSD grep, awk and tr on these patterns (the self-test catches a grep that cannot compile them);
   - the stock ACLs on `/Library` and `/`. An `allow` entry there outside the list would be refused at every boot.
     INSTALL.md 6 says to check `ls -led / /Library` before the first boot.
+
+### 5.11 The unsafe-install check: absent paths, symbolic links on the way, the kext
+
+Three of the older issues F11's review raised (13.1), all low, fixed in `unsafe_install` (`phxboot-navi31.sh`):
+
+- **Absent paths.** An absent `$MB` / `$PHXCTL` used to skip that path's whole check, the directories above it too,
+  so with a user-writable `PHX_SBIN` the binary could be planted after the check (reproduced: the old daemon passes
+  it). Now the nearest existing directory on its way is where it would be created: owned by root, not group- or
+  other-writable **sticky or not** (a sticky directory still lets a user create the missing name), no `allow` ACL
+  entry beyond the read-only rights. The directories above that are checked as before. The refusal reads `<dir> (the
+  absent mesboot could be created there)`.
+- **Symbolic links on the way.** The check reads the resolved path, the daemon then uses the named one, so a link in
+  `PHX_ROOT` / `PHX_SBIN` that a user could re-point was a race. `links_bad` checks each symbolic link among the
+  directories on the way to each path, as named: owned by root, and the directories it sits in safe as above. A link
+  that cannot be resolved is refused.
+- **The kext.** `$ACCEL` (`/Library/Extensions/VermilionAccel.kext`, which the daemon loads with `kmutil`) is now a
+  checked path like `$MB`. Absent, it is judged as above. INSTALL.md 4 adds `chmod -R -N` for it, and INSTALL.md 6's
+  pre-boot check lists `/Library/Extensions`.
+- The parent walk is now one function, `above_bad`, used by the existing check, the absent path and the links.
+- **Tests:** run.sh has 9 new scenarios: `audit_unsafe_mb_absent` (a 1777 `sbin`), `_mb_absent_above` (a writable
+  directory above it), `_phxctl_absent` (three levels missing below a 1777 dir), `_accel_absent_ok`, `_accel` (a
+  g+w kext binary), `_link_dir` (a link in a user-writable dir), `_link_owner` (a link owned by `nobody`),
+  `_link_ok`, and `acl_accel`. The 7 refusal scenarios fail on the old daemon; the OK ones pass on both. The
+  harness gives every world a fake kext. unsafe_mut.sh has 8 new mutations (the kext skipped, absent paths skipped,
+  sticky allowed, one level only, the walk above skipped, links skipped, owner or directory of a link skipped):
+  43/43 caught. run.sh 214/214 as root.
+- **Not verified (needs macOS):** whether `kmutil` itself refuses a kext not owned by root:wheel (if it does, the
+  kext check is belt and braces); the stock ACL on `/Library/Extensions`.
 
 ---
 
@@ -575,12 +604,12 @@ git clone --depth 1 https://github.com/acidanthera/MacKernelSDK deps/MacKernelSD
 # compile both kexts for x86_64-apple-macos11 (EXTRA=-DPHX_VKBD for the keyboard build): expect 6 x ok, warnings=0
 bash tools/dev/linux-check/kcheck.sh
 # the boot daemon / scripts suites (always through this wrapper on Linux)
-SUITE=run.sh bash tools/dev/linux-check/mock.sh                  # 205/205 (as root: otherwise unsafe_* / acl_* SKIP)
+SUITE=run.sh bash tools/dev/linux-check/mock.sh                  # 214/214 (as root: otherwise unsafe_* / acl_* SKIP)
 SUITE=b15test.sh bash tools/dev/linux-check/mock.sh              # 159/159
 SUITE=m7test.sh bash tools/dev/linux-check/mock.sh               # 62/62
 SUITE=dettest.sh bash tools/dev/linux-check/mock.sh              # 11/11
 SUITE=wm144_guard_test.sh bash tools/dev/linux-check/mock.sh     # 16/16
-SUITE=unsafe_mut.sh bash tools/dev/linux-check/mock.sh           # 35/35 caught (as root; runs acl_test.sh first)
+SUITE=unsafe_mut.sh bash tools/dev/linux-check/mock.sh           # 43/43 caught (as root; runs acl_test.sh first)
 bash docs/audit/hosttests/acl_test.sh                            # 421/421: the F11 ACL patterns, entry by entry
 # scripts/build/all.sh scenarios
 bash tools/dev/linux-check/alltest.sh                            # 11/11
@@ -713,18 +742,15 @@ Report `docs/audit/boot-userspace-report.md`, host tests `docs/audit/hosttests/`
 ## 13. Open work, in priority order
 
 1. **Audit leftovers:** F11 is fixed (5.10). Its review raised older issues outside F11, all low:
-   - An absent `$MB` / `$PHXCTL` skips that path's whole check, the directories above it included, so in a
-     user-writable `PHX_SBIN` the binary can be planted after the check. This needs a hand-edited plist: the template
-     puts `PHX_SBIN` inside the root-owned `PHX_ROOT`. Reproduced.
+   - Fixed (5.11): an absent `$MB` / `$PHXCTL` skipped its whole check; a symbolic link in the logical `PHX_ROOT` /
+     `PHX_SBIN` path was resolved for the check and followed again at use; the kext the daemon loads (`$ACCEL`) was
+     outside the check.
    - Root writes fixed names in `/tmp` that a user can plant as symbolic links. Reproduced:
      - `p0prefetch.sh`'s lock truncates the link's target;
      - the daemon's `wsp_restore` `.done` list deletes the paths listed in it;
      - the `disp_ovr` log has an rm/open race.
      On the owner's hardware only `disp_ovr` is reachable, and only with its opt-in flag, user code running before
      login, and a won race.
-   - A symbolic link in the logical `PHX_ROOT` / `PHX_SBIN` path is resolved for the check and followed again at use.
-     Not yet verified.
-   - The kext the daemon loads (`$ACCEL`) is outside the check. Not yet verified.
 
    The same discipline applies to anything new: reproduce, review against the code, apply, re-run section 10's
    checks, one finding group per commit with the evidence.
@@ -879,3 +905,5 @@ What failure looks like and where to look:
 - K-12 (5.8): the two-phase deferred free. A host simulator around the extracted client code reproduced the bug, and
   then two adversarial reviewers looked at it: no break, and six simulator gaps, all closed. kcheck clean, sim 20/20,
   mutations 21/21, recover_test 47/47, faultdef_test 18/18.
+- 5.11: three of 13.1's older issues (absent paths, links on the way, the kext). Each refusal reproduced on the old
+  daemon first. run.sh 214/214 at `PAR=4`, unsafe_mut 43/43, acl_test 421/421.

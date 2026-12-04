@@ -165,6 +165,7 @@ Steps:
    sudo cp -R build/VermilionAccel.kext /Library/Extensions/
    sudo chown -R root:wheel /Library/Extensions/VermilionAccel.kext
    sudo chmod -R go-w /Library/Extensions/VermilionAccel.kext
+   sudo chmod -R -N /Library/Extensions/VermilionAccel.kext
    ```
 
 2. Ask the kernel to load it. The first time, this stages the kext and macOS asks for approval:
@@ -308,16 +309,19 @@ This fork installs the boot daemon, its scripts and tools into a root-owned dire
 (`PHX_ROOT`), and `phxctl` / `mesboot` into `/Library/Vermilion/sbin` (`PHX_SBIN`). Upstream kept them in `~/gpu` of
 the desktop user, where anything running as that user could change what root runs at the next boot, and in
 `/usr/local/sbin`, which Homebrew on Intel Macs makes writable by the user. The daemon now checks this at every boot:
-if a non-root user can change anything it runs (this directory, `PHX_SBIN`, the daemon script, or a directory above
-one), it logs `refusing: <path> can be changed by a non-root user` and behaves as if the kill switch were set (no
+if a non-root user can change anything it runs (this directory, `PHX_SBIN`, the daemon script,
+`/Library/Extensions/VermilionAccel.kext` (section 4), or a directory above one), it logs `refusing: <path> can be changed by a non-root user` and behaves as if the kill switch were set (no
 bring-up; a squat boot reboots onto the firmware framebuffer). `PHXBOOT_ALLOW_INSECURE=1` in the LaunchDaemon's
 `EnvironmentVariables` turns the check off (it then logs a `WARNING` line instead); don't, unless you know why.
 
 "Can be changed" covers the owner (root), the mode (no group or other write; a sticky directory above is fine),
-symbolic links (none), and **ACLs** (`ls -led <path>`; the refusal quotes the entry: `refusing: <path> (ACL entry 0:
+symbolic links (none in what is checked; one on the way to it, such as a linked `PHX_SBIN`, must be owned by root
+and sit in directories only root can change), paths that do not exist (`mesboot` or `phxctl` missing, or the kext:
+the nearest directory that does exist must not be writable by anyone but root, sticky or not, since a user could
+create the missing path there), and **ACLs** (`ls -led <path>`; the refusal quotes the entry: `refusing: <path> (ACL entry 0:
 user:alice allow write) can be changed ...`):
 
-- In `/Library/Vermilion`, the daemon script, `mesboot` and `phxctl`, any `allow` entry is refused, whatever it lists:
+- In `/Library/Vermilion`, the daemon script, `mesboot`, `phxctl` and the kext, any `allow` entry is refused, whatever it lists:
   `ls` does not print an entry's generic rights, so one that shows only `read` (or nothing) can still grant write. The
   install below removes every ACL there (`chmod -R -N`).
 - A directory above them (`/Library`, `/`) may keep `allow` entries that list only `list`, `search`, `readattr`,
@@ -329,7 +333,7 @@ If the refusal names `/Library` (on the writable Data volume), look with `sudo l
 shows (`sudo chmod -a# <n> /Library`) rather than turning the check off. `/` is the sealed system volume and cannot be
 changed in place: if it is ever `/` that is named, report it (with the entry) instead.
 
-Before the first boot with the daemon installed, `ls -led / /Library` should show no `allow` entry outside that list
+Before the first boot with the daemon installed, `ls -led / /Library /Library/Extensions` should show no `allow` entry outside that list
 (macOS normally puts none there). A refusal is safe (the box boots on the firmware framebuffer), but it costs a boot.
 
 The LaunchDaemon passes `PHX_ROOT`, `PHX_SBIN` and the desktop user's short name `PHX_USER` (section 7.1); the

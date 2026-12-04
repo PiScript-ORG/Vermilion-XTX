@@ -44,7 +44,7 @@ bash b15test.sh                # the idle-power display recipe script (must be 1
 bash m7test.sh                 # the M7 second-monitor boot script m7_boot.sh (must be 8/8)
 bash dettest.sh                # det.sh -p <pipe> show/clear/set/rollback (must be 11/11)
 bash b21guard_mut.sh           # 15 mutations of the login-window guard (b21_on / b21_off and their hooks), each CAUGHT by run.sh b21_* (11-04)
-bash unsafe_mut.sh             # XTX fork: 35 mutations of the unsafe-install refusal (unsafe_install, its ACL check: audit F11), each CAUGHT by run.sh unsafe_* / audit_unsafe_* / acl_*; runs docs/audit/hosttests/acl_test.sh first. As root only
+bash unsafe_mut.sh             # XTX fork: 43 mutations of the unsafe-install refusal (unsafe_install, its ACL check: audit F11; absent paths, links on the way, the kext), each CAUGHT by run.sh unsafe_* / audit_unsafe_* / acl_*; runs docs/audit/hosttests/acl_test.sh first. As root only
 bash upfail_mut.sh             # audit: 6 mutations of the bring-up mark (no retry after a failed / hung bring-up), each CAUGHT by run.sh audit_upfail_* / audit_cg_hang
 PHX_MOCK_TMP=/tmp bash run.sh  # XTX fork: scratch dirs under /tmp instead of /private/tmp (Linux); every suite refuses to run without one
 ```
