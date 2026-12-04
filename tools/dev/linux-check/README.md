@@ -27,7 +27,6 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |
 | `SUITE=faultdef_test.sh hostsuite.sh` | 18/18, before and after the kernel audit fixes |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
-| `docs/audit/repro/retired_fix_fuzz.cpp` (`g++ -O2`) | original 1386 of 2,000,000 reads over-report, fixed 0 |
 | `alltest.sh` | 11/11 |
 
 **Never run `tests/mock/*.sh` directly on Linux without a scratch dir.** Upstream's `run.sh` wrote its fake `sleep`,
