@@ -6,11 +6,13 @@
 # "off" writes back the values our bring-up leaves (hardware reset values). Run with sudo on the box; GC must be idle.
 set -eu
 P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
-r() { "$P" regs "$1" | awk '{print $2}'; }
+r() { "$P" regs "$1" | awk '$2 ~ /^0x/ {print $2}'; }   # audit fix: a "(error)" read used to count as 0 in the RMWs below
 w() { "$P" wreg "$1" "$2" >/dev/null; }
 show() { "$P" regs 0xec48 0xec49 0x21c2 0x3049 0x306a 0x12bc 0x18bc 0xee6b | tr '\n' ' '; echo; }
-safe_enter() { w 0xa980 3; i=0; while [ $(( $(r 0xa980) & 1 )) -ne 0 ]; do i=$((i + 1)); [ $i -lt 1000 ] || { echo "RLC safe mode not acknowledged"; exit 1; }; done; }
-safe_exit() { w 0xa980 1; }
+# audit fix: once safe mode is requested, every exit leaves it (set -e ended the script on a failed read with the RLC
+# still held in safe mode, and the not-acknowledged exit did the same)
+safe_enter() { trap 'w 0xa980 1' EXIT; w 0xa980 3; i=0; while [ $(( $(r 0xa980) & 1 )) -ne 0 ]; do i=$((i + 1)); [ $i -lt 1000 ] || { echo "RLC safe mode not acknowledged"; exit 1; }; done; }
+safe_exit() { w 0xa980 1; trap - EXIT; }
 case ${1:?on|off|show} in
 show) show ;;
 on)
