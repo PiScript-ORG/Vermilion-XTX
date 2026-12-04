@@ -21,7 +21,7 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=m7test.sh` | 62/62 |
 | `SUITE=dettest.sh` | 11/11 |
 | `SUITE=wm144_guard_test.sh` | 16/16 |
-| `SUITE=unsafe_mut.sh` | 43/43 caught, and `acl_test.sh` (which it runs) 421/421 |
+| `SUITE=unsafe_mut.sh` | 43/43 caught, and `acl_test.sh` (which it runs where present) 421/421 |
 | `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` mutations | all caught |
 | `bootrate_mut.sh` | 52/56: the same 4 `p0pf` misses as upstream (they need a register dump of the target) |
 | `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |

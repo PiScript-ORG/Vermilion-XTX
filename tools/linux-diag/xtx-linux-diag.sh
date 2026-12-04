@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # xtx-linux-diag.sh: what Linux amdgpu knows about this PC's Radeon and monitors, collected from a Linux live USB, for
-# the Vermilion-XTX work that needs data from the owner's own hardware (HANDOFF.md 13: the TMR size, the EDID fallback,
-# any second-monitor work). Run it as root on a live session where amdgpu drives the card:
+# the Vermilion-XTX work that needs data from the owner's own hardware (the TMR size, the EDID fallback, any
+# second-monitor work). Run it as root on a live session where amdgpu drives the card:
 #
 #   sudo bash xtx-linux-diag.sh [output-dir]       -> output-dir/ and output-dir.tar.gz (default ./xtx-diag-<time>)
 #

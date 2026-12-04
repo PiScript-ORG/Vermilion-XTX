@@ -15,7 +15,7 @@ XTX, the firmware versions the card runs. Linux's `amdgpu` driver knows all of t
    ```
 
 3. It prints a summary and writes `xtx-diag-<date>.tar.gz` next to it. Keep that file: it's what to attach when you
-   report results (HANDOFF.md section 14).
+   report results.
 
 Optional: `sudo apt install edid-decode` before running it adds a decoded copy of each EDID.
 
