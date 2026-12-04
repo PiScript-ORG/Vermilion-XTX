@@ -24,6 +24,23 @@ It does not prove the stack runs on your machine. Read [What is still unknown](#
 | `phxctl` / `mesboot` in `/usr/local/sbin`, which Homebrew on an Intel Mac makes writable by your user | `/Library/Vermilion/sbin` |
 | The mock test harness: if `mktemp` failed, it wrote its fake tools (a fake `sleep` that calls `/bin/sleep`, fake `sync`, `who`, `pgrep`, `killall`, ...) into `/bin` | every test suite refuses to run without a scratch directory |
 
+### Kernel bugs found by the audit
+
+A deep audit of upstream's two kexts found bugs that **any app using the GPU** could hit, by accident or on purpose:
+the GPU or the kernel using memory that had already been freed (memory corruption or a kernel panic), and one app
+wiring all of your RAM until the machine hangs. The critical and high ones are fixed here, each in its own commit.
+The full report, with the ones still open, is [docs/audit/kernel-report.md](audit/kernel-report.md).
+
+| Finding | Upstream | This fork |
+|---|---|---|
+| K-01 | closing a GPU connection on one thread freed it while another thread was still using it | each call keeps the connection alive until it returns |
+| K-02 | closing a connection could free buffers the GPU was still writing to | buffers are freed only after the GPU's page tables stop pointing at them, and a closed connection refuses every request |
+| K-03 | a connection kept a pointer to its process without holding it, and used it after the process exited | the process is held until the connection goes away, and only it can share its own memory with the GPU |
+| K-04 | a race could report GPU work as finished while it was still running, so its memory was freed under it | the check can no longer run ahead of the GPU (a randomized test of the race went from 1386 bad answers in 2 million to 0) |
+| K-05 | with GPU present on, WindowServer's scanout buffers could be stretched over the GPU's own page tables | each scanout buffer stays inside its 8 MiB slot |
+| K-06 | no limit on the RAM all GPU apps together could wire | at most half of your RAM; past that an allocation fails instead of the machine hanging |
+| K-07, K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed (K-07 only in part) |
+
 ### RX 7900 XTX
 
 | Piece | Upstream | This fork |
