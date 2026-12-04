@@ -8,7 +8,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); DETSH=${DETSH:-$HERE/../../tools/phxctl/det.sh}
 PASSN=0; FAILN=0
 mk() {
-  W=$(mktemp -d /private/tmp/detmock.XXXXXX); R=$W/regs; mkdir -p "$R" "$W/gpu"
+  W=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/detmock.XXXXXX") && [ -n "$W" ] && [ -d "$W" ] || { echo "mock: mktemp failed (W): refusing to run" >&2; exit 1; }; R=$W/regs; mkdir -p "$R" "$W/gpu"
   for a in 0x397B 0x397C 0x397D 0x397E; do echo 0x00000303 > "$R/$a"; done
   echo 0x00000202 > "$R/0x397A"; echo 0x00001002 > "$R/0x39BC"
   echo 0x00000000 > "$R/0x3AB3"; echo 0x00000000 > "$R/0x3B8F"; echo 0x00000001 > "$R/0x3C6B"; echo 0x00000001 > "$R/0x3D47"

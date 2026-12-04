@@ -8,7 +8,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${DAEMON:-$HERE/../../tools/phxctl/phxboot-navi31.sh}
-TMP=$(mktemp -d /private/tmp/wsprefs-mut.XXXXXX)
+TMP=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/wsprefs-mut.XXXXXX") && [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "mock: mktemp failed (TMP): refusing to run" >&2; exit 1; }
 . "$HERE/mutlib.sh"   # PAR mutations at once (default 2), each one's run.sh serial (PAR=1) on the named scenarios only
 # mut <name> <scenarios> <python replace: old> <new>
 mut() {
