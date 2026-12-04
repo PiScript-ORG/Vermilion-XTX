@@ -327,6 +327,9 @@ make_world_tpl() { local FR=$TPL/fr
   mkdir -p "$FR/gpu/phxctl" "$FR/var/db" "$FR/Library/GPUBundles" "$FR/Library/Logs/DiagnosticReports" "$FR/usr/local/sbin" "$TPL/state"
   cp "$BIN/metaltest" "$FR/gpu/metaltest"; cp "$BIN/navi31_up.sh" "$FR/gpu/phxctl/navi31_up.sh"; cp "$BIN/mesboot" "$FR/usr/local/sbin/mesboot"
   chmod +x "$FR/gpu/metaltest" "$FR/gpu/phxctl/navi31_up.sh" "$FR/usr/local/sbin/mesboot"
+  # the kext the daemon loads (PHXBOOT_ACCEL): a stand-in bundle (kmutil is a shim), checked like the rest
+  mkdir -p "$FR/Library/Extensions/VermilionAccel.kext/Contents/MacOS"; : >"$FR/Library/Extensions/VermilionAccel.kext/Contents/Info.plist"
+  : >"$FR/Library/Extensions/VermilionAccel.kext/Contents/MacOS/VermilionAccel"
   # the loginwindow system prefs as on the box, without SHOWFULLNAME (login-window guard; a scenario sets the user's own value)
   mkdir -p "$FR/Library/Preferences"; /usr/libexec/PlistBuddy -c "Add :lastUserName string user" -c "Add :GuestEnabled bool false" "$FR/Library/Preferences/com.apple.loginwindow.plist" >/dev/null; }
 
@@ -341,6 +344,7 @@ world() {   # world: a fresh fake root + default-healthy SIM_* config
   # fork: the unsafe-install refusal is off by default (the fake root belongs to whoever runs the harness, not root);
   # the unsafe_* scenarios turn it on (ALLOWINS=0)
   ALLOWINS=1
+  MBP=$FR/usr/local/sbin/mesboot; PCP=$BIN/phxctl; ACCP=$FR/Library/Extensions/VermilionAccel.kext   # PHXBOOT_MB / _PHXCTL / _ACCEL
   X_RC=0; X_LOG=""; X_NOLOG=""; DISPOVR_WAIT=""; X_KILLALL=-1; X_REBOOT=-1; X_NVRAM=""; X_NONVRAM=""; X_WRITES=""; X_ORDER=""; X_STAGE=""
   SIM_BOOTARGS="keepsyms=1" SIM_SYSCTL_FAIL="" SIM_GAMMA_BUSY="" SIM_CDPREF=""
   SIM_NO_RESYNC=0 SIM_RESYNC_ID=2 SIM_NMODES=2 SIM_AOCBOOT_RC=0
@@ -403,8 +407,8 @@ boot() {
     env PHXBOOT_G="$FR/gpu" PHXBOOT_HOME="$FR" PHXBOOT_LOG="$LOGF" PHXBOOT_MARK="$FR/var/db/phxboot.pending" \
         PHXBOOT_OFF="$FR/gpu/phxboot-off" PHXBOOT_DESKTOP="$FR/gpu/phxboot-desktop" \
         PHXBOOT_ALLOW="$FR/Library/GPUBundles/nvmtl-allow.txt" PHXBOOT_DR="$FR/Library/Logs/DiagnosticReports" \
-        PHXBOOT_MB="$FR/usr/local/sbin/mesboot" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_LS="$BIN/lsacl" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
-        PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$BIN/phxctl" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
+        PHXBOOT_MB="$MBP" PHXBOOT_ACCEL="$ACCP" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_LS="$BIN/lsacl" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
+        PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$PCP" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
         bash "$DAEMON" )
 }
 # reboot_world: the state a reboot resets (the WindowServer and kernel state), keeping the fake root (prefs, stash, flags)
@@ -822,6 +826,33 @@ sc_audit_unsafe_b21_leak(){ world; ALLOWINS=0; chmod o+w "$FR/gpu"; echo "TOPSEC
                         ln -s "$W/secret" "$FR/gpu/phxboot-b21guard.orig"; expect_log 'refusing: '; expect_nolog 'TOPSECRET'; go audit_unsafe_b21_leak; }
 sc_audit_unsafe_b21_create(){ world; ALLOWINS=0; chmod o+w "$FR/gpu"; ln -s "$W/created-by-root" "$FR/gpu/phxboot-b21guard.orig"
                         expect_log 'refusing: '; expect_nofile "$W/created-by-root"; go audit_unsafe_b21_create; }
+# found in F11's review: a path that does not exist is judged by the directory it would be created in, with no sticky
+# exception (a user can create a new name in a sticky directory); its directories above, as usual; an absent path in a
+# safe place is fine
+au_refused(){ expect_log "refusing: .*$1 \\($2\\) can be changed by a non-root user"; expect_nolog '== bring-up \+ claim =='
+              expect_nolog 'SUCCESS'; expect_no_killall; }   # au_refused <path regex> <reason regex>
+sc_audit_unsafe_mb_absent(){ world; ALLOWINS=0; rm -f "$FR/usr/local/sbin/mesboot"; chmod 1777 "$FR/usr/local/sbin"
+                        au_refused '/usr/local/sbin' 'the absent mesboot could be created there'; go audit_unsafe_mb_absent; }
+sc_audit_unsafe_mb_absent_above(){ world; ALLOWINS=0; rm -f "$FR/usr/local/sbin/mesboot"; chmod o+w "$FR/usr/local"
+                        expect_log 'refusing: .*/usr/local can be changed by a non-root user'; expect_nolog '== bring-up \+ claim =='
+                        expect_no_killall; go audit_unsafe_mb_absent_above; }
+sc_audit_unsafe_phxctl_absent(){ world; ALLOWINS=0; mkdir -p "$W/psbin"; chmod 1777 "$W/psbin"; PCP=$W/psbin/none/more/phxctl   # 2 levels missing
+                        au_refused '/psbin' 'the absent phxctl could be created there'; go audit_unsafe_phxctl_absent; }
+sc_audit_unsafe_accel_absent_ok(){ world; ALLOWINS=0; rm -rf "$FR/Library/Extensions/VermilionAccel.kext"
+                        expect_nolog 'refusing:'; expect_log 'SUCCESS'; expect_killall; go audit_unsafe_accel_absent_ok; }
+# the kext the daemon loads into the kernel
+sc_audit_unsafe_accel(){ world; ALLOWINS=0; chmod g+w "$ACCP/Contents/MacOS/VermilionAccel"
+                        expect_log 'refusing: .*VermilionAccel.kext/Contents/MacOS/VermilionAccel can be changed'
+                        expect_nolog '== bring-up \+ claim =='; expect_no_killall; go audit_unsafe_accel; }
+# a symbolic link on the way to a path, as the LaunchDaemon names it: root-owned, in a directory only root can change
+sc_audit_unsafe_link_dir(){ world; ALLOWINS=0; mkdir -p "$W/userdir"; chmod 0777 "$W/userdir"; ln -s "$FR/usr/local/sbin" "$W/userdir/sbin"
+                        MBP=$W/userdir/sbin/mesboot
+                        au_refused '/userdir' 'above the symbolic link .*/userdir/sbin on the way to mesboot'; go audit_unsafe_link_dir; }
+sc_audit_unsafe_link_owner(){ world; ALLOWINS=0; ln -s "$FR/usr/local/sbin" "$FR/sbinlink"; chown -h nobody "$FR/sbinlink"
+                        MBP=$FR/sbinlink/mesboot
+                        au_refused '/sbinlink' 'a symbolic link on the way to mesboot, not owned by root'; go audit_unsafe_link_owner; }
+sc_audit_unsafe_link_ok(){ world; ALLOWINS=0; ln -s "$FR/usr/local/sbin" "$FR/sbinlink"; MBP=$FR/sbinlink/mesboot
+                        expect_nolog 'refusing:'; expect_log 'SUCCESS'; expect_killall; go audit_unsafe_link_ok; }
 # the bring-up hangs (the daemon dies with it: its PSP watchdog or a hard reset ends the boot): the next boot must not retry
 up_hang_stub(){ cat >"$FR/gpu/phxctl/navi31_up.sh" <<'EOF'
 #!/bin/bash
@@ -920,6 +951,8 @@ sc_acl_phxctl(){       world; ALLOWINS=0; acl_add "$BIN/phxctl" 'group:admin all
 sc_acl_depth4(){       world; ALLOWINS=0; mkdir -p "$FR/gpu/vcnup/vcn/fw"; : >"$FR/gpu/vcnup/vcn/fw/x.bin"
                        acl_add "$FR/gpu/vcnup/vcn/fw/x.bin" 'user:alice allow read,write'
                        acl_refused '/gpu/vcnup/vcn/fw/x.bin' 'ACL entry 0: user:alice allow read,write'; go acl_depth4; }
+sc_acl_accel(){        world; ALLOWINS=0; acl_add "$ACCP/Contents/Info.plist" 'user:alice allow read,write'
+                       acl_refused '/VermilionAccel.kext/Contents/Info.plist' 'ACL entry 0: user:alice allow read,write'; go acl_accel; }
 sc_acl_root(){         world; ALLOWINS=0; acl_add / 'group:staff allow list,add_subdirectory,search'
                        acl_refused '/' 'ACL entry 0: group:staff allow list,add_subdirectory,search'; go acl_root; }
 sc_acl_squat(){        world; DESK=0; SIM_SQUAT=1; AUTOF=1; ALLOWINS=0; acl_add "$FR/gpu" 'user:alice allow list,add_file'
@@ -927,8 +960,8 @@ sc_acl_squat(){        world; DESK=0; SIM_SQUAT=1; AUTOF=1; ALLOWINS=0; acl_add 
                        expect_nvram '-d phxfb-squat'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_reboot; go acl_squat; }
 sc_acl_allowed(){      world; ALLOWINS=1; acl_add "$FR/gpu/phxctl/navi31_up.sh" 'user:alice allow write'
                        expect_log 'WARNING: .*navi31_up.sh \(ACL entry 0: user:alice allow write\) can be changed by a non-root user'; expect_log 'SUCCESS'; expect_killall; go acl_allowed; }
-ACL="acl_write acl_append acl_add_file acl_add_subdir acl_delete acl_writesecurity acl_chown_mb acl_tree_reads acl_tree_empty acl_parent acl_parent_mb acl_parent_empty acl_parent_flags acl_tolerated acl_newline acl_unnamed acl_ls_fails acl_parent_ls_fails acl_self acl_phxctl acl_depth4 acl_root acl_squat acl_allowed"
-AUDIT="audit_dump_fifo audit_upfail_term audit_cg_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create"
+ACL="acl_write acl_append acl_add_file acl_add_subdir acl_delete acl_writesecurity acl_chown_mb acl_tree_reads acl_tree_empty acl_parent acl_parent_mb acl_parent_empty acl_parent_flags acl_tolerated acl_newline acl_unnamed acl_ls_fails acl_parent_ls_fails acl_self acl_phxctl acl_accel acl_depth4 acl_root acl_squat acl_allowed"
+AUDIT="audit_dump_fifo audit_upfail_term audit_cg_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create audit_unsafe_mb_absent audit_unsafe_mb_absent_above audit_unsafe_phxctl_absent audit_unsafe_accel_absent_ok audit_unsafe_accel audit_unsafe_link_dir audit_unsafe_link_owner audit_unsafe_link_ok"
 ALL="unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
 make_fakes; make_world_tpl
 TORUN="${*:-$ALL}"

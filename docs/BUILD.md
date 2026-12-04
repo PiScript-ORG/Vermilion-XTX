@@ -35,7 +35,7 @@ framebuffer with an unsigned plugin. The scripts do it.
 ```sh
 sudo bash tests/mock/run.sh       # boot daemon (tools/phxctl/phxboot-navi31.sh); not as root, the unsafe_* / acl_*
                                   # scenarios are skipped (their fake root must be root-owned)
-sudo bash tests/mock/unsafe_mut.sh  # XTX fork: the daemon's unsafe-install refusal (35 mutations + acl_test.sh)
+sudo bash tests/mock/unsafe_mut.sh  # XTX fork: the daemon's unsafe-install refusal (43 mutations + acl_test.sh)
 bash docs/audit/hosttests/acl_test.sh  # XTX fork: the ACL patterns of that check, entry by entry (421 checks)
 bash tests/mock/b15test.sh        # display power recipe and watchdog (tools/phxctl/b15_boot.sh)
 bash tests/mock/m7test.sh         # second monitor at boot (m7_boot.sh, m7_phase.sh)

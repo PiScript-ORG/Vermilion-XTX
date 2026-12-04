@@ -31,7 +31,7 @@ mut no_other_write_dir  "unsafe_squat"          '\( -type l -o ! -user root -o -
 mut symlink_trusted     "audit_unsafe_symlink audit_unsafe_symlink_mb" '\( -type l -o ! -user root -o -perm -0020 -o -perm -0002 \)' '\( ! -user root -o \( ! -type l \( -perm -0020 -o -perm -0002 \) \) \)'
 mut guard_before_check  "audit_unsafe_b21_leak audit_unsafe_b21_create" 'if [ $REFUSE = 1 ]; then echo "b21guard: not run (unsafe install, refused below)"
 elif b21_ok' 'if b21_ok'
-mut tools_dir_skipped   "unsafe_refused unsafe_squat" 'for p in "$0" "$G" "$MB" "$PHXCTL"; do' 'for p in "$0" "$MB" "$PHXCTL"; do'
+mut tools_dir_skipped   "unsafe_refused unsafe_squat" 'for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do' 'for p in "$0" "$MB" "$PHXCTL" "$ACCEL"; do'
 mut squat_no_reboot     "unsafe_squat"          '[ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }' ':'
 mut refusal_goes_on     "unsafe_refused"        '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
     exit 0' '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }'
@@ -41,27 +41,39 @@ mut allow_ignored       "unsafe_allowed"        'if [ "${PHXBOOT_ALLOW_INSECURE:
 mut acl_never          "acl_write acl_add_file acl_squat" 'if ! o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null) || echo "$o" | grep -Eq "$ACLA"; then' 'if false; then'
 mut acl_tree_fail_open "acl_ls_fails" 'if ! o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null) || echo' 'o=$(find "$p" -maxdepth 4 -exec "$LSACL" -led {} + 2>/dev/null); if echo'
 mut acl_path_fail_open "acl_ls_fails" 'o=$("$LSACL" -led "$f" 2>/dev/null) || { echo "${f//$nl/?} (ls -led failed)"; continue; }' 'o=$("$LSACL" -led "$f" 2>/dev/null) || continue'
-mut acl_parents_skipped "acl_parent acl_parent_mb" '      acl_bad above "$d"
-' '      :
+mut acl_parents_skipped "acl_parent acl_parent_mb" '    acl_bad above "$d"
+    [ "$d" = / ] && break' '    [ "$d" = / ] && break'
+mut acl_parent_fail_open "acl_parent_ls_fails" '    acl_bad above "$d"
+    [ "$d" = / ] && break' '    e=$("$LSACL" -led "$d" 2>/dev/null | grep -E "$ACLA" | grep -Ev "$ACLS" | head -1); [ -z "$e" ] || echo "$d (ACL entry$e)"
+    [ "$d" = / ] && break'
+mut acl_parent_not_first "acl_parent_mb" '    acl_bad above "$d"
+    [ "$d" = / ] && break' '    [ "$d" = "${p%/*}" ] || acl_bad above "$d"
+    [ "$d" = / ] && break'
+mut acl_root_skipped   "acl_root" '    acl_bad above "$d"
+    [ "$d" = / ] && break
+' '    [ "$d" = / ] && break
+    acl_bad above "$d"
 '
-mut acl_parent_fail_open "acl_parent_ls_fails" '      acl_bad above "$d"
-' '      e=$("$LSACL" -led "$d" 2>/dev/null | grep -E "$ACLA" | grep -Ev "$ACLS" | head -1); [ -z "$e" ] || echo "$d (ACL entry$e)"
-'
-mut acl_parent_not_first "acl_parent_mb" '      acl_bad above "$d"
-' '      [ "$d" = "${p%/*}" ] || acl_bad above "$d"
-'
-mut acl_root_skipped   "acl_root" '      acl_bad above "$d"
-      [ "$d" = / ] && break
-' '      [ "$d" = / ] && break
-      acl_bad above "$d"
-'
-mut acl_self_skipped   "acl_self" 'for p in "$0" "$G" "$MB" "$PHXCTL"; do' 'for p in "$G" "$MB" "$PHXCTL"; do'
-mut acl_phxctl_skipped "acl_phxctl" 'for p in "$0" "$G" "$MB" "$PHXCTL"; do' 'for p in "$0" "$G" "$MB"; do'
+mut acl_self_skipped   "acl_self" 'for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do' 'for p in "$G" "$MB" "$PHXCTL" "$ACCEL"; do'
+mut acl_phxctl_skipped "acl_phxctl" 'for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do' 'for p in "$0" "$G" "$MB" "$ACCEL"; do'
+# found in F11's review: absent paths, symbolic links on the way to a path, the kext
+mut accel_skipped      "audit_unsafe_accel acl_accel" 'for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do' 'for p in "$0" "$G" "$MB" "$PHXCTL"; do'
+mut absent_skipped     "audit_unsafe_mb_absent audit_unsafe_phxctl_absent" '    if ! [ -e "$p" ] && ! [ -L "$p" ]; then' '    [ -e "$p" ] || [ -L "$p" ] || continue
+    if false; then'
+mut absent_sticky_ok   "audit_unsafe_mb_absent audit_unsafe_phxctl_absent" 'o=$({ find "$d" -maxdepth 0 \( ! -user root -o -perm -0020 -o -perm -0002 \) -print' 'o=$({ find "$d" -maxdepth 0 \( ! -user root -o \( \( -perm -0020 -o -perm -0002 \) ! -perm -1000 \) \) -print'
+mut absent_one_level   "audit_unsafe_phxctl_absent" 'a=$(dirname "$p"); while ! [ -e "$a" ] && ! [ -L "$a" ]; do a=$(dirname "$a"); done' 'a=$(dirname "$p")'
+mut absent_above_skipped "audit_unsafe_mb_absent_above" '      [ "$d" = / ] || above_bad "$(dirname "$d")"' '      :'
+mut links_skipped      "audit_unsafe_link_dir audit_unsafe_link_owner" '    links_bad "$p"
+' ''
+mut link_owner_skipped "audit_unsafe_link_owner" '    [ -z "$(find "$c" -maxdepth 0 ! -user root -print 2>/dev/null)" ] ||' '    true ||'
+mut link_dir_skipped   "audit_unsafe_link_dir" '    o=$(above_bad "$d" | head -1); [ -z "$o" ]' '    o=; [ -z "$o" ]'
 mut acl_shallow        "acl_depth4 acl_append" '-maxdepth 4 -exec' '-maxdepth 3 -exec'
 mut acl_shallow_names  "acl_depth4" 'find "$p" -maxdepth 4 -print0' 'find "$p" -maxdepth 3 -print0'
 mut acl_tree_as_above  "acl_tree_reads" 'do acl_bad tree "$o"; done' 'do acl_bad above "$o"; done'
 mut acl_tree_lenient   "acl_tree_reads acl_tree_empty" 'if [ "$m" = tree ]; then e=' 'if false; then e='
-mut acl_above_as_tree  "acl_tolerated" '      acl_bad above "$d"' '      acl_bad tree "$d"'
+mut acl_above_as_tree  "acl_tolerated" '    acl_bad above "$d"
+    [ "$d" = / ] && break' '    acl_bad tree "$d"
+    [ "$d" = / ] && break'
 mut acl_tree_fast_lenient "acl_tree_reads" '2>/dev/null) || echo "$o" | grep -Eq "$ACLA"; then' '2>/dev/null) || echo "$o" | grep -E "$ACLA" | grep -Evq "$ACLS"; then'
 mut acl_deny_counted   "acl_tolerated" '[[:space:]]allow([[:space:]]|$)'\''' '[[:space:]](allow|deny)([[:space:]]|$)'\'''
 mut acl_no_inherited   "acl_add_subdir acl_tree_empty" 'ACLA='\''^[[:space:]]*[0-9]+:[[:space:]].*[[:space:]]allow' 'ACLA='\''^[[:space:]]*[0-9]+:[[:space:]][^[:space:]]+[[:space:]]allow'
