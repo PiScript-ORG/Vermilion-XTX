@@ -9,7 +9,12 @@ P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
 smu() { sudo -n "$P" smu "$1" "$2"; }
 case "${1:-}" in
   levels) smu 0x1f $(( (2 << 16) | 0xff )); i=0; while [ $i -lt 4 ]; do smu 0x1f $(( (2 << 16) | i )); i=$((i + 1)); done ;;
-  pin) smu 0x1b $(( (2 << 16) | ${2:?MHz} )) ;;
+  pin) m=${2:?MHz}
+       # audit fix: the argument is (PPCLK_UCLK << 16) | MHz: a value above 0xffff ran into the clock id (99999 = an FCLK
+       # hard min of 34463 MHz) and a leading 0 made it octal (0456 = 302 MHz)
+       case "$m" in ''|0*|*[!0-9]*) echo "uclk.sh pin: '$m' is not a MHz value" >&2; exit 2 ;; esac
+       [ "${#m}" -le 5 ] && [ "$m" -le 65535 ] || { echo "uclk.sh pin: $m MHz is out of range" >&2; exit 2; }
+       smu 0x1b $(( (2 << 16) | m )) ;;
   unpin) smu 0x1b $(( 2 << 16 )) ;;
   show) SMU_CLOCKS=1 sudo -n -E python3 "${PHX_ROOT:-$HOME/gpu}/smumetrics.py" "${2:-4}" 0.5 ;;
   *) echo "usage: uclk.sh levels | pin <MHz> | unpin | show [n]" >&2; exit 2 ;;
