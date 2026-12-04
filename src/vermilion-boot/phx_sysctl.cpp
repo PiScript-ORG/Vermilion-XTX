@@ -399,7 +399,7 @@ SYSCTL_PROC(_debug, OID_AUTO, phxscan_race_stat, CTLTYPE_STRING | CTLFLAG_RD | C
 SYSCTL_PROC(_debug, OID_AUTO, phxwait_scoped_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxWaitScopedStat, "A", "b72 scoped WAITSEQ counters");
 SYSCTL_INT(_debug, OID_AUTO, phxwait_spin_us, CTLFLAG_RW | CTLFLAG_LOCKED, &gWaitSpinUs, 0, "WAITSEQ: microseconds spun before sleeping");
 SYSCTL_INT(_debug, OID_AUTO, phxwait_step_us, CTLFLAG_RW | CTLFLAG_LOCKED, &gWaitStepUs, 0, "WAITSEQ: microseconds per sleep step");
-static volatile SInt32 gDeferFrees, gDeferUnmaps, gDeferOverlapWaits, gDeferWaitTimeouts, gDeferPendingMax;
+static volatile SInt32 gDeferFrees, gDeferUnmaps, gDeferOverlapWaits, gDeferWaitTimeouts, gDeferPendingMax, gDeferLateRel;
 static inline uint64_t phxNowNs() { uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns; }
 static void phxCallNote(unsigned slot, uint64_t waitNs, uint64_t holdNs) {
     if (slot >= 68) return;
@@ -419,8 +419,8 @@ static int phxcalls_sysctl SYSCTL_HANDLER_ARGS {
         len += snprintf(buf + len, 8192 - len, "sel %u n %lld wait_us %lld maxwait_us %lld hold_us %lld maxhold_us %lld\n", i, c.n,
                         c.waitNs / 1000, c.maxWaitNs / 1000, c.holdNs / 1000, c.maxHoldNs / 1000);
     }
-    len += snprintf(buf + len, 8192 - len, "deferred: frees %d unmaps %d remap-waits %d wait-timeouts %d max-pending %d\n",
-                    gDeferFrees, gDeferUnmaps, gDeferOverlapWaits, gDeferWaitTimeouts, gDeferPendingMax);
+    len += snprintf(buf + len, 8192 - len, "deferred: frees %d unmaps %d remap-waits %d wait-timeouts %d max-pending %d late-releases %d\n",
+                    gDeferFrees, gDeferUnmaps, gDeferOverlapWaits, gDeferWaitTimeouts, gDeferPendingMax, gDeferLateRel);
     if (len > 8191) len = 8191;
     const int err = SYSCTL_OUT(req, buf, len + 1);
     IOFree(buf, 8192);

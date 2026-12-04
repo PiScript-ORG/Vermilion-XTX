@@ -385,7 +385,10 @@ private:
         bool host;
         uint32_t scanSlot{0};     // scanout: slot k + 1 this BO is rebound onto (its GPU maps point at that VRAM), 0 = none
         uint64_t scanVram{0};
-        uint64_t freeSeq{0};      // freed by the client, released once the GPU retires this seqno (b52); 0 = live
+        uint64_t freeSeq{0};      // freed by the client: its maps are cleared once the GPU retires this seqno (b52), its
+                                  // pages later (relSeq, K-12); 0 = live
+        uint64_t relSeq{0};       // K-12: its maps are cleared; the pages go once the GPU retires this seqno (the client's
+                                  // last submission when the maps were cleared); 0 = maps not cleared yet
     };
     struct Map {
         bool used;
@@ -428,8 +431,13 @@ private:
     void flushBos();
     Bo *findBo(uint32_t h);
     // b52 deferred release: a BO free or an unmap the GPU may still be using is recorded with the client's last seqno
-    // and finished by reap() once that seqno retired, instead of sleeping on the GPU with the client lock held
+    // and handled by reap() once that seqno retired, instead of sleeping on the GPU with the client lock held: an
+    // unmap is then done; a free's maps are cleared then (clearFreed) and its pages released once the GPU also retired
+    // what the client submitted until that clear (relSeq, K-12)
     void finishFree(uint32_t h);
+    void dropMaps(uint32_t h);
+    void releasePages(uint32_t h);
+    void clearFreed(uint32_t h);
     void reap();
     bool waitRetired(uint64_t s, const char *why);
     bool settleOverlaps(uint64_t va, uint64_t size);

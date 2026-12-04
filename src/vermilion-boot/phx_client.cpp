@@ -566,7 +566,8 @@ IOReturn IOAccelPhxNativeClient::doBoFree(IOExternalMethodArguments *a) {
         return kIOReturnNotFound;
     // the GPU may still be running work that reads this BO, and a mapping left behind would keep its freed pages
     // reachable. b52: unless it is a scanout slot, the release waits for this client's last submission off the lock:
-    // it is recorded here and finished by reap() once that seqno retired (handle, pages and maps stay until then)
+    // it is recorded here; reap() clears its maps once that seqno retired and releases its pages once the GPU retired
+    // the client's work up to that clear too (K-12: clearFreed, relSeq). The handle stays refused until the pages go.
     if (!b->scanSlot && vmid && owner->gpuRetired() < lastSeq) {
         b->freeSeq = lastSeq;
         deferred++;
@@ -584,8 +585,15 @@ IOReturn IOAccelPhxNativeClient::doBoFree(IOExternalMethodArguments *a) {
     return kIOReturnSuccess;
 }
 
+// Unmaps and releases a freed BO at once: only when the GPU is past this client's last submission (or the client has no
+// GPU context), so nothing in flight can reach the pages.
 void IOAccelPhxNativeClient::finishFree(uint32_t h) {
-    Bo *b = &bos[h];
+    dropMaps(h);
+    releasePages(h);
+}
+
+// Every map of BO h: PTEs cleared, TLB invalidated (vmUnmap). Deferred unmaps among them are done with.
+void IOAccelPhxNativeClient::dropMaps(uint32_t h) {
     for (int i = 0; i < kMaxMaps; i++)
         if (maps[i].used && maps[i].handle == h) {
             if (maps[i].unmapSeq) { maps[i].unmapSeq = 0; deferred--; }
@@ -593,6 +601,10 @@ void IOAccelPhxNativeClient::finishFree(uint32_t h) {
             if (vmid)
                 owner->vmUnmap(vmid, maps[i].va, maps[i].size);
         }
+}
+
+void IOAccelPhxNativeClient::releasePages(uint32_t h) {
+    Bo *b = &bos[h];
     const int pi = b->host ? 3 : b->domain == 2 ? 2 : (b->bits & PHXN_PLACED_HI_POOL) ? 1 : 0;
     OSAddAtomic64(-static_cast<SInt64>(b->size), &gBoBytes[pi]);
     if (b->host)
@@ -604,6 +616,22 @@ void IOAccelPhxNativeClient::finishFree(uint32_t h) {
     else
         visUsed -= b->size;
     boRelease(*b);
+}
+
+// K-12, the first half of a deferred free, once the GPU retired the BO's freeSeq: its maps go now. The client may have
+// submitted work after the free (the PTEs were live until here), and requests that work translated before the
+// invalidation can still land on the pages: they go only once the GPU retires the client's last submission (relSeq,
+// reap), as Linux releases BO memory only once every fence on the VM signaled. The handle stays refused (findBo) until
+// then. Counted in `deferred` until the pages go.
+void IOAccelPhxNativeClient::clearFreed(uint32_t h) {
+    dropMaps(h);
+    if (owner->gpuRetired() >= lastSeq) {   // nothing submitted since the free is still running
+        deferred--;
+        releasePages(h);
+        return;
+    }
+    bos[h].relSeq = lastSeq;
+    OSIncrementAtomic(&gDeferLateRel);
 }
 
 void IOAccelPhxNativeClient::reap() {
@@ -621,11 +649,17 @@ void IOAccelPhxNativeClient::reap() {
             if (vmid)
                 owner->vmUnmap(vmid, maps[i].va, maps[i].size);
         }
-    for (uint32_t h = 1; h < PHXN_MAX_BOS && deferred; h++)
-        if (bos[h].md && bos[h].freeSeq && bos[h].freeSeq <= r) {
+    for (uint32_t h = 1; h < PHXN_MAX_BOS && deferred; h++) {
+        const Bo &b = bos[h];
+        if (!b.md || !b.freeSeq)
+            continue;
+        if (!b.relSeq && b.freeSeq <= r) {
+            clearFreed(h);
+        } else if (b.relSeq && b.relSeq <= r) {
             deferred--;
-            finishFree(h);
+            releasePages(h);
         }
+    }
 }
 
 bool IOAccelPhxNativeClient::waitRetired(uint64_t s, const char *why) {
@@ -642,7 +676,8 @@ bool IOAccelPhxNativeClient::waitRetired(uint64_t s, const char *why) {
 }
 
 // A new map over a VA the client already released (an unmap or a BO free still waiting for the GPU): the old PTEs may
-// still be read by work in flight, so that one release is finished now, waiting for its seqno as the old code did.
+// still be read by work in flight, so they are cleared now, once their seqno retired (a wait, as the old code did). A
+// freed BO's pages still wait for relSeq (clearFreed, K-12).
 bool IOAccelPhxNativeClient::settleOverlaps(uint64_t va, uint64_t size) {
     for (int i = 0; i < kMaxMaps; i++) {
         Map &m = maps[i];
@@ -661,8 +696,7 @@ bool IOAccelPhxNativeClient::settleOverlaps(uint64_t va, uint64_t size) {
             if (vmid)
                 owner->vmUnmap(vmid, m.va, m.size);
         } else {
-            deferred--;
-            finishFree(m.handle);
+            clearFreed(m.handle);   // the VA is free for the new map; the old pages wait for relSeq (K-12)
         }
     }
     return true;
