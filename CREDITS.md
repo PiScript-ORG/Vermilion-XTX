@@ -1,10 +1,12 @@
-# Credits
+# Credits — Vermilion-XTX
+
+**Original project:** [Vermilion by leolivm](https://github.com/leolivm/vermilion). Vermilion-XTX is an independent RX 7900 XTX-focused fork. Credit for the original driver, integration, documentation and upstream reference-machine validation belongs to leolivm and the Vermilion contributors. This fork does not claim authorship of inherited work.
 
 Vermilion stands on other people's work. Each project below is named with what Vermilion took from it; the licenses
 and notices are in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`LICENSES/`](LICENSES).
 
 **Vermilion is independent and unofficial.** It is not affiliated with, reviewed, endorsed or supported by any project
-or company named here. Please do not ask them for support with Vermilion.
+or company named here. Please do not ask them for support with Vermilion-XTX; fork-specific issues belong in this fork.
 
 | Project | Link | What Vermilion took from it |
 |---|---|---|

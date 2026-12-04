@@ -1,6 +1,8 @@
-# Vermilion — licenses
+# Vermilion-XTX — licenses
 
-Vermilion combines code under several licenses. Each part below names its license; the full texts are in
+Vermilion-XTX is a fork of [Vermilion by leolivm](https://github.com/leolivm/vermilion) and retains its component licenses and copyright notices. New original documentation changes in this fork are MIT.
+
+Upstream Vermilion combines code under several licenses. Each part below names its license; the full texts are in
 [`LICENSES/`](LICENSES). [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every third-party source with its
 notice, and [`CREDITS.md`](CREDITS.md) says what was taken from each project.
 

@@ -4,6 +4,6 @@
   <polygon points="408,128 300,128 256,288 256,400" fill="#a92a1c"/>
   <rect x="176" y="424" width="160" height="12" rx="6" fill="#e34234"/>
 </g>
-  <text x="320" y="166" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="124" font-weight="600" letter-spacing="-2" fill="#17100f">Vermilion</text>
-  <text x="324" y="222" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="32" font-weight="400" fill="#6e504a">RX 7900 XT acceleration for macOS</text>
+  <text x="320" y="166" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="83" font-weight="600" letter-spacing="-2" fill="#17100f">Vermilion-XTX</text>
+  <text x="324" y="222" font-family="-apple-system, BlinkMacSystemFont, Inter, Helvetica Neue, Arial, sans-serif" font-size="32" font-weight="400" fill="#6e504a">RX 7900 XTX driver for macOS</text>
 </svg>

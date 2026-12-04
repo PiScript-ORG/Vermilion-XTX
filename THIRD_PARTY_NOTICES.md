@@ -1,4 +1,6 @@
-# Third-party notices
+# Third-party notices — Vermilion-XTX
+
+Vermilion-XTX is derived from [Vermilion by leolivm](https://github.com/leolivm/vermilion). Original upstream MIT code retains Copyright (c) 2026 Vermilion contributors; all inherited component licenses and attribution remain in effect. The historical references to Vermilion below describe the upstream project.
 
 Components that Vermilion's source tree is built from or carries, the license each comes under, and where its source
 is. Full license texts are in [`LICENSES/`](LICENSES). Adapted from nullarc's `THIRD_PARTY_NOTICES.md`.
