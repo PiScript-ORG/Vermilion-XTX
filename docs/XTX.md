@@ -112,8 +112,9 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
      addresses of system memory (`getPhysicalSegment(..., kIOMemoryMapperNone)` everywhere: page tables, the IH ring,
      every buffer). With an active Intel IOMMU in macOS, those DMAs would be blocked: GPU faults or a hang.
    - **A 256 MiB (or larger) VRAM window.** Keep Above 4G decoding on. After the first boot with the kexts,
-     `ioreg -l | grep phx-bar0-len` must show `0x10000000` or more: the bring-up uses VRAM up to ~164 MiB through it,
-     and RADV's CPU-visible VRAM budget is 256 MiB. Upstream measured 256 MiB on an XT and an XTX with Resizable BAR on.
+     `ioreg -l | grep phx-bar0-len` must show `0x10000000` or more: the kexts use VRAM up to 240 MiB through it
+     (firmware, rings, then the GPU page tables at 164-240 MiB), and RADV's CPU-visible VRAM budget is 256 MiB.
+     Upstream measured 256 MiB on an XT and an XTX with Resizable BAR on.
      If yours is smaller, don't arm the desktop: check Resizable BAR and OpenCore's `ResizeAppleGpuBars` (leave it -1).
 2. **Build on that machine.** Install the Command Line Tools, Homebrew (`brew install meson ninja glslang`), Rust
    (rustup) and `python3 -m pip install --user mako pyyaml markupsafe packaging`. Then, in the repository:
