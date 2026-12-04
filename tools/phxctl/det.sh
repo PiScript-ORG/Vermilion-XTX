@@ -25,7 +25,7 @@ N=0; if [ "${1:-}" = -p ]; then N=${2:?pipe}; shift 2; fi
 case "$N" in 0|1|2|3) ;; *) echo "pipe 0..3 only" >&2; exit 2;; esac
 hx() { printf 0x%X "$1"; }
 DET=$(hx $(( 0x397B + N ))); LOCK=$(hx $(( 0x504A + 0x80 * N ))); HUBP=$(hx $(( 0x3AB3 + 0xDC * N ))); OPTC=$(hx $(( 0x4F8A + 0x10 * N )))
-P=${PHXCTL:-$HOME/gpu/phxctl.bin}; SAVE=$HOME/gpu/det$N.saved; CRB=20   # 1280 KB / 64 KB (dcn32_fpu.c config_return_buffer_size_in_kbytes)
+P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}; SAVE=${PHX_ROOT:-$HOME/gpu}/det$N.saved; CRB=20   # 1280 KB / 64 KB (dcn32_fpu.c config_return_buffer_size_in_kbytes)
 SUDO=${SUDO-sudo -n}
 r() { $SUDO "$P" regs "$1" | awk '{print $NF}'; }
 w() { $SUDO "$P" wreg "$1" "$2" > /dev/null || { echo "wreg $1 failed" >&2; exit 1; }; }

@@ -6,7 +6,7 @@
 # and SDMA1 the way Linux sdma_v6_0_gfx_resume does (CNTL with CTXEMPTY, F32 unhalt, a 4 KiB ring with rptr writeback
 # and wptr polling in VRAM 0xA1E0000 / 0xA1E8000, inside mesboot's free work area), with no work queued: enabling the
 # ring is enough for the engine to report idle. Prints the RLC's SDMA state. PHXCTL overrides the phxctl path.
-P=${PHXCTL:-$HOME/gpu/phxctl.bin}
+P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
 w(){ "$P" wreg "$1" "$2" >/dev/null; }; v(){ "$P" vramw "$1" "$2" >/dev/null; }
 h(){ printf '0x%x' "$1"; }
 for N in 0 1; do
