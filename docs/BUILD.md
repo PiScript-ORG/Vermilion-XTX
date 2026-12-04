@@ -1,6 +1,6 @@
 # Building Vermilion-XTX
 
-The fork targets the RX 7900 XTX only. These inherited build instructions do not constitute hardware validation; successful compilation is not proof of safe GPU operation. Component filenames and build variables retain their upstream names.
+The build system is inherited from Vermilion and produces x86_64 macOS binaries. Vermilion-XTX targets only the RX 7900 XTX; a successful build does not establish hardware compatibility. Before loading a driver, follow the [validation plan](VALIDATION.md).
 
 All builds are x86_64 and run on macOS with the Command Line Tools (`xcrun clang`). The scripts in
 [`../scripts/build`](../scripts/build) take every outside path from the environment and write to `build/`

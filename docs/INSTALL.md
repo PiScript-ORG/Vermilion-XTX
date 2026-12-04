@@ -1,45 +1,34 @@
-# Installing Vermilion-XTX
+# Upstream installation reference
 
-> [!WARNING]
-> RX 7900 XTX is this fork's sole development and validation target, but hardware verification is pending. The instructions and measured values below are inherited from upstream Vermilion's RX 7900 XT reference system, not verified XTX installation instructions. Do not load the unvalidated driver on an XTX until board-specific bring-up, firmware, power and display configuration have been reviewed. The RX 7900 XT may still work but is not a supported target of this fork.
+> [!CAUTION]
+> This is a development reference, not an RX 7900 XTX installation guide. The procedures below were inherited from leolivm's Vermilion and describe its RX 7900 XT reference machine. Do not apply its board-specific settings to an XTX without completing the [validation plan](VALIDATION.md).
 
-There is no installer and none is planned. Every piece is installed by hand, the way other macOS kexts and GPU bundles
-are: the boot kext through OpenCore, the accelerator kext through the Auxiliary Kernel Collection, the Metal plugin and
-its libraries into `/Library/GPUBundles`, and a LaunchDaemon that powers the GPU up at every boot.
+Vermilion-XTX currently has no validated installation procedure. This document preserves the upstream manual setup, diagnostic and rollback instructions so developers can understand how the stack fits together. The kernel extensions, runtime interfaces and on-disk paths retain their original names ([naming guide](NAMING.md)).
 
-Names: this guide uses the current names (`VermilionBoot.kext`, `VermilionAccel.kext`, bundle ids `org.vermilion.boot`
-and `org.vermilion.accel`). IOKit classes (`PhxBringup`, `PhxAMDFB`, `NMXAccel`, `PhxAGDC`), sysctls (`debug.phx*`),
-the `phx-build` ioreg property, NVRAM variables and the on-disk paths below kept their old names.
-[NAMING.md](NAMING.md) maps the old names to the new ones. The reference machine runs the kexts under these names. If
-you have an installation with the old names (`PhxBringup.kext` in OpenCore,
-`/Library/Extensions/PhxAccel.kext`), remove it first ([section 9](#9-rollback-and-uninstall), with the old names), so
-two copies of the same IOKit classes never load.
+Before any future hardware testing, prepare a separate bootable recovery environment and back up the EFI configuration. The original procedures relax macOS security protections; review those implications before use.
 
-Read the whole guide once before you start. Keep a way back: a copy of your EFI folder, and a second bootable macOS or
-a USB installer.
+## 1. Upstream reference prerequisites
 
-## 1. Prerequisites
-
-### Hardware and macOS
+### Reference hardware and macOS
 
 - **macOS Tahoe 26.7.1**, installed and booting with OpenCore. Other builds are untested: the plugin uses private
   Metal interfaces of this build, and a macOS update can break it (see [Known limits](#10-known-limits)).
-- **An AMD Radeon RX 7900 XT, PCI `1002:744c`, revision `0xcc`.** `VermilionBoot.kext` matches `0x744c1002` only. Register
+- **Upstream reference GPU: AMD Radeon RX 7900 XT, PCI `1002:744c`, revision `0xcc`.** `VermilionBoot.kext` matches `0x744c1002` only. Register
   plans, display timings and watermarks were measured on one reference card and its two monitors (a DisplayPort AOC
-  24G2W1G4 and an HDMI Acer KG241Q S). Other boards, other Navi 31 revisions and other RDNA 3 GPUs are untested and will
-  most likely not work as is. **This fork** prepares the **RX 7900 XTX** (revision `0xc8`: same firmware, its own RADV
-  device entry, a GART aperture sized from the VRAM). That is untested on hardware: see [XTX.md](XTX.md), which also
-  says what to expect with other monitors (one monitor, at the firmware's mode).
+  24G2W1G4 and an HDMI Acer KG241Q S). Those values have not been validated on the RX 7900 XTX. **This fork** prepares
+  the **RX 7900 XTX** (revision `0xc8`: same firmware, its own RADV device entry, a GART aperture sized from the VRAM),
+  untested on hardware: see [XTX.md](XTX.md), which also says what to expect with other monitors (one monitor, at the
+  firmware's mode).
 - BIOS: Above 4G decoding and Resizable BAR on, CSM off, plus the usual OpenCore settings for your board
   (unverified: whether the kexts need the full BAR has not been tested).
-- No other driver may bind the GPU: leave WhateverGreen out or disabled (it is disabled on the reference machine).
+- No other driver may bind the GPU: leave WhateverGreen out or disabled (it is disabled on the upstream reference machine).
 
 ### OpenCore
 
 | Setting | Value | Why |
 |---|---|---|
 | `Misc > Security > SecureBootModel` | `Disabled` | an Apple secure boot model refuses the injected and unsigned kexts |
-| `NVRAM > Add > 7C436110-AB2A-4BBB-A880-FE41995C9F82 > csr-active-config` | `03 0A 00 00` (data, = `0x0A03`) | SIP relaxed: `CSR_ALLOW_UNTRUSTED_KEXTS` (0x1), `CSR_ALLOW_UNRESTRICTED_FS` (0x2), `CSR_ALLOW_UNAPPROVED_KEXTS` (0x200), `CSR_ALLOW_UNAUTHENTICATED_ROOT` (0x800). This is the reference machine's value. The last bit is needed only for the optional video decoder (section 5.5), which writes to the system volume |
+| `NVRAM > Add > 7C436110-AB2A-4BBB-A880-FE41995C9F82 > csr-active-config` | `03 0A 00 00` (data, = `0x0A03`) | SIP relaxed: `CSR_ALLOW_UNTRUSTED_KEXTS` (0x1), `CSR_ALLOW_UNRESTRICTED_FS` (0x2), `CSR_ALLOW_UNAPPROVED_KEXTS` (0x200), `CSR_ALLOW_UNAUTHENTICATED_ROOT` (0x800). This is the upstream reference machine's value. The last bit is needed only for the optional video decoder (section 5.5), which writes to the system volume |
 | `NVRAM > Add > 7C436110-... > boot-args` | at least `phxdebug=1 amfi=0x80 ipc_control_port_options=0` | see below |
 | `NVRAM > Delete > 7C436110-...` | contains `boot-args` and `csr-active-config` | so a changed value takes effect |
 | `Kernel > Add` | Lilu, AMFIPass, `VermilionBoot.kext` (section 3) | |
@@ -52,9 +41,9 @@ Boot-args the stack needs:
 | `amfi=0x80` | AMFI, with AMFIPass | WindowServer does not load the ad-hoc signed Metal plugin, and the accelerator kext cannot be approved |
 | `ipc_control_port_options=0` | the kernel | part of the AMFIPass setup the accelerator kext was approved with |
 
-The reference machine also has `nvaccel=1`. The current `VermilionAccel` build does not read it (the check sits in a
+The upstream reference machine also has `nvaccel=1`. The current `VermilionAccel` build does not read it (the check sits in a
 code path that is compiled only without `NMX_ACCEL`, and `src/vermilion-accel/build.sh` defines `NMX_ACCEL`); it is harmless to
-keep. Everything else in the reference machine's boot-args (`debug=0x100 keepsyms=1`, audio, Bluetooth, CPU name and
+keep. Everything else in the upstream reference machine's boot-args (`debug=0x100 keepsyms=1`, audio, Bluetooth, CPU name and
 power) is debugging or board-specific and not needed by Vermilion.
 
 Boot-args you can add later to switch parts off without uninstalling (all read from the source):
@@ -70,7 +59,7 @@ Boot-args you can add later to switch parts off without uninstalling (all read f
 ### What `amfi=0x80` costs
 
 `amfi=0x80` relaxes Apple Mobile File Integrity for the whole system: library validation is off for every process,
-not only for WindowServer. Side effects seen on the reference machine:
+not only for WindowServer. Side effects seen on the upstream reference machine:
 
 - **FairPlay / DRM-protected playback does not work** (for example Apple TV+ or Netflix in Safari).
 - **Privacy prompts of third-party apps are denied without a prompt.** tccd logs
@@ -81,12 +70,12 @@ not only for WindowServer. Side effects seen on the reference machine:
 ### Kexts that make AMFI relaxation work
 
 - **Lilu** (acidanthera) and **AMFIPass** (a Lilu plugin, distributed with OpenCore Legacy Patcher) in `EFI/OC/Kexts`
-  and `Kernel > Add`, Lilu before AMFIPass. The reference machine runs AMFIPass 1.4.1.
+  and `Kernel > Add`, Lilu before AMFIPass. The upstream reference machine runs AMFIPass 1.4.1.
 
 ### Identity (SMBIOS)
 
 Generate your own SMBIOS with GenSMBIOS or macserial and put it in `PlatformInfo > Generic`. Never reuse someone
-else's serial, MLB, ROM or UUID. The reference machine uses the `MacPro7,1` model.
+else's serial, MLB, ROM or UUID. The upstream reference machine uses the `MacPro7,1` model.
 
 ## 2. Build and fetch the firmware
 
@@ -218,13 +207,13 @@ device, and the boot falls back to the firmware framebuffer.**
 ### 5.2 Runtime pieces Vermilion-XTX does not ship
 
 - **The `NVMTLDriver.bundle` skeleton** (its `Info.plist` and resources). Vermilion builds only the executable that
-  goes into `Contents/MacOS`. On the reference machine the bundle came from NullMoth's driver package (the bundle that
+  goes into `Contents/MacOS`. On the upstream reference machine the bundle came from NullMoth's driver package (the bundle that
   nullarc's install script stages is NullMoth 2.4.1), and Vermilion's executable replaced the one inside it. You need
   an existing `NVMTLDriver.bundle` in `/Library/GPUBundles` before step 5.3 (unverified: a minimal hand-written
   `Info.plist` has not been tested).
 - **`spirv-val`** (SPIRV-Tools) is **not needed at run time.** The plugin calls the translator through `nvmtl_translate`
   (`src/translator/wrapper/src/lib.rs`), and that path (`translate_native_no_retry*` in
-  `src/translator/translator/src/lib.rs`) never runs `spirv-val`. The reference machine has no `spirv-val` in any of the
+  `src/translator/translator/src/lib.rs`) never runs `spirv-val`. The upstream reference machine has no `spirv-val` in any of the
   searched paths and the accelerated desktop works. Only the translator's own library entry points, command-line
   examples and tests validate with it: install Homebrew's `spirv-tools` (or set `METAL2VULKAN_SPIRV_VAL` to an absolute
   path) if you run those.
@@ -308,7 +297,7 @@ sandboxed GPU processes (WebKit's `com.apple.WebKit.GPU`, Chromium and Electron 
 system paths, and `/Library/GPUBundles` is readable but not executable for them. That `CoreTypes.bundle` directory is a
 firmlink into the writable Data volume, so the sealed system volume is not touched and no `csr` bit is needed. The
 originals are kept in `/Library/GPUBundles-backup`; the script is idempotent and checks the plugin's signature at the
-end. Run it as root after the plugin is installed. The reference machine's documented install paths are the
+end. Run it as root after the plugin is installed. The upstream reference machine's documented install paths are the
 `/Library/GPUBundles` ones; whether it runs relocated, and whether Navi 31 needs this, is not recorded (unverified).
 
 ## 6. The tools directory `/Library/Vermilion` (root-owned)
@@ -492,7 +481,7 @@ Flags read by the helper scripts, not by the daemon itself:
 | `phxboot-c3-off` | `m7_boot.sh` | turns off the cold-boot PHY SRAM load (on by default) |
 | `phxboot-rate-last` | `m7_boot.sh`, written by `b15_boot.sh` | state file: the last stable rates |
 
-The reference machine runs with `auto`, `sdma`, `cg`, `uclk` (`456`), `m7`, `m7-aocmodes`, `m7-aoc144`, `m7-modes`,
+The upstream reference machine runs with `auto`, `sdma`, `cg`, `uclk` (`456`), `m7`, `m7-aocmodes`, `m7-aoc144`, `m7-modes`,
 `m7-head1`, `m7-rate` (`165`), `aoc-rate` (`144`), `dispovr`, `b15`, `b15-dpm`, `b15-2pipe`, `b15-2pipe-sr`,
 `b15-2pipe-p0pf`, `hotplug`, `hotplug0` (`2`), `dpwatch` (`2`) and `vcn`. Most of these are tuned to its two monitors.
 A reasonable first set on one monitor is `sdma`, `cg` and `uclk` (`456`); add `auto` once a desktop boot has worked
@@ -537,7 +526,7 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
    ioreg -l | grep phx-build
    ```
 
-3. Follow the log until it prints `done` (about 2.5 minutes after boot on the reference machine):
+3. Follow the log until it prints `done` (about 2.5 minutes after boot on the upstream reference machine):
 
    ```sh
    tail -f /var/log/phxboot.log
@@ -578,7 +567,7 @@ shutdown handling counts as a failed attempt: the next boot finds `/var/db/phxbo
 restart or shutdown (launchd sends TERM) is handled: the daemon logs `clean shutdown (TERM)`, clears the mark and
 re-arms the next boot. A hang, a power cut, a forced power-off or a job killed before its TERM handler ran is not.
 After `SUCCESS` the late steps still send SMU and display commands until `done`. Waiting for `done` before any reboot
-avoids all of these; on the reference machine a warm reboot in a fallback state once hung after OpenCore and needed a
+avoids all of these; on the upstream reference machine a warm reboot in a fallback state once hung after OpenCore and needed a
 power cycle.
 
 ### 8.4 What a fallback to the firmware framebuffer looks like
@@ -616,7 +605,7 @@ Roll back one component by putting its previous binary back with the same copy /
 wait for `done`. Keep every previous binary (for example in `~/vermilion-rollback`) until the new one has survived a
 few boots.
 
-To remove Vermilion-XTX completely, in this order:
+To remove the inherited driver stack completely, in this order:
 
 1. **Boot daemon** (stops the bring-up at the next boot):
 
@@ -679,7 +668,9 @@ To remove Vermilion-XTX completely, in this order:
 
 ## 10. Known limits
 
-- **Sleep / wake does not work.** Keep the machine from sleeping; the reference machine runs with:
+The following limitations were observed or documented upstream; this fork's XTX behavior remains to be tested.
+
+- **Sleep / wake does not work.** Keep the machine from sleeping; the upstream reference machine runs with:
 
   ```sh
   sudo pmset -a sleep 0 hibernatemode 0 disksleep 0
@@ -691,7 +682,7 @@ To remove Vermilion-XTX completely, in this order:
 - **No HDMI / DisplayPort audio** from the GPU.
 - **Two monitors at most**: no third or fourth monitor.
 - **Board-specific values**: the watermarks, DET sizes, display timings, refresh plans and fallback EDIDs were
-  measured on the reference card and its two monitors.
+  measured on the upstream reference card and its two monitors.
 - **The first login after a translator change is slow.** The SPIR-V cache is keyed by the translator build, so every
   WindowServer shader is translated again once: about 1.5 minutes of heavy WindowServer CPU after the login on the
   reference machine. The next logins use the cache.
