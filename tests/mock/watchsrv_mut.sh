@@ -7,7 +7,7 @@
 #   bash tests/mock/watchsrv_mut.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=${B15SRC:-$HERE/../../tools/phxctl/b15_boot.sh}
-TMP=$(mktemp -d /private/tmp/watchsrv-mut.XXXXXX)
+TMP=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/watchsrv-mut.XXXXXX") && [ -n "$TMP" ] && [ -d "$TMP" ] || { echo "mock: mktemp failed (TMP): refusing to run" >&2; exit 1; }
 . "$HERE/mutlib.sh"   # PAR mutations at once (default 2); each one's b15test.sh stops at its first FAIL (B15STOP)
 # mut <name> <B15ONLY glob> <old> <new>
 mut() {

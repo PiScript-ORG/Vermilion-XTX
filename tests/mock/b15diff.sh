@@ -8,7 +8,7 @@
 # Exit 0 iff no scenario differs.   bash tests/mock/b15diff.sh old.sh tools/phxctl/b15_boot.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); OLD=${1:?old b15_boot.sh}; NEW=${2:?new b15_boot.sh}; shift 2
-T=$(mktemp -d /private/tmp/b15diff.XXXXXX)
+T=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/b15diff.XXXXXX") && [ -n "$T" ] && [ -d "$T" ] || { echo "mock: mktemp failed (T): refusing to run" >&2; exit 1; }
 B15KEEP=$T/old B15=$OLD bash "$HERE/b15test.sh" > "$T/old.txt" 2>&1
 ( for kv in "$@"; do export "$kv"; done; B15KEEP=$T/new B15=$NEW bash "$HERE/b15test.sh" ) > "$T/new.txt" 2>&1
 norm() {   # norm <scenario world dir> <out dir>: text copies with the run-specific parts replaced

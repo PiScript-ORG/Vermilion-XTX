@@ -8,7 +8,7 @@
 # Exit 0 iff all pass.   bash tests/mock/fd3_shader_test.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); TOOLS=${FD3_TOOLS:-$HERE/../../tools/phxctl}
-T=$(mktemp -d /private/tmp/fd3.XXXXXX); PASSN=0; FAILN=0
+T=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/fd3.XXXXXX") && [ -n "$T" ] && [ -d "$T" ] || { echo "mock: mktemp failed (T): refusing to run" >&2; exit 1; }; PASSN=0; FAILN=0
 ok() { if eval "$2"; then PASSN=$((PASSN + 1)); echo "PASS  $1"; else FAILN=$((FAILN + 1)); echo "FAIL  $1 ($2)"; fi; }
 build() { xcrun clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I "$1" -o "$2" "$HERE/fd3_shader_test.c" 2> "$T/cc.log"; }
 

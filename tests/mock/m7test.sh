@@ -11,7 +11,7 @@ HERE=$(cd "$(dirname "$0")" && pwd); M7=${M7:-$HERE/../../tools/phxctl/m7_boot.s
 PASSN=0; FAILN=0; MOCKDIRS=""
 trap '[ -n "$MOCKDIRS" ] && rm -rf $MOCKDIRS' EXIT   # every mock dir this run made (11-02: 2000+ were left in /private/tmp)
 mk() {
-  W=$(mktemp -d /private/tmp/m7mock.XXXXXX); MOCKDIRS="$MOCKDIRS $W"; O=$W/oid; mkdir -p "$O"
+  W=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/m7mock.XXXXXX") && [ -n "$W" ] && [ -d "$W" ] || { echo "mock: mktemp failed (W): refusing to run" >&2; exit 1; }; MOCKDIRS="$MOCKDIRS $W"; O=$W/oid; mkdir -p "$O"
   for k in phxpipe2:0 phxhead2:0 phxfb1_state:0 phxfb1_flip:0 nvaccel_heads_registered:1 phxfb1_scan:-1 phxfb1_w:1680 phxfb1_h:1050 phxfb1_pipe_refresh:60000 nvaccelfb:1 \
            phxpipe2_head1:0 phxfb1_force:0 phxsurfmap_learns:5 phxpipe2_mode:60 phxfb1_modes:0 phxfb1_nmodes:0 phxfb1_mode:0; do
     echo "${k#*:}" > "$O/debug.${k%%:*}"; done
@@ -93,7 +93,7 @@ check light_ok_says_aligned 'mk; run light; [ $RC = 0 ] && grep -q "phase: align
 # frame; a frame at the short V_TOTAL moves OTG1 STEP lines closer (the real counter advances once per frame)
 PH=${PH:-$HERE/../../tools/phxctl/m7_phase.sh}
 pk() {
-  P=$(mktemp -d /private/tmp/m7phase.XXXXXX); echo 0 > $P/optc1; echo "${1:-135}" > $P/lag; echo 0 > $P/frame; echo "${2:-0x464}" > $P/vt1; echo "${3:-0x464}" > $P/vt0; : > $P/writes
+  P=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/m7phase.XXXXXX") && [ -n "$P" ] && [ -d "$P" ] || { echo "mock: mktemp failed (P): refusing to run" >&2; exit 1; }; echo 0 > $P/optc1; echo "${1:-135}" > $P/lag; echo 0 > $P/frame; echo "${2:-0x464}" > $P/vt1; echo "${3:-0x464}" > $P/vt0; : > $P/writes
   cat > $P/phxctl <<EOS
 #!/bin/bash
 P=$P

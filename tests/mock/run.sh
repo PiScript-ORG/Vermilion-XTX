@@ -14,7 +14,10 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 DAEMON=${DAEMON:-$HERE/../../tools/phxctl/phxboot-navi31.sh}
-SCR=${SCR:-$(mktemp -d /private/tmp/phxboot-mock.XXXXXX)}
+SCR=${SCR:-$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/phxboot-mock.XXXXXX")}
+# Never run without a scratch dir: with SCR empty, BIN would be /bin and the fakes below (sleep, sync, who, pgrep,
+# killall, ...) would overwrite the real tools there (a fake sleep that calls /bin/sleep is then a fork bomb).
+[ -n "$SCR" ] && [ -d "$SCR" ] && [ "$SCR" != / ] || { echo "run.sh: no scratch directory (mktemp failed): refusing to run" >&2; exit 1; }
 BIN=$SCR/bin
 KEEP=0; [ "${1:-}" = "-k" ] && { KEEP=1; shift; }
 PASSN=0; FAILN=0; FAILED=""
@@ -300,7 +303,7 @@ make_world_tpl() { local FR=$TPL/fr
 
 # ---------------------------------------------------------------------------------------------- scenario DSL
 world() {   # world: a fresh fake root + default-healthy SIM_* config
-  W=$(mktemp -d "$SCR/scen.XXXXXX"); FR=$W/fr; ST=$W/state
+  W=$(mktemp -d "$SCR/scen.XXXXXX") && [ -d "$W" ] || { echo "run.sh: mktemp failed for a scenario world: refusing to run" >&2; exit 1; }; FR=$W/fr; ST=$W/state
   cp -Rp "$TPL/." "$W/"   # the fake root's dirs and stub copies, made once by make_world_tpl
   LOGF=$W/phxboot.log
   # SIM defaults = a healthy desktop-arm boot

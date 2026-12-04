@@ -16,7 +16,7 @@ PASSN=0; FAILN=0; IDX=0
 case "${B15ONLY:-}${B15STOP:-}" in '') PAR=${PAR:-2} ;; *) PAR=${PAR:-1} ;; esac
 if [ -z "${B15SHARD:-}" ] && [ "$PAR" -gt 1 ]; then
   case ":${SHELLOPTS:-}:" in *:posix:*) SHB=sh ;; *) SHB=bash ;; esac
-  PD=$(mktemp -d /private/tmp/b15par.XXXXXX); k=0; pids=""
+  PD=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/b15par.XXXXXX") && [ -n "$PD" ] && [ -d "$PD" ] || { echo "mock: mktemp failed (PD): refusing to run" >&2; exit 1; }; k=0; pids=""
   while [ $k -lt "$PAR" ]; do B15SHARD=$k/$PAR B15PARDIR=$PD B15=$B15 $SHB "$0" > "$PD/shard.$k" 2>&1 & pids="$pids $!"; k=$((k + 1)); done
   bad=0; k=0; for p in $pids; do wait $p; grep -q '^RESULT: [0-9]* passed' "$PD/shard.$k" || { bad=1; echo "SHARD $k/$PAR did not finish:"; cat "$PD/shard.$k"; }; k=$((k + 1)); done
   for i in $(ls "$PD" | grep -E '^[0-9]+$' | sort -n); do [ -e "$PD/$i.pre" ] && cat "$PD/$i.pre"; cat "$PD/$i"
@@ -29,7 +29,7 @@ mk() {   # mk <name>: fresh fake ~/gpu with GOP register state
   NAME=$1; SKIP=0; IDX=$((IDX + 1)); case "$NAME" in ${B15ONLY:-*}) ;; *) SKIP=1 ;; esac
   [ -n "${B15SHARD:-}" ] && [ $(( (IDX - 1) % ${B15SHARD#*/} )) -ne ${B15SHARD%/*} ] && SKIP=1
   if [ $SKIP = 1 ] && [ -n "$SKIPW" ]; then W=$SKIPW; G=$W/gpu; R=$W/regs; return 0; fi
-  W=$(mktemp -d /private/tmp/b15mock.XXXXXX); G=$W/gpu; R=$W/regs; mkdir -p "$G" "$R"; [ $SKIP = 1 ] && SKIPW=$W
+  W=$(mktemp -d "${PHX_MOCK_TMP:-/private/tmp}/b15mock.XXXXXX") && [ -n "$W" ] && [ -d "$W" ] || { echo "mock: mktemp failed (W): refusing to run" >&2; exit 1; }; G=$W/gpu; R=$W/regs; mkdir -p "$G" "$R"; [ $SKIP = 1 ] && SKIPW=$W
   echo 0x00001002 > "$R/0x39BC"; echo 0x00000000 > "$R/0x4F8A"; echo 0x00000000 > "$R/0x3AB3"; echo 0x00000807 > "$R/0x4FEA"
   # serve = phxctl.bin's read server (one reply line per item: a register's value, @<sysctl> = the value with newlines as
   # blanks; the two engine-state sysctls through PHXB15_SWSTAT / PHXB15_SW0STAT when set, as sw / sw0); SIM_NOSERVE=1 = an
