@@ -11,6 +11,13 @@
 
 Vermilion-XTX builds on [Vermilion by leolivm](https://github.com/leolivm/vermilion), a display and acceleration driver for macOS Tahoe 26.7.1. It combines two kernel extensions, a Metal plugin running on Mesa RADV, and boot-time GPU bring-up. This independent, noncommercial fork focuses on RX 7900 XTX compatibility, bug fixes and stability.
 
+> [!NOTE]
+> **Start with [docs/XTX.md](docs/XTX.md)**, and if you are picking up the development (or are a Claude Code session
+> doing so), with [HANDOFF.md](HANDOFF.md). They cover the fork's changes so far: security hardening (no screen capture
+> or root for unprivileged processes, a root-owned install, the debug keyboard left out) and RX 7900 XTX preparation (its
+> own RADV device entry, a GART aperture sized from the VRAM). They also say how each change was checked and what is
+> still unknown. None of it has run on hardware yet.
+
 > [!IMPORTANT]
 > The RX 7900 XTX is the only GPU targeted for development, builds and hardware validation in this fork. The RX 7900 XT may still function because of its shared Navi 31 architecture and upstream support, but it is not a supported or separately tested target of this fork. Other GPUs are outside the project's scope.
 >
@@ -67,7 +74,7 @@ MKSDK=/path/to/MacKernelSDK scripts/build/kext.sh       # VermilionBoot.kext
 MKSDK=/path/to/MacKernelSDK scripts/build/accel.sh      # VermilionAccel.kext
 scripts/build/translator.sh                             # libnvmtl_translate.dylib (needs Rust)
 scripts/build/tools.sh && scripts/build/metaltest.sh    # phxctl, mesboot, metaltest
-bash tests/mock/run.sh && bash tests/mock/b15test.sh    # boot daemon and display-power mocks
+bash tests/mock/run.sh && bash tests/mock/b15test.sh    # boot daemon and display-power mocks (PHX_MOCK_TMP=/tmp on Linux)
 ```
 
 ## Installing

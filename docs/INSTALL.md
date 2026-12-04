@@ -26,8 +26,10 @@ a USB installer.
   Metal interfaces of this build, and a macOS update can break it (see [Known limits](#10-known-limits)).
 - **An AMD Radeon RX 7900 XT, PCI `1002:744c`, revision `0xcc`.** `VermilionBoot.kext` matches `0x744c1002` only. Register
   plans, display timings and watermarks were measured on one reference card and its two monitors (a DisplayPort AOC
-  24G2W1G4 and an HDMI Acer KG241Q S). Other boards, other Navi 31 revisions, the RX 7900 XTX and other RDNA 3 GPUs are
-  untested and will most likely not work as is.
+  24G2W1G4 and an HDMI Acer KG241Q S). Other boards, other Navi 31 revisions and other RDNA 3 GPUs are untested and will
+  most likely not work as is. **This fork** prepares the **RX 7900 XTX** (revision `0xc8`: same firmware, its own RADV
+  device entry, a GART aperture sized from the VRAM). That is untested on hardware: see [XTX.md](XTX.md), which also
+  says what to expect with other monitors (one monitor, at the firmware's mode).
 - BIOS: Above 4G decoding and Resizable BAR on, CSM off, plus the usual OpenCore settings for your board
   (unverified: whether the kexts need the full BAR has not been tested).
 - No other driver may bind the GPU: leave WhateverGreen out or disabled (it is disabled on the reference machine).
