@@ -21,14 +21,6 @@ Vermilion-XTX is a noncommercial fork of [Vermilion](https://github.com/leolivm/
 
 The initial OS target is macOS Tahoe 26.7.1 on x86_64, inherited from upstream. Other OS versions are outside the initial validation scope.
 
-> [!NOTE]
-> **Start with [docs/XTX.md](docs/XTX.md)**, and if you are picking up the development (or are a Claude Code session
-> doing so), with [HANDOFF.md](HANDOFF.md). They cover the fork's changes so far: security hardening (no screen capture
-> or root for unprivileged processes, a root-owned install, the debug keyboard left out), fixes for the kernel bugs a
-> deep audit found ([docs/audit](docs/audit)), and RX 7900 XTX preparation (its own RADV device entry, a GART aperture
-> sized from the VRAM). They also say how each change was checked and what is still unknown. None of it has run on
-> hardware yet.
-
 > [!IMPORTANT]
 > This fork is in development. RX 7900 XTX hardware validation is pending. Upstream demonstrated acceleration on a specific RX 7900 XT, not an XTX. Sharing the same GPU architecture does not make the board-specific initialization, VRAM configuration or display programming interchangeable. There is no validated XTX installation procedure yet.
 
@@ -52,6 +44,8 @@ The upstream executable names and kernel interfaces are retained for compatibili
 
 ## Development status
 
+Recent work includes security hardening, kernel bug fixes and initial RX 7900 XTX adaptations. These changes have not yet been validated on physical hardware.
+
 Upstream Vermilion demonstrated GPU-accelerated WindowServer compositing, Metal device exposure, two displays at 144/165 Hz, hot-plug and rotation on its RX 7900 XT reference system. Sleep/wake, GPU display audio and additional monitors were not working there. These are historical upstream results, not verified features of Vermilion-XTX.
 
 The fork's priorities, in order:
@@ -61,18 +55,11 @@ The fork's priorities, in order:
 3. Validate display output, Metal compute and graphics acceleration on XTX hardware.
 4. Improve stability under load, reset and repeated boots; then address sleep/wake, display audio and multi-monitor limitations.
 
-See the [validation plan](docs/VALIDATION.md) for the criteria used to evaluate progress.
+## Installation and availability
 
-## Build and testing
+There is currently no validated RX 7900 XTX installation procedure or recommended end-user build. The project is still under development.
 
-The existing build system produces x86_64 macOS binaries using the macOS Command Line Tools. Building and running host-side tests does not require enabling the driver on a physical GPU.
-
-- [Build guide](docs/BUILD.md): dependencies, component builds and regression tests.
-- [Firmware guide](docs/FIRMWARE.md): pinned firmware downloads and local build inputs.
-- [Upstream installation reference](docs/INSTALL.md): useful for development and recovery planning, not a validated XTX installation guide.
-- [Validation plan](docs/VALIDATION.md): hardware safety review, test stages and evidence requirements.
-
-Do not load an unvalidated build on hardware. A VM without GPU passthrough can help test software and mock behavior, but cannot establish physical GPU safety; with passthrough, the driver controls the real GPU.
+The source code is available for inspection. Do not install an unvalidated build on your GPU.
 
 ## Credits and licensing
 
