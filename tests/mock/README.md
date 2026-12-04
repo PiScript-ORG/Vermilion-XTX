@@ -44,6 +44,8 @@ bash b15test.sh                # the idle-power display recipe script (must be 1
 bash m7test.sh                 # the M7 second-monitor boot script m7_boot.sh (must be 8/8)
 bash dettest.sh                # det.sh -p <pipe> show/clear/set/rollback (must be 11/11)
 bash b21guard_mut.sh           # 15 mutations of the login-window guard (b21_on / b21_off and their hooks), each CAUGHT by run.sh b21_* (11-04)
+bash unsafe_mut.sh             # XTX fork: 7 mutations of the unsafe-install refusal (unsafe_install), each CAUGHT by run.sh unsafe_*
+PHX_MOCK_TMP=/tmp bash run.sh  # XTX fork: scratch dirs under /tmp instead of /private/tmp (Linux); every suite refuses to run without one
 ```
 
 ## Cost knobs (11-04: the suites ran the MacBook fan at max)
