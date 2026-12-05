@@ -33,7 +33,7 @@ static volatile UInt32 gSysctlUp;
 static IOSimpleLock *gMmIdxLock;
 static inline bool phxMmIdxDword(uint64_t first, uint64_t count) { return first <= 6 && count; }
 // GPU VM telemetry, read with `sysctl debug.phxvm` (this kext's IOLog output never shows in the unified log)
-static volatile SInt32 gVmMapFails, gVmUnmapTimeouts, gVmCtxCloses, gVmCtxRetired, gVmPoolFull, gVmCtxCap, gVmInvTimeouts;
+static volatile SInt32 gVmMapFails, gVmUnmapTimeouts, gVmCtxCloses, gVmCtxRetired, gVmPoolFull, gVmCtxCap, gVmInvTimeouts, gVmInvRefused;
 static volatile UInt32 gVmInvMaxUs;
 // bytes of BOs alive in each pool, all clients: 0 visible VRAM, 1 hi VRAM, 2 GTT, 3 host imports (debug.phxvm)
 static volatile SInt64 gBoBytes[4];

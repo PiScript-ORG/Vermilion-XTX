@@ -87,6 +87,17 @@ bool PhxBringup::vmFlushTlb(uint32_t vmid) const {
     return acked && gMmvmFlushTimeouts == mmTimeouts;
 }
 
+// K-11: a lent VMID whose invalidation was not acknowledged may still hold translations to pages already unmapped (and,
+// once the work submitted before the unmap retired, released: K-12). Nothing may run on it until an invalidation is
+// acknowledged: vmBind retries it before every submission and refuses the submission while it fails. The flag belongs
+// to the hardware VMID, so a new owner of it retries too. Linux treats a missed ack as a failed flush the same way.
+bool PhxBringup::vmFlushUser(uint32_t vmid) {
+    const bool ok = vmFlushTlb(vmid);
+    if (vmid >= kFirstUserVmid && vmid < kFirstUserVmid + kNumUserVmids)
+        hwv[vmid - kFirstUserVmid].flushPending = !ok;
+    return ok;
+}
+
 // gmc_v11_0_flush_gpu_tlb on MMHUB (engine 17, with its semaphore: a read that returns 1 takes it), as Linux before KIQ
 void PhxBringup::mmhubFlush(uint32_t vmid) const {
     uint32_t us = 0;
@@ -153,6 +164,10 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
     const uint64_t now = ++hwTick;
     if (c.hw) {
         hwv[c.hw - kFirstUserVmid].lastUse = now;
+        if (hwv[c.hw - kFirstUserVmid].flushPending && !vmFlushUser(c.hw)) {
+            OSIncrementAtomic(&gVmInvRefused);
+            return 0;   // K-11: stale translations may remain: no submission until an invalidation is acknowledged
+        }
         return c.hw;
     }
     int pick = -1;
@@ -199,7 +214,10 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
         wreg(kMmCtx0EndLo + 2 * vmid + 1, 0xf);
         wreg(kMmCtx0Cntl + vmid, 0x01fffe07);
     }
-    vmFlushTlb(vmid);
+    if (!vmFlushUser(vmid)) {   // K-11: bound (c.hw), but nothing runs on it until a flush is acknowledged
+        OSIncrementAtomic(&gVmInvRefused);
+        return 0;
+    }
     return vmid;
 }
 
@@ -237,7 +255,7 @@ bool PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
             *reinterpret_cast<volatile uint64_t *>(p + o) = 0;
     }
     if (c.hw) {
-        vmFlushTlb(c.hw);
+        vmFlushUser(c.hw);   // unacknowledged: the VMID's next owner retries it before running anything (K-11)
         hwv[c.hw - kFirstUserVmid].ctx = 0;
         c.hw = 0;
     }
@@ -510,7 +528,7 @@ IOReturn PhxBringup::vmMap(uint32_t handle, uint64_t va, IOMemoryDescriptor *md,
                  c.used, c.pages, ptPoolNext, static_cast<uint32_t>(PHX_VRAM_PT_SIZE / kPtChunkBytes));
     }
     if (c.hw)   // an unbound context is flushed when it is next bound
-        vmFlushTlb(c.hw);
+        vmFlushUser(c.hw);
     IOLockUnlock(gpuLock);
     return r;
 }
@@ -525,7 +543,7 @@ IOReturn PhxBringup::vmUnmap(uint32_t handle, uint64_t va, uint64_t size) {
     // are reused only if this invalidation is acknowledged. Without a hardware VMID nothing is cached for the context:
     // the VMID was invalidated when it was taken away (vmBind), and again when one is next bound.
     const phxvm::Park mk = phxvm::unmap(e, c, va, size);
-    if (c.hw && !vmFlushTlb(c.hw))
+    if (c.hw && !vmFlushUser(c.hw))   // K-11: and the VMID runs nothing until a flush is acknowledged (vmBind)
         phxvm::cancel(e, c, mk);
     IOLockUnlock(gpuLock);
     return kIOReturnSuccess;

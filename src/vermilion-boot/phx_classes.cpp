@@ -280,8 +280,8 @@ public:
         if (o > 0 && static_cast<size_t>(o) < n)
             o += snprintf(b + o, n - o, "contexts busy %u, tables in use %u\nlast map failure: %s\n", busy, tables, gVmLastFail[0] ? gVmLastFail : "none");
         if (o > 0 && static_cast<size_t>(o) < n)
-            o += snprintf(b + o, n - o, "BO MB: vis %lld hi %lld gtt %lld host %lld; TLB invalidation timeouts %d, longest wait %u us\n",
-                          gBoBytes[0] >> 20, gBoBytes[1] >> 20, gBoBytes[2] >> 20, gBoBytes[3] >> 20, gVmInvTimeouts, gVmInvMaxUs);
+            o += snprintf(b + o, n - o, "BO MB: vis %lld hi %lld gtt %lld host %lld; TLB invalidation timeouts %d, longest wait %u us, submissions refused on one %d\n",
+                          gBoBytes[0] >> 20, gBoBytes[1] >> 20, gBoBytes[2] >> 20, gBoBytes[3] >> 20, gVmInvTimeouts, gVmInvMaxUs, gVmInvRefused);
         if (o > 0 && static_cast<size_t>(o) < n)
             o += snprintf(b + o, n - o, "BO create refused: vis %d hi %d gtt %d handles %d pages %d; VRAM placed as GTT (vis full) %d; last: %s\n",
                           gBoFails[0], gBoFails[1], gBoFails[2], gBoFails[3], gBoFails[4], gBoVisToGtt, gBoLastFail[0] ? gBoLastFail : "none");
@@ -291,6 +291,7 @@ private:
     struct HwVmid {
         uint32_t ctx;                     // handle of the context it points at, 0 = free
         uint64_t lastSeq, lastUse;        // its newest submission; when it was last bound or used
+        bool flushPending;                // K-11: its last TLB invalidation was not acknowledged
     };
     HwVmid hwv[8]{};
     uint64_t hwTick{0};
@@ -298,6 +299,7 @@ private:
     VmCtx *vmCtx(uint32_t handle) { return handle && handle <= kMaxCtx && vm[handle - 1].busy ? &vm[handle - 1] : nullptr; }
     uint64_t ptTablePhys(VmCtx &c, uint32_t i);
     bool vmFlushTlb(uint32_t vmid) const;   // b77: false when the invalidation was not acknowledged
+    bool vmFlushUser(uint32_t vmid);        // K-11: vmFlushTlb on a lent VMID, recording an unacknowledged one
     // b77: CPU shadow of the page-table pool (valid-PTE bitmap and count per table, parked-leaf FIFO links),
     // allocated once at the first context, before any table exists; nullptr = no accounting and no reclaim
     phxvm::Shadow ptShadow{};
