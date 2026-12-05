@@ -280,8 +280,8 @@ public:
         if (o > 0 && static_cast<size_t>(o) < n)
             o += snprintf(b + o, n - o, "contexts busy %u, tables in use %u\nlast map failure: %s\n", busy, tables, gVmLastFail[0] ? gVmLastFail : "none");
         if (o > 0 && static_cast<size_t>(o) < n)
-            o += snprintf(b + o, n - o, "BO MB: vis %lld hi %lld gtt %lld host %lld; TLB invalidation timeouts %d, longest wait %u us, submissions refused on one %d\n",
-                          gBoBytes[0] >> 20, gBoBytes[1] >> 20, gBoBytes[2] >> 20, gBoBytes[3] >> 20, gVmInvTimeouts, gVmInvMaxUs, gVmInvRefused);
+            o += snprintf(b + o, n - o, "BO MB: vis %lld hi %lld gtt %lld host %lld; TLB invalidation timeouts %d, longest wait %u us, submissions refused on one %d; submissions busy after %d ms %d\n",
+                          gBoBytes[0] >> 20, gBoBytes[1] >> 20, gBoBytes[2] >> 20, gBoBytes[3] >> 20, gVmInvTimeouts, gVmInvMaxUs, gVmInvRefused, kSubmitWaitMs, gSubmitWaitBusy);
         if (o > 0 && static_cast<size_t>(o) < n)
             o += snprintf(b + o, n - o, "BO create refused: vis %d hi %d gtt %d handles %d pages %d; VRAM placed as GTT (vis full) %d; last: %s\n",
                           gBoFails[0], gBoFails[1], gBoFails[2], gBoFails[3], gBoFails[4], gBoVisToGtt, gBoLastFail[0] ? gBoLastFail : "none");

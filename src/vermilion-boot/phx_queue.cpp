@@ -89,25 +89,30 @@ IOReturn PhxBringup::gpuSubmit(uint32_t handle, bool gfx, const uint64_t *ibVa, 
     if (need + 16 > q.ringDw)
         return kIOReturnBadArgument;
     IOLockLock(gpuLock);
-    // Ring space and the 64-entry history: retire finished entries, wait for the oldest one if needed (bounded, ~2 s).
+    // Ring space and the 64-entry history (retire finished entries), then a hardware VMID (vmBind). Either can take a
+    // while: K-08, the wait (bounded, ~2 s) sleeps WITHOUT gpuLock, so other clients (WindowServer) keep mapping, freeing
+    // and submitting meanwhile, and both are checked again after every sleep (another submitter may have taken the room).
+    uint32_t vmid = 0;
     for (int spin = 0;; spin++) {
         const uint64_t done = queueFence(q);
         while (q.head != q.tail && q.fseq[q.head & 63] <= done) {
             q.doneEnd = q.fend[q.head & 63];
             q.head++;
         }
-        if (q.tail - q.head < 63 && q.wptr + need - q.doneEnd <= q.ringDw - 16)
+        if (q.tail - q.head < 63 && q.wptr + need - q.doneEnd <= q.ringDw - 16 && (vmid = vmBind(handle)) != 0)
             break;
-        if (spin > 40000) {
+        if (spin >= kSubmitWaitMs) {
+            OSIncrementAtomic(&gSubmitWaitBusy);
             IOLockUnlock(gpuLock);
             return kIOReturnBusy;
         }
-        IODelay(50);
-    }
-    const uint32_t vmid = vmBind(handle);
-    if (!vmid) {
         IOLockUnlock(gpuLock);
-        return kIOReturnBusy;
+        IOSleep(1);
+        IOLockLock(gpuLock);
+        if (!q.ready) {   // torn down while the lock was free
+            IOLockUnlock(gpuLock);
+            return kIOReturnNotReady;
+        }
     }
     uint32_t k = 0;
     for (uint32_t i = 0; i < n; i++) {

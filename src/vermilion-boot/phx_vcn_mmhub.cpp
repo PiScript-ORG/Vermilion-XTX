@@ -217,24 +217,27 @@ IOReturn PhxBringup::gpuSubmitVcn(uint32_t handle, const uint64_t *ibVa, const u
     if (need + 64 > q.ringDw)
         return kIOReturnBadArgument;
     IOLockLock(gpuLock);
+    uint32_t vmid = 0;   // K-08: as gpuSubmit, the wait sleeps without gpuLock and checks everything again after it
     for (int spin = 0;; spin++) {
         const uint64_t done = queueFence(q);
         while (q.head != q.tail && q.fseq[q.head & 63] <= done) {
             q.doneEnd = q.fend[q.head & 63];
             q.head++;
         }
-        if (q.tail - q.head < 63 && q.wptr + need - q.doneEnd <= q.ringDw - 64)
+        if (q.tail - q.head < 63 && q.wptr + need - q.doneEnd <= q.ringDw - 64 && (vmid = vmBind(handle)) != 0)
             break;
-        if (spin > 40000) {
+        if (spin >= kSubmitWaitMs) {
+            OSIncrementAtomic(&gSubmitWaitBusy);
             IOLockUnlock(gpuLock);
             return kIOReturnBusy;
         }
-        IODelay(50);
-    }
-    const uint32_t vmid = vmBind(handle);
-    if (!vmid) {
         IOLockUnlock(gpuLock);
-        return kIOReturnBusy;
+        IOSleep(1);
+        IOLockLock(gpuLock);
+        if (!vcnSubmitReady()) {   // VCN turned off (vcnCtl checks idle under gpuLock) while the lock was free
+            IOLockUnlock(gpuLock);
+            return kIOReturnNotReady;
+        }
     }
     uint32_t k = 0;
     for (uint32_t i = 0; i < n; i++) {
