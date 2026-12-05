@@ -82,19 +82,34 @@ void PhxBringup::ihDisable() {
     }
     gIhOn = 0;
     gEopIrq = 0;
-    gIhRing = nullptr;
+    if (gIhSpin) {   // K-15: ihStat reads the ring under gIhSpin: it is gone for it before the buffer goes
+        const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gIhSpin);
+        gIhRing = nullptr;
+        IOSimpleLockUnlockEnableInterrupt(gIhSpin, is);
+    } else {
+        gIhRing = nullptr;
+    }
     if (gIhBuf) { gIhBuf->complete(); OSSafeReleaseNULL(gIhBuf); }
     if (gIhDummy) { gIhDummy->complete(); OSSafeReleaseNULL(gIhDummy); }
 }
 
 int PhxBringup::ihStat(char *b, size_t n) {
-    if (!gIhOn || !gIhRing)
+    // K-15: the ring is read only under gIhSpin, after checking it is still there (ihDisable clears gIhRing under the
+    // same lock before it frees the buffer); a debug.phxih=0 racing this read used to make it a NULL or freed read
+    bool on = false;
+    uint32_t wbw = 0;
+    if (gIhSpin) {
+        const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gIhSpin);
+        if (gIhOn && gIhRing) {
+            ihDrain();
+            wbw = *reinterpret_cast<const volatile uint32_t *>(gIhRing + kIhRingBytes);
+            on = true;
+        }
+        IOSimpleLockUnlockEnableInterrupt(gIhSpin, is);
+    }
+    if (!on)
         return snprintf(b, n, "IH off (IH_RB_CNTL 0x%08x)", mmio ? rreg(0x1120) : 0);
-    const IOInterruptState is = IOSimpleLockLockDisableInterrupt(gIhSpin);
-    ihDrain();
-    IOSimpleLockUnlockEnableInterrupt(gIhSpin, is);
-    const uint8_t *ring = gIhRing;
-    const uint32_t wbw = *reinterpret_cast<const volatile uint32_t *>(ring + kIhRingBytes), mw = rreg(0x1124);
+    const uint32_t mw = rreg(0x1124);
     int o = snprintf(b, n, "IH on %s 0x%llx IH_RB_CNTL 0x%08x wptr wb 0x%x mmio 0x%x rptr 0x%x status 0x%08x rb_status 0x%08x; IVs %lld eop %lld other %lld overflow %lld; CP_INT_CNTL_RING0 0x%08x ME1_PIPE0 0x%08x eopirq %d; last IV %08x %08x %08x %08x %08x %08x %08x %08x; by client:src",
                      gIhBuf ? "sysmem" : "vram", gIhPa, rreg(0x1120), wbw, mw, gIhRptr, rreg(0x1162), rreg(0x1174), (long long)gIhIvs, (long long)gIhEop,
                      (long long)gIhOther, (long long)gIhOverflow, rreg(0x306A), rreg(0x3085), gEopIrq,
