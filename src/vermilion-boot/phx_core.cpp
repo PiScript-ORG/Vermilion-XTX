@@ -39,6 +39,7 @@ bool PhxBringup::start(IOService *provider) {
     smuLock = IOLockAlloc();
     gpuLock = IOLockAlloc();
     if (!gWaitSleepLock) gWaitSleepLock = IOLockAlloc();
+    if (!gPidLock) gPidLock = IOLockAlloc();   // K-06: per-process wired bytes
     uint32_t dbg = 0;
     debug = PE_parse_boot_argn("phxdebug", &dbg, sizeof(dbg)) && dbg == 1;
     // b127: boot defaults of debug.phxfaultdef (applied at the claim, claimAccel) and debug.phxrecover; both 0 without

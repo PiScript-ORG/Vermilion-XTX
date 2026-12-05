@@ -121,10 +121,21 @@ void PhxBringup::mmhubFlush(uint32_t vmid) const {
 
 // Takes a free context: empty tables (root only), no hardware VMID until its first submission. Returns its handle,
 // 0 when all kMaxCtx are in use.
-uint32_t PhxBringup::vmidAlloc() {
+uint32_t PhxBringup::vmidAlloc(int pid, const char *name) {
     if (!gpuReady())
         return 0;
     IOLockLock(gpuLock);
+    {   // K-07: contexts of this process, retired ones (closed busy, kept for the boot) included
+        uint32_t mine = 0;
+        for (uint32_t i = 0; i < kMaxCtx; i++)
+            if (vm[i].busy && ctxPid[i] == pid)
+                mine++;
+        if (mine >= kCtxPerPid) {
+            IOLockUnlock(gpuLock);
+            OSIncrementAtomic(&gCtxPerPidRefused);
+            return 0;
+        }
+    }
     if (!ptShadowTried) {   // b77: before the first table of the first context, so the shadow sees every table
         ptShadowTried = true;
         const uint32_t n = static_cast<uint32_t>(PHX_VRAM_PT_SIZE / 4096);
@@ -148,6 +159,7 @@ uint32_t PhxBringup::vmidAlloc() {
         c.busy = true;
         c.hw = 0;
         lost[i] = 0;   // b127: a context handed out again starts innocent
+        vmTag(i + 1, pid, name);   // under gpuLock, so the count above sees it
         PhxVmEnv e = vmEnv();
         phxvm::reset(e, c);   // b77: root only, nothing parked
         IOLockUnlock(gpuLock);

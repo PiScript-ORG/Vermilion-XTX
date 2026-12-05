@@ -185,6 +185,8 @@ bool IOAccelPhxNativeClient::initWithTask(task_t owningTask, void *securityID, U
     task = owningTask;
     if (task)
         task_reference(task);
+    if ((pidSlot = phxPidAttach(proc_selfpid())) < 0)   // K-06: the per-process table is full
+        return false;
     lock = IOLockAlloc();
     bos = static_cast<Bo *>(IOMallocZero(sizeof(Bo) * PHXN_MAX_BOS));
     maps = static_cast<Map *>(IOMallocZero(sizeof(Map) * kMaxMaps));
@@ -208,6 +210,7 @@ void IOAccelPhxNativeClient::freeAll() {
         if (bos[h].md) {
             const Bo &b = bos[h];
             OSAddAtomic64(-static_cast<SInt64>(b.size), &gBoBytes[b.host ? 3 : b.domain == 2 ? 2 : (b.bits & PHXN_PLACED_HI_POOL) ? 1 : 0]);
+            phxPidUncharge(pidSlot, b.size);
             boRelease(bos[h]);
         }
 }
@@ -252,6 +255,8 @@ void IOAccelPhxNativeClient::free() {
         freeAll();
     if (sessionClaimed && owner)
         owner->releaseSession();
+    phxPidDetach(pidSlot);   // K-06: BOs leaked by a busy close stay charged to the process
+    pidSlot = -1;
     if (task) {
         task_deallocate(task);
         task = nullptr;
@@ -512,6 +517,8 @@ IOReturn IOAccelPhxNativeClient::doBoCreate(IOExternalMethodArguments *a) {
         return boRefused(3, size, d, f, kIOReturnNoResources);
     if (!phxWiredRoom(size))   // all clients' wired BOs: half of RAM at most
         return boRefused(4, size, d, f, kIOReturnNoMemory);
+    if (!phxPidCharge(pidSlot, size))   // K-06: this process's BOs, all connections: 3/8 of RAM at most
+        return boRefused(5, size, d, f, kIOReturnNoMemory);
 
     // Page alignment only: the GPU maps BOs page by page, and the client picks the VA (GEMVA) with its own alignment.
     // Handed to IOBufferMemoryDescriptor, RADV's 64 KiB..2 MiB alignment made every allocation PHYSICALLY CONTIGUOUS
@@ -521,8 +528,10 @@ IOReturn IOAccelPhxNativeClient::doBoCreate(IOExternalMethodArguments *a) {
     const uint64_t t0 = phxNowNs();
     IOBufferMemoryDescriptor *md = IOBufferMemoryDescriptor::inTaskWithOptions(
         kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared, size, PAGE_SIZE);
-    if (!md)
+    if (!md) {
+        phxPidUncharge(pidSlot, size);
         return boRefused(4, size, d, f, kIOReturnNoMemory);
+    }
     const uint64_t t1 = phxNowNs();
     int zmode = gBoZero;
     if (zmode == 3 && (gBoN & 63) == 0)
@@ -607,6 +616,7 @@ void IOAccelPhxNativeClient::releasePages(uint32_t h) {
     Bo *b = &bos[h];
     const int pi = b->host ? 3 : b->domain == 2 ? 2 : (b->bits & PHXN_PLACED_HI_POOL) ? 1 : 0;
     OSAddAtomic64(-static_cast<SInt64>(b->size), &gBoBytes[pi]);
+    phxPidUncharge(pidSlot, b->size);
     if (b->host)
         hostUsed -= b->size;
     else if (b->domain == 2)
@@ -731,12 +741,17 @@ IOReturn IOAccelPhxNativeClient::doBoImportHost(IOExternalMethodArguments *a) {
         h++;
     if (h >= PHXN_MAX_BOS)
         return kIOReturnNoResources;
-    IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(va, size, kIODirectionInOut, task);
-    if (!md)
+    if (!phxPidCharge(pidSlot, size))   // K-06
         return kIOReturnNoMemory;
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withAddressRange(va, size, kIODirectionInOut, task);
+    if (!md) {
+        phxPidUncharge(pidSlot, size);
+        return kIOReturnNoMemory;
+    }
     const IOReturn r = md->prepare();
     if (r != kIOReturnSuccess) {
         md->release();
+        phxPidUncharge(pidSlot, size);
         return r;
     }
     hostUsed += size;
