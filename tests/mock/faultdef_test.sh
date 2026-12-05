@@ -30,7 +30,7 @@ ok not_in_claim_or_start '[ "$(awk "/^IOReturn PhxBringup::claimAccel/,/^}/" "$V
 ok sysctls_registered '[ "$(grep -c "sysctl_register_oid(&sysctl__debug_phxfaultdef" "$CL")" = 3 ] && [ "$(grep -o "sysctl_unregister_oid(&sysctl__debug_phxfaultdef[a-z_]*)" "$CO" | wc -l | tr -d " ")" = 3 ]'
 ok gc_flush_only '! fd_body | grep -q "vmFlushTlb\|mmhubFlush\|kMm" && ! awk "/^void PhxBringup::faultDefQuiesce/,/^}/" "$VM" | grep -q "vmFlushTlb\|mmhubFlush\|kMm"'
 ok no_semaphore_regs '! grep -qi "0x1A75[1-9a-f]\|0x1A76[0-2]" "$SRC/PhxFaultDef.h"'
-ok idle_under_gpulock 'fd_body | awk "/IOLockLock\(gpuLock\)/{l=1} l && /gpuRetired\(\) >= gSeq/{print; exit}" | grep -q gpuRetired'
+ok idle_under_gpulock 'fd_body | awk "/IOLockLock\(gpuLock\)/{l=1} l && /gpuRetiredMask\(gcQueueMask\(\)\) >= gSeq/{print; exit}" | grep -q gpuRetired'
 ok free_after_bits_off 'fd_body | awk "/phxfd::disable/{d=NR} /drop = gFdPage/{f=NR} END{exit !(d && f && d < f)}" && fd_body | grep -q "if (!gFdOn && gFdPage)"'
 ok stop_tears_down 'awk "/^void PhxBringup::stop/,/^}/" "$CO" | grep -q "faultDefCtl(0)" && awk "/^void PhxBringup::stop/,/^}/" "$CO" | grep -q "gFdPage && !gFdOn"'
 ok page_mask_48bit 'fd_body | grep -q "inTaskWithPhysicalMask" && fd_body | grep -q "phxfd::kPageMask" && fd_body | grep -q "kIOMemoryMapperNone"'

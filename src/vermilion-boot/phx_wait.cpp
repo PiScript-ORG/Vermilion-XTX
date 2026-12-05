@@ -73,7 +73,7 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
         // System Settings Wallpaper-pane open across WindowServer and the apps. The timeout is now real time.
         const bool scoped = gWaitScoped && qmask;
         const uint32_t qm = scoped ? qmask : ~0u;
-        uint64_t retired = owner->gpuRetiredMask(qm);
+        uint64_t retired = owner->gpuRetiredMask(qm, true);
         const uint64_t w0 = phxNowNs();
         int slept = -1;   // b64: -1 = never slept, 0 = last sleep was a timed step, 1 = an IRQ wait
         while (retired < target) {
@@ -88,7 +88,7 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
                 uint64_t d;
                 clock_interval_to_deadline(gWaitIrqDlUs > 0 ? static_cast<uint32_t>(gWaitIrqDlUs) : 2000u, kMicrosecondScale, &d);
                 assert_wait_deadline(ev, THREAD_UNINT, d);
-                const bool self = owner->gpuRetiredMask(qm) >= target;
+                const bool self = owner->gpuRetiredMask(qm, true) >= target;
                 if (self) {
                     thread_wakeup(ev);
                     OSIncrementAtomic64(&gWiSelf);
@@ -99,7 +99,7 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
                 if (self) {
                 } else if (wr == THREAD_TIMED_OUT) {
                     OSIncrementAtomic64(&gWiDeadline);
-                    if (owner->gpuRetiredMask(qm) >= target)
+                    if (owner->gpuRetiredMask(qm, true) >= target)
                         OSIncrementAtomic64(&gWiMissed);
                 } else {
                     OSIncrementAtomic64(&gWiIrqWakes);
@@ -120,12 +120,14 @@ IOReturn IOAccelPhxNativeClient::doWaitSeq(IOExternalMethodArguments *a) {
                 IOLockUnlock(gWaitSleepLock);
             }
             owner->recoverPoll();   // b127 debug.phxrecover: no lock is held here
-            retired = owner->gpuRetiredMask(qm);
+            retired = owner->gpuRetiredMask(qm, true);
         }
         const bool reached = retired >= target;
         if (scoped) {   // what goes back to the shim stays the global minimum: its syncobj bookkeeping marks up to it
             OSIncrementAtomic64(&gWsWaits);
-            const uint64_t g = owner->gpuRetired();
+            // K-13: lax, as before: a stuck VCN must not hold back the shim's syncobjs (b68). Only the kernel's own
+            // lifetime decisions (BOs, tables, VMIDs) wait for VCN's fence
+            const uint64_t g = owner->gpuRetiredMask(~0u, true);
             if (reached && g < target)
                 OSIncrementAtomic64(&gWsEarly);
             retired = g;

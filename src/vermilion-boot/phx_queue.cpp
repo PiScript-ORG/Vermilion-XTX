@@ -25,7 +25,7 @@ uint64_t PhxBringup::queueFence(const GpuQueue &q) const {
 // meets ended the scan as if nothing older were pending (the global retired jumped to everything emitted: BOs freed,
 // tables zeroed under running work). A slot holding a sequence newer than the one emitted when the scan began was reused
 // after the scan began, so its original entry had retired: skip it. head is read before tail, and at most 64 slots.
-uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask) const {
+uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask, bool lax) const {
     const uint64_t emitted = gSeq;
     __asm__ __volatile__("" ::: "memory");   // emitted, then head, then tail, then the slots (x86 keeps loads in order)
     uint64_t r = emitted;
@@ -45,18 +45,20 @@ uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask) const {
             if (s > emitted)
                 continue;   // slot reused after this scan began
             if (s > done && q.vcn) {
-                // b68: a hung VCN must not stall the GFX waits: past 200 ms the entry stops counting
-                if (gVcnStuck)
-                    break;
-                uint64_t ns;
-                absolutetime_to_nanoseconds(mach_absolute_time() - gVcnSubAbs[i & 63], &ns);
-                if (ns > 200000000ull) {
-                    if (OSCompareAndSwap(0, 1, reinterpret_cast<volatile UInt32 *>(&gVcnStuck))) {
+                // b68: past 200 ms VCN counts as stuck and takes no new submission (vcnSubmitReady). K-13: only a fence
+                // wait (lax) then stops counting the entry, so a hung VCN does not stall it; a lifetime decision still
+                // waits for VCN's fence, as the entry's BOs and tables may be in use by a slow job (they were freed
+                // under it). GC-only work does not wait: its callers pass their own queues (client qmask, gcQueueMask).
+                if (!gVcnStuck) {
+                    uint64_t ns;
+                    absolutetime_to_nanoseconds(mach_absolute_time() - gVcnSubAbs[i & 63], &ns);
+                    if (ns > 200000000ull && OSCompareAndSwap(0, 1, reinterpret_cast<volatile UInt32 *>(&gVcnStuck))) {
                         gVcnStuckAbs = mach_absolute_time();
                         OSIncrementAtomic(&gVcnStuckCount);
                     }
-                    break;
                 }
+                if (gVcnStuck && lax)
+                    break;
             }
             if (s > done) {
                 if (s - 1 < r)
@@ -66,6 +68,14 @@ uint64_t PhxBringup::gpuRetiredMask(uint32_t qmask) const {
         }
     }
     return r;
+}
+
+uint32_t PhxBringup::gcQueueMask() const {
+    uint32_t m = 0;
+    for (uint32_t i = 0; i < 3; i++)
+        if (gq[i].ready && !gq[i].vcn)
+            m |= 1u << i;
+    return m;
 }
 
 // b72: the queue gpuSubmit / gpuSubmitVcn will use for this submission, as a gpuRetiredMask bit
@@ -127,6 +137,8 @@ IOReturn PhxBringup::gpuSubmit(uint32_t handle, bool gfx, const uint64_t *ibVa, 
     }
     const uint64_t seq = ++gSeq;
     hwv[vmid - kFirstUserVmid].lastSeq = seq;
+    hwv[vmid - kFirstUserVmid].qmask |= 1u << static_cast<uint32_t>(&q - gq);
+    ctxQmask[handle - 1] |= 1u << static_cast<uint32_t>(&q - gq);
     const uint64_t fenceMc = fbMcBase + q.fenceOff;
     ringPut(q, k++, 0xC0064900);                                   // RELEASE_MEM, as gfx_v11_0_ring_emit_fence
     ringPut(q, k++, 0x06603514);                                   // GCR SEQ|GL2_WB|GLM_INV|GLM_WB, CP 3, CACHE_FLUSH_AND_INV_TS, idx 5

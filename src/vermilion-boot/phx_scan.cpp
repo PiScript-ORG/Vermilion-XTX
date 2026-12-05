@@ -19,7 +19,7 @@ IOReturn PhxBringup::vmMapVram(uint32_t handle, uint64_t va, uint64_t vramOff, u
     VmCtx &c = vm[handle - 1];
     IOReturn r = kIOReturnSuccess;
     IOLockLock(gpuLock);
-    PhxVmEnv e = vmEnv();   // b53 walk + b48 undo, phxvm::map (b77)
+    PhxVmEnv e = vmEnv(handle);   // b53 walk + b48 undo, phxvm::map (b77)
     bool noPage = false;
     const uint64_t base = fbPhys + vramOff;
     if (phxvm::map(e, c, va, size, [&](uint64_t p) -> uint64_t { return ((base + p) & kPtAddrMask) | 0x71ull; }, &noPage) < size) {

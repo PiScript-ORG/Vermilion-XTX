@@ -12,7 +12,9 @@ int PhxBringup::vcnCtl(int v) {
     if (v == 0) {
         if (gpuLock && gq[2].ready) {
             IOLockLock(gpuLock);
-            const bool idle = gVcnStuck || queueFence(gq[2]) >= (gq[2].head != gq[2].tail ? gq[2].fseq[(gq[2].tail - 1) & 63] : 0);
+            // K-13: a stuck VCN is not idle: a queue that is not ready stops counting in gpuRetiredMask, which would
+            // release the BOs and tables of the work it still holds
+            const bool idle = queueFence(gq[2]) >= (gq[2].head != gq[2].tail ? gq[2].fseq[(gq[2].tail - 1) & 63] : 0);
             if (idle && !gMmvmOn)
                 gq[2].ready = false;
             else
@@ -169,7 +171,7 @@ int PhxBringup::mmvmCtl(int v) {
             if (hwv[i].ctx)
                 mmhubFlush(kFirstUserVmid + i);
     } else if (v == 0 && gMmvmOn) {
-        if (gq[2].ready && !gVcnStuck && rreg(kVcnRbRptr) != rreg(kVcnRbWptr)) {
+        if (gq[2].ready && rreg(kVcnRbRptr) != rreg(kVcnRbWptr)) {   // K-13: a stuck VCN may still be translating
             IOLockUnlock(gpuLock);
             return EBUSY;
         }
@@ -249,6 +251,8 @@ IOReturn PhxBringup::gpuSubmitVcn(uint32_t handle, const uint64_t *ibVa, const u
     }
     const uint64_t seq = ++gSeq;
     hwv[vmid - kFirstUserVmid].lastSeq = seq;
+    hwv[vmid - kFirstUserVmid].qmask |= 1u << static_cast<uint32_t>(&q - gq);
+    ctxQmask[handle - 1] |= 1u << static_cast<uint32_t>(&q - gq);
     const uint64_t fenceMc = fbMcBase + q.fenceOff;
     ringPut(q, k++, 0x00000003);       // VCN_ENC_CMD_FENCE
     ringPut(q, k++, static_cast<uint32_t>(fenceMc));

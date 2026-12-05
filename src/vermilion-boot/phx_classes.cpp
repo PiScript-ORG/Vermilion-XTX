@@ -39,12 +39,15 @@ public:
     bool gpuReady() const { return gq[0].ready || gq[1].ready; }
     // one GPUVM context (VMID 8..15) per client process: RADV instances allocate VAs independently
     uint32_t vmidAlloc(int pid, const char *name);   // K-07: at most kCtxPerPid contexts per process
-    bool vmidFree(uint32_t vmid, uint64_t lastSeq);   // false: the GPU was not past lastSeq, the tables still map the BOs
+    bool vmidFree(uint32_t vmid, uint64_t lastSeq, uint32_t qmask);   // false: the GPU was not past lastSeq on the queues in qmask, the tables still map the BOs
     IOReturn vmMap(uint32_t vmid, uint64_t va, IOMemoryDescriptor *md, uint64_t off, uint64_t size);
     IOReturn vmUnmap(uint32_t vmid, uint64_t va, uint64_t size);
     IOReturn gpuSubmit(uint32_t vmid, bool gfx, const uint64_t *ibVa, const uint32_t *ibDw, uint32_t n, uint64_t *seq);
     uint64_t gpuRetired() const { return gpuRetiredMask(~0u); }
-    uint64_t gpuRetiredMask(uint32_t qmask) const;   // b72: only the queues in qmask (bit i = gq[i])
+    // b72: only the queues in qmask (bit i = gq[i]). K-13: lax = a fence wait, which stops counting a VCN entry once VCN
+    // is stuck; every other caller decides a lifetime (BOs, tables, VMIDs) and waits for VCN's own fence
+    uint64_t gpuRetiredMask(uint32_t qmask, bool lax = false) const;
+    uint32_t gcQueueMask() const;   // K-13: the GC queues (gfx, compute) that are up, as gpuRetiredMask bits
     uint32_t submitQueueBit(bool gfx, bool vcn) const;
     // scanout (selectors 9..14): one client at a time flips VRAM slots it fills on the GPU onto HUBP0
     IOReturn vmMapVram(uint32_t vmid, uint64_t va, uint64_t vramOff, uint64_t size);
@@ -148,6 +151,7 @@ private:
     VmCtx vm[kMaxCtx]{};
     // who owns each context, for the fault/stall diagnostics (set by the client in its own process context)
     int ctxPid[kMaxCtx]{};
+    uint32_t ctxQmask[kMaxCtx]{};   // K-13: the queues each context ran on since vmidAlloc (gpuRetiredMask bits)
     char ctxName[kMaxCtx][20]{};
     // b127: a context whose VMID debug.phxrecover killed: its later submissions fail (kIOReturnAborted = the shim's
     // device lost) and QUERY_STATE2 reports it guilty; cleared when vmidAlloc hands the context out again
@@ -295,6 +299,7 @@ private:
     struct HwVmid {
         uint32_t ctx;                     // handle of the context it points at, 0 = free
         uint64_t lastSeq, lastUse;        // its newest submission; when it was last bound or used
+        uint32_t qmask;                   // K-13: the queues it ran on since it was lent (gpuRetiredMask bits)
         bool flushPending;                // K-11: its last TLB invalidation was not acknowledged
     };
     HwVmid hwv[8]{};
@@ -310,7 +315,7 @@ private:
     void *ptShadowMem{nullptr};
     bool ptShadowTried{false};
     friend struct PhxVmEnv;
-    struct PhxVmEnv vmEnv();
+    struct PhxVmEnv vmEnv(uint32_t handle = 0);   // K-13: a handle scopes retired() to that context's queues
 public:
     int ptStat(char *b, size_t n);
 private:
@@ -481,8 +486,8 @@ private:
     // soon as the login session's apps started drawing (2026-10-24). Bounded like vmidFree (~2 s).
     bool waitGpuPastLast(const char *why) const {
         const uint64_t s = lastSeq;
-        for (int i = 0; i < 2000 && owner->gpuRetired() < s; i++) { owner->recoverPoll(); IOSleep(1); }
-        const uint64_t d = owner->gpuRetired();
+        for (int i = 0; i < 2000 && owner->gpuRetiredMask(qmask) < s; i++) { owner->recoverPoll(); IOSleep(1); }
+        const uint64_t d = owner->gpuRetiredMask(qmask);
         if (d >= s) return true;
         OSIncrementAtomic(&gVmUnmapTimeouts);
         char n[20] = {0}; proc_selfname(n, sizeof n);

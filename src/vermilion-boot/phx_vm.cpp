@@ -35,11 +35,14 @@ struct PhxVmEnv {
     int mode() const { return gPtReclaim; }
     uint32_t keep() const { return gPtKeep < 0 ? 0u : static_cast<uint32_t>(gPtKeep); }
     uint64_t emitted() const { return p->gSeq; }
-    uint64_t retired() const { return p->gpuRetired(); }
+    uint64_t retired() const { return p->gpuRetiredMask(qm); }
+    uint32_t qm{~0u};   // K-13: the queues retired() waits for (vmEnv(handle): the context's own)
 };
 
-PhxVmEnv PhxBringup::vmEnv() {
+PhxVmEnv PhxBringup::vmEnv(uint32_t handle) {
     PhxVmEnv e{this, ptShadowMem ? &ptShadow : nullptr, fbPhys + PHX_VRAM_PT_OFF, nullptr};
+    if (handle && handle <= kMaxCtx)
+        e.qm = ctxQmask[handle - 1];
     if (fbAper) e.poolCpu = reinterpret_cast<uint8_t *>(fbAper->getVirtualAddress() + PHX_VRAM_PT_OFF);
     if (!e.poolCpu) e.sh = nullptr;
     return e;
@@ -160,6 +163,7 @@ uint32_t PhxBringup::vmidAlloc(int pid, const char *name) {
         c.hw = 0;
         lost[i] = 0;   // b127: a context handed out again starts innocent
         vmTag(i + 1, pid, name);   // under gpuLock, so the count above sees it
+        ctxQmask[i] = 0;
         PhxVmEnv e = vmEnv();
         phxvm::reset(e, c);   // b77: root only, nothing parked
         IOLockUnlock(gpuLock);
@@ -185,14 +189,14 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
     }
     int pick = -1;
     {
-        const uint64_t done = gpuRetired();
         uint64_t oldest = ~0ull;
         for (uint32_t i = 0; i < kNumUserVmids; i++) {
             if (!hwv[i].ctx) {
                 pick = static_cast<int>(i);
                 break;
             }
-            if (hwv[i].lastSeq <= done && hwv[i].lastUse < oldest) {
+            // K-13: past its last submission on the queues it ran on (a stuck VCN holds only the VMIDs VCN used)
+            if (hwv[i].lastSeq <= gpuRetiredMask(hwv[i].qmask) && hwv[i].lastUse < oldest) {
                 oldest = hwv[i].lastUse;
                 pick = static_cast<int>(i);
             }
@@ -205,6 +209,7 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
         vm[h.ctx - 1].hw = 0;
     h.ctx = handle;
     h.lastSeq = 0;
+    h.qmask = 0;
     h.lastUse = now;
     const uint32_t vmid = kFirstUserVmid + static_cast<uint32_t>(pick);
     c.hw = vmid;
@@ -233,15 +238,15 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
 
 // Returns a context once the GPU is past the client's last submission (bounded wait): the tables used so far are
 // cleared, so nothing the client mapped stays reachable, and its hardware VMID (if any) is freed.
-bool PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq) {
+bool PhxBringup::vmidFree(uint32_t handle, uint64_t lastSeq, uint32_t qmask) {
     if (!vmCtx(handle))
         return true;
     int waited = 0;
-    for (; waited < 2000 && gpuRetired() < lastSeq; waited++) {
+    for (; waited < 2000 && gpuRetiredMask(qmask) < lastSeq; waited++) {   // K-13: the client's own queues
         recoverPoll();   // b127: never under gpuLock (clientClose holds the client lock: order client -> gpuLock)
         IOSleep(1);
     }
-    const uint64_t done = gpuRetired();
+    const uint64_t done = gpuRetiredMask(qmask);
     {
         const VmCtx &cc = vm[handle - 1];
         IOLog("PhxBringup: context %u (pid %d %s) closed: hw VMID %u, last submission %llu, GPU at %llu after %d ms%s\n", handle,
@@ -402,7 +407,7 @@ int PhxBringup::faultDefCtl(int v) {
     IOLockLock(gpuLock);
     bool idle = false;
     for (int spin = 0; spin <= 40000; spin++) {   // ~2 s, as vmBind: nothing new is submitted while gpuLock is held
-        if (gpuRetired() >= gSeq) { idle = true; break; }
+        if (gpuRetiredMask(gcQueueMask()) >= gSeq) { idle = true; break; }   // K-13: the GC queues (VCN is on MMHUB)
         IODelay(50);
     }
     PhxFdEnv e{this, &PhxBringup::rreg, &PhxBringup::wreg};
@@ -521,7 +526,7 @@ IOReturn PhxBringup::vmMap(uint32_t handle, uint64_t va, IOMemoryDescriptor *md,
     // b53: the leaf table is walked once per 2 MiB and its entries written in a row; the walk reads each level's entry
     // from the tables in VRAM over BAR0, uncached, and doing it for every 4 KiB page cost ~1-2.5 ms per GEM_VA (the Wallpaper-pane lag).
     // b77: the walk and the b48 undo are phxvm::map (PhxVmTables.h)
-    PhxVmEnv e = vmEnv();
+    PhxVmEnv e = vmEnv(handle);
     const uint64_t flags = kPteSysFlags | (static_cast<uint64_t>(gPteMtype & 7) << 48);
     bool noPage = false;
     const uint64_t done = phxvm::map(e, c, va, size, [&](uint64_t p) -> uint64_t {
@@ -548,7 +553,7 @@ IOReturn PhxBringup::vmUnmap(uint32_t handle, uint64_t va, uint64_t size) {
         return kIOReturnNotReady;
     VmCtx &c = vm[handle - 1];
     IOLockLock(gpuLock);
-    PhxVmEnv e = vmEnv();
+    PhxVmEnv e = vmEnv(handle);
     // b53: one walk per 2 MiB, as in vmMap. b77: with debug.phxpt_reclaim, emptied leaves are detached and parked; they
     // are reused only if this invalidation is acknowledged. Without a hardware VMID nothing is cached for the context:
     // the VMID was invalidated when it was taken away (vmBind), and again when one is next bound.
