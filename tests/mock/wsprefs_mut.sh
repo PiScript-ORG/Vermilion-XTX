@@ -29,7 +29,7 @@ mut offer_msg_swapped   "gate_fix"              'if [ "$st" = 0 ]; then echo "he
 mut no_v4_restore       "v4_leftover"           '  wsp_restore "v4 leftover, before the WindowServer restart"' '  :'
 mut no_flag_note        "v4_leftover"           '[ -e "$WSPFLAG" ] && echo "wsprefs: $WSPFLAG is no longer used' '[ -e "$WSPFLAG.never" ] && echo "wsprefs: $WSPFLAG is no longer used'
 mut restore_any_set     "v4_leftover_moved"     '[ "$(wsp_val "$cur" $j Mode:IODisplayModeID)" = 1 ] && { f=$j; break; }' '{ f=$j; break; }'
-mut restore_rm_on_fail  "v4_leftover_import_fail" 'echo "wsprefs: restore ($1): import failed: values kept"; rm -f "$cur" "$cur.done"; return 1;' 'echo "wsprefs: restore ($1): import failed: values kept"; rm -rf "$cur" "$cur.done" "$WSPSTASH"; return 1;'
+mut restore_rm_on_fail  "v4_leftover_import_fail" 'echo "wsprefs: restore ($1): import failed: values kept"; rm -rf "$td"; return 1;' 'echo "wsprefs: restore ($1): import failed: values kept"; rm -rf "$td" "$WSPSTASH"; return 1;'
 mut dispovr_after_kill  "dispovr_on"            '  disp_ovr     # rotation rot15: the highest rate is the default at a new display set (read by the restarted WindowServer)
   b21_off      # login-window guard: the user'"'"'s SHOWFULLNAME for the accelerated loginwindow the restart brings up
   echo "restarting WindowServer once (Metal ready, AGDC up) at $(date '"'"'+%T'"'"')"
@@ -45,6 +45,9 @@ mut late_no_corpse_chk  "late_logout"           'if [ "${c:-0}" -gt 0 ]; then si
 mut late_no_pid_watch   "late_silent"           '[ $silent -gt $n ] && n=$silent
     n=$((n+base))' 'n=$((n+base))'
 mut firstws_no_check    "ws_crash_oldkext gate_fix" 'if [ -n "$WS0" ] && [ "$WS1" != "$WS0" ]; then' 'if false; then'
+# audit fix (F11 review): the files in a new private directory, not at a fixed name in $WSPTMP (/tmp)
+mut wsp_fixed_tmp       "audit_tmp_wsp" 'td=$(mktemp -d "$WSPTMP/phxboot-wsprefs.XXXXXX")' 'td=$WSPTMP/phxboot-wsprefs-r.$$; mkdir -p "$td"'
+mut dispovr_fixed_tmp   "audit_tmp_dispovr" 'out=$td/log; sh' 'out=$WSPTMP/phxboot-dispovr.$$.log; sh'
 mut_end; rm -rf "$TMP"
 echo "RESULT: $CAUGHT caught, $MISSED missed, $BAD bad"
 [ $MISSED = 0 ] && [ $BAD = 0 ]

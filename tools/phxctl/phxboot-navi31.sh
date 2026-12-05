@@ -60,9 +60,13 @@ wsp_one(){ wsp_has "$1" "$2:0" && ! wsp_has "$1" "$2:1"; }                      
 wsp_export(){ rm -f "$1"; defaults export "$WSPDOM" "$1" >/dev/null 2>&1 && [ -s "$1" ]; }
 # v4 leftover (daemon 04c751b1 kept the user's one-display values in $WSPSTASH/<DisplayID>): put them back into the live
 # one-display set of that display still at the neutral id 1, once; a stash file whose set is not found stays
+# Audit fix (F11 review): its files are in a new private directory (mktemp -d), not at fixed names in /tmp, where a
+# user could plant a symbolic link for root to write through, or a .done list of paths for root to delete.
 wsp_restore(){ ls "$WSPSTASH"/* >/dev/null 2>&1 || return 0
-  local cur="$WSPTMP/phxboot-wsprefs-r.$$.plist" j sf d f n=0 k v
-  wsp_export "$cur" || { echo "wsprefs: restore ($1): cannot export $WSPDOM: values kept"; rm -f "$cur"; return 1; }
+  local td cur j sf d f n=0 k v
+  td=$(mktemp -d "$WSPTMP/phxboot-wsprefs.XXXXXX") || { echo "wsprefs: restore ($1): no temporary directory: values kept"; return 1; }
+  cur=$td/cur.plist
+  wsp_export "$cur" || { echo "wsprefs: restore ($1): cannot export $WSPDOM: values kept"; rm -rf "$td"; return 1; }
   for sf in "$WSPSTASH"/*; do d=${sf##*/}; case "$d" in *.new) continue;; esac; f=""; j=0
     while wsp_has "$cur" $j; do
       wsp_one "$cur" $j && [ "$(wsp_val "$cur" $j DisplayID)" = "$d" ] && [ "$(wsp_val "$cur" $j Mode:IODisplayModeID)" = 1 ] && { f=$j; break; }
@@ -70,11 +74,11 @@ wsp_restore(){ ls "$WSPSTASH"/* >/dev/null 2>&1 || return 0
     if [ -z "$f" ]; then echo "wsprefs: restore ($1): no live one-display set of display $d at id 1: left as is, values kept"; continue; fi
     while IFS=$'\t' read -r k v; do [ -n "$k" ] && "$PB" -c "Set :DisplayAnyUserSets:$f:0:$k $v" "$cur"; done <"$sf"
     n=$((n+1)); echo "$sf" >>"$cur.done"; done
-  if [ $n -gt 0 ] && ! defaults import "$WSPDOM" "$cur"; then echo "wsprefs: restore ($1): import failed: values kept"; rm -f "$cur" "$cur.done"; return 1; fi
+  if [ $n -gt 0 ] && ! defaults import "$WSPDOM" "$cur"; then echo "wsprefs: restore ($1): import failed: values kept"; rm -rf "$td"; return 1; fi
   [ -e "$cur.done" ] && while read -r sf; do rm -f "$sf"; done <"$cur.done"
   rmdir "$WSPSTASH" 2>/dev/null
   echo "wsprefs: $(date '+%T') restored $n set(s) ($1)"
-  rm -f "$cur" "$cur.done"; sync; }
+  rm -rf "$td"; sync; }
 # the WindowServer pid (the first one is up since boot; a change before the restart = it died, usually with no .ips)
 wspid(){ pgrep -x WindowServer 2>/dev/null | head -1; }
 # head 0's offer gate (PhxAccel phxoffer.h): 0 = only the lit mode offered, 1 = every mode, "" = no such oid.
@@ -104,13 +108,14 @@ offer_open(){ local st out i opens0
 DISPOVR=${PHXBOOT_DISPOVR:-$G/dispovr.sh}
 disp_ovr(){ [ -e "$G/phxboot-dispovr" ] || return 0
   [ -x "$DISPOVR" ] || [ -r "$DISPOVR" ] || { echo "dispovr: $DISPOVR missing (flag set): no display overrides"; return 0; }
-  local out="$WSPTMP/phxboot-dispovr.$$.log" p end rc
-  rm -f "$out"; sh "$DISPOVR" >"$out" 2>&1 & p=$!
+  local td out p end rc   # the log in a new private directory (audit fix, as wsp_restore's)
+  td=$(mktemp -d "$WSPTMP/phxboot-dispovr.XXXXXX") || { echo "dispovr: no temporary directory: no display overrides"; return 0; }
+  out=$td/log; sh "$DISPOVR" >"$out" 2>&1 & p=$!
   end=$(( $(date +%s) + ${PHXBOOT_DISPOVR_WAIT:-10} ))   # wall clock (not a count of naps)
   while kill -0 $p 2>/dev/null && [ "$(date +%s)" -lt $end ]; do nap 1; done
   if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; sed 's/^/  /' "$out" 2>/dev/null
-    echo "dispovr: $DISPOVR still running after ${PHXBOOT_DISPOVR_WAIT:-10}s: killed, the restart goes on"; rm -f "$out"; return 0; fi
-  wait $p; rc=$?; sed 's/^/  /' "$out" 2>/dev/null; rm -f "$out"
+    echo "dispovr: $DISPOVR still running after ${PHXBOOT_DISPOVR_WAIT:-10}s: killed, the restart goes on"; rm -rf "$td"; return 0; fi
+  wait $p; rc=$?; sed 's/^/  /' "$out" 2>/dev/null; rm -rf "$td"
   [ $rc = 0 ] || echo "dispovr: $DISPOVR exit $rc: some overrides not written, the restart goes on"; return 0; }
 release(){ sysctl -w debug.phxfb_hold=0 >/dev/null 2>&1; }
 apps_only(){ printf '# phxboot: Metal for test tools only\n' > "$ALLOW"; }
