@@ -260,7 +260,7 @@ if [ -n "$UNSAFE" ]; then
 fi
 if [ $REFUSE = 1 ]; then echo "b21guard: not run (unsafe install, refused below)"
 elif b21_ok; then b21_on "daemon start"
-else echo "b21guard: off (~/gpu/phxboot-b21guard = 0): SHOWFULLNAME not managed$([ -e "$B21ORIG" ] && echo " (a guard ON left by an earlier boot stays: the user's value '$(cat "$B21ORIG")' is in $B21ORIG)")"; fi
+else echo "b21guard: off ($G/phxboot-b21guard = 0): SHOWFULLNAME not managed$([ -e "$B21ORIG" ] && echo " (a guard ON left by an earlier boot stays: the user's value '$(cat "$B21ORIG")' is in $B21ORIG)")"; fi
 # Squat detection (11-02): poll until PhxFBSquatter (squat boot) or an
 # IOFramebuffer (IONDRV/GOP boot) appears, up to 60 s. The old one-shot check ran before the squatter attached on fast
 # boots (no -v: the daemon starts ~4 s after the kernel), read 0, and wait_fb then waited 90 s for a framebuffer the
@@ -384,7 +384,7 @@ hotplug0_boot(){ [ -e "$G/phxboot-hotplug0" ] || return 0
     *" -phxhotplugoff "*) echo "hotplug0: boot-arg -phxhotplugoff: debug.phxhotplug0 stays 0"; return 0 ;; esac
   local lvl out rc
   lvl=$(tr -d ' \t\r\n' <"$G/phxboot-hotplug0" 2>/dev/null); [ -n "$lvl" ] || lvl=1
-  case "$lvl" in 1|2) ;; *) echo "hotplug0: ~/gpu/phxboot-hotplug0 holds '$lvl', not 1 or 2: debug.phxhotplug0 stays 0"; return 0 ;; esac
+  case "$lvl" in 1|2) ;; *) echo "hotplug0: $G/phxboot-hotplug0 holds '$lvl', not 1 or 2: debug.phxhotplug0 stays 0"; return 0 ;; esac
   sysctl -n debug.phxhotplug0 >/dev/null 2>&1 || { echo "hotplug0: PhxAccel without debug.phxhotplug0 (hp1+): nothing armed"; return 0; }
   out=$(sysctl -w debug.phxhotplug0=$lvl 2>&1); rc=$?
   echo "hotplug0: $(date '+%T') debug.phxhotplug0=$lvl rc $rc, reads $(sysctl -n debug.phxhotplug0 2>/dev/null) ($(echo "$out" | tail -1 | cut -c1-100))"; }
@@ -400,7 +400,7 @@ dpwatch_boot(){ [ -e "$G/phxboot-dpwatch" ] || return 0
     *" -phxdpwatchoff "*) echo "dpwatch: boot-arg -phxdpwatchoff: debug.phxdpwatch stays 0"; return 0 ;; esac
   local lvl out rc
   lvl=$(tr -d ' \t\r\n' <"$G/phxboot-dpwatch" 2>/dev/null); [ -n "$lvl" ] || lvl=1
-  case "$lvl" in 1|2) ;; *) echo "dpwatch: ~/gpu/phxboot-dpwatch holds '$lvl', not 1 or 2: debug.phxdpwatch stays 0"; return 0 ;; esac
+  case "$lvl" in 1|2) ;; *) echo "dpwatch: $G/phxboot-dpwatch holds '$lvl', not 1 or 2: debug.phxdpwatch stays 0"; return 0 ;; esac
   sysctl -n debug.phxdpwatch >/dev/null 2>&1 || { echo "dpwatch: PhxBringup without debug.phxdpwatch (kext b120+): nothing armed"; return 0; }
   out=$(sysctl -w debug.phxdpwatch=$lvl 2>&1); rc=$?
   if [ $rc != 0 ] && [ "$lvl" = 2 ]; then
@@ -433,7 +433,7 @@ gamma_boot(){ [ -e "$G/phxboot-gamma" ] || return 0
   [ "$M7BOUND" = 1 ] || { echo "gamma: head 1 not up this boot: debug.phxgamma stays 0"; return 0; }
   if [ -x "$CDPREF" ]; then p=$("$CDPREF" get useIOP_gamma_onAMD 2>&1 | tail -1)
     case "$p" in *"useIOP_gamma_onAMD = false") echo "gamma: CoreDisplay useIOP_gamma_onAMD = false: head-1 tables reach the kext" ;;
-      *) echo "gamma: CoreDisplay useIOP_gamma_onAMD is not false ($p): head 1 gets no tables (sudo ~/gpu/cdpref set useIOP_gamma_onAMD 0 + a WindowServer restart)" ;; esac
+      *) echo "gamma: CoreDisplay useIOP_gamma_onAMD is not false ($p): head 1 gets no tables (sudo $G/cdpref set useIOP_gamma_onAMD 0 + a WindowServer restart)" ;; esac
   else echo "gamma: $CDPREF missing: CoreDisplay useIOP_gamma_onAMD not checked"; fi
   t=0; while :; do t=$((t + 1)); out=$(sysctl -w debug.phxgamma=1 2>&1); rc=$?
     [ $rc != 0 ] && [ $t -lt 3 ] && echo "$out" | grep -qi busy || break; sleep 1; done
@@ -461,8 +461,8 @@ aoc_boot(){ [ -e "$AOCRATE" ] || return 0
   if [ "$M7BOUND" = 1 ] && [ "$M7PHASE" = 1 ]; then cmd=aocboot
     { [ -e "$G/phxboot-b15" ] && [ -e "$G/phxboot-b15-2pipe" ]; } || { echo "aocboot: b15 two-display flags missing (phxboot-b15, -b15-2pipe): the AOC stays at 60"; return 0; }
   elif [ "$M7LIT" = 0 ]; then cmd=aocboot1; alone=" (alone)"
-    [ -e "$G/phxboot-b15" ] || { echo "aocboot: one display: no ~/gpu/phxboot-b15: the AOC stays at 60"; return 0; }
-    [ -e "$G/phxboot-m7" ] || { echo "aocboot: one display: no ~/gpu/phxboot-m7 (its rate setup sends the DAL hard mins the 144 set needs): the AOC stays at 60"; return 0; }
+    [ -e "$G/phxboot-b15" ] || { echo "aocboot: one display: no $G/phxboot-b15: the AOC stays at 60"; return 0; }
+    [ -e "$G/phxboot-m7" ] || { echo "aocboot: one display: no $G/phxboot-m7 (its rate setup sends the DAL hard mins the 144 set needs): the AOC stays at 60"; return 0; }
     sysctl -n debug.phxpipe0_solo >/dev/null 2>&1 || { echo "aocboot: one display: PhxBringup without debug.phxpipe0_solo (kernel-p0solo.patch): the AOC stays at 60"; return 0; }
   else echo "aocboot: head 1 not up and phase-aligned this boot: the AOC stays at 60"; return 0; fi
   [ -e "$G/b15_boot.sh" ] || { echo "aocboot: $G/b15_boot.sh missing: the AOC stays at 60"; return 0; }
