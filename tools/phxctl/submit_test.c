@@ -38,6 +38,7 @@
 // build: clang -arch x86_64 -O2 -o submit_test submit_test.c -framework IOKit -framework CoreFoundation
 #include <IOKit/IOKitLib.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,7 +85,8 @@ static void stat_line(const char *when, char *buf, size_t n)
 {
    size_t len = n; int on = -1; size_t ol = sizeof on;
    if (sysctlbyname("debug.phxfaultdef", &on, &ol, NULL, 0)) on = -1;
-   if (sysctlbyname("debug.phxfaultdef_stat", buf, &len, NULL, 0)) snprintf(buf, n, "(no debug.phxfaultdef_stat: kext before b126?)");
+   if (sysctlbyname("debug.phxfaultdef_stat", buf, &len, NULL, 0))
+      snprintf(buf, n, errno == EPERM ? "(debug.phxfaultdef_stat is root only: run with sudo)" : "(no debug.phxfaultdef_stat: kext before b126?)");
    printf("%s: debug.phxfaultdef=%d\n  stat: %s\n", when, on, buf);
 }
 

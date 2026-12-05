@@ -110,11 +110,12 @@ static int phxIhSysctl SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxih, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, phxIhSysctl, "I", "1 enables the polled IH ring (WP1 step 2a), 0 disables it");
 static int phxIhStatSysctl SYSCTL_HANDLER_ARGS {
+    if (proc_suser(req->p)) return EPERM;   // K-19: physical addresses of kernel DMA buffers, register state: root only
     char b[1024];
     const int len = gPhx ? gPhx->ihStat(b, sizeof b) : snprintf(b, sizeof b, "no PhxBringup");
     return SYSCTL_OUT(req, b, static_cast<size_t>(len) + 1);
 }
-SYSCTL_PROC(_debug, OID_AUTO, phxih_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxIhStatSysctl, "A", "IH ring state; reading drains it and counts IVs per client/src");
+SYSCTL_PROC(_debug, OID_AUTO, phxih_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxIhStatSysctl, "A", "IH ring state; reading drains it and counts IVs per client/src (root only)");
 SYSCTL_INT(_debug, OID_AUTO, phxih_vram, CTLFLAG_RW | CTLFLAG_LOCKED, &gIhVram, 0, "1 = the next debug.phxih=1 puts the IH ring in VRAM (MC_SPACE 4)");
 SYSCTL_INT(_debug, OID_AUTO, phxeopirq, CTLFLAG_RW | CTLFLAG_LOCKED, &gEopIrq, 0, "1 = RELEASE_MEM requests the EOP interrupt (INT_SEL 2) and carries the fence low dword");
 // b62 (WP1 step 2b): debug.phxirq=1 (needs debug.phxih=1) registers an IOFilterInterruptEventSource on the PCI MSI index
@@ -144,11 +145,12 @@ static int phxIrqSysctl SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxirq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, phxIrqSysctl, "I", "1 lets the IH ring raise the MSI (needs debug.phxih=1; WP1 step 2b), 0 masks it");
 static int phxIrqStatSysctl SYSCTL_HANDLER_ARGS {
+    if (proc_suser(req->p)) return EPERM;   // K-19: physical addresses of kernel DMA buffers, register state: root only
     char b[512];
     const int len = gPhx ? gPhx->irqStat(b, sizeof b) : snprintf(b, sizeof b, "no PhxBringup");
     return SYSCTL_OUT(req, b, static_cast<size_t>(len) + 1);
 }
-SYSCTL_PROC(_debug, OID_AUTO, phxirq_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxIrqStatSysctl, "A", "MSI state and counters (does not drain the ring)");
+SYSCTL_PROC(_debug, OID_AUTO, phxirq_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxIrqStatSysctl, "A", "MSI state and counters (does not drain the ring; root only)");
 static bool phxIrqFilter(OSObject *owner, IOFilterInterruptEventSource *) {
     static_cast<PhxBringup *>(owner)->irqFilter();
     return false;
@@ -234,11 +236,12 @@ static int phxFaultDefSysctl SYSCTL_HANDLER_ARGS {
 SYSCTL_PROC(_debug, OID_AUTO, phxfaultdef, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, phxFaultDefSysctl, "I", "1 = GFX hub fault default page on (system page as DEFAULT_ADDR, CNTL 0x1FFE), 0 = mesboot's CNTL 0x2 / DEFAULT_ADDR 0xA3FF (b126)");
 SYSCTL_UINT(_debug, OID_AUTO, phxfaultdef_fill, CTLFLAG_RW | CTLFLAG_LOCKED, &gFdFill, 0, "dword pattern written over the fault default page at the next debug.phxfaultdef 0 -> 1 (0 = zeroed)");
 static int phxFaultDefStatSysctl SYSCTL_HANDLER_ARGS {
+    if (proc_suser(req->p)) return EPERM;   // K-19: physical addresses of kernel DMA buffers, register state: root only
     char b[640];
     const int len = gPhx ? gPhx->faultDefStat(b, sizeof b) : snprintf(b, sizeof b, "no PhxBringup");
     return SYSCTL_OUT(req, b, static_cast<size_t>(len < 0 ? 0 : len) + 1);
 }
-SYSCTL_PROC(_debug, OID_AUTO, phxfaultdef_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxFaultDefStatSysctl, "A", "GFX hub fault default: CNTL, DEFAULT_ADDR, fault STATUS/ADDR, the page and what landed in it (b126)");
+SYSCTL_PROC(_debug, OID_AUTO, phxfaultdef_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxFaultDefStatSysctl, "A", "GFX hub fault default: CNTL, DEFAULT_ADDR, fault STATUS/ADDR, the page and what landed in it (b126; root only)");
 static IOReturn phxFdPowerHandler(void *, void *, UInt32 type, IOService *, void *, vm_size_t) {
     if ((type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) && gFdOn && gPhx)
         gPhx->faultDefQuiesce();
