@@ -27,7 +27,7 @@ IOReturn PhxBringup::vmMapVram(uint32_t handle, uint64_t va, uint64_t vramOff, u
         OSIncrementAtomic(&gVmMapFails);
     }
     if (c.hw)
-        vmFlushTlb(c.hw);
+        vmFlushUser(c.hw);
     IOLockUnlock(gpuLock);
     return r;
 }
