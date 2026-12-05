@@ -28,6 +28,7 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=faultdef_test.sh hostsuite.sh` | 18/18, before and after the kernel audit fixes |
 | `bash tests/mock/kaudit_low_test.sh` | 12/12: source checks of the low kernel fixes (K-15, K-16, K-17, K-19) |
 | `SUITE=pidcap_test.sh hostsuite.sh` | 19/19: K-06 / K-07 per-process caps (the table extracted + model, source checks, 7 mutations) |
+| `SUITE=ptcap_test.sh hostsuite.sh` | 10/10: K-07, one process holds at most half the page-table pool (allocator extracted + model with the real pool, source checks, 5 mutations) |
 | `SUITE=vmflush_test.sh hostsuite.sh` | 19/19: K-11, no submission on a VMID with an unacknowledged TLB invalidation (model + 5 mutations); K-08, no busy-wait under `gpuLock` (source checks) |
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
 | `SUITE=edidsrc_test.sh hostsuite.sh` | 7/7: K-18 (in part), the pipe-0 EDID source follows the board connector table (reference board exhaustively the same as before, another wiring follows the table); the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 1 mutation |

@@ -148,6 +148,9 @@ private:
     using VmCtx = phxvm::Ctx;             // navi31: chunk[] are CPU pointers into BAR0 (VRAM page-table pool)
     static constexpr uint32_t kMaxCtx = 96;
     static constexpr uint32_t kCtxPerPid = 16;   // K-07: one process cannot take every context
+    // K-07: nor more than half the page-table pool (608 of 1216 chunks of 64 KiB; one chunk maps 32 MiB of 4 KiB pages)
+    static constexpr uint32_t kPtChunksPerPid = static_cast<uint32_t>(PHX_VRAM_PT_SIZE / phxvm::kChunkBytes / 2);
+    uint32_t ptPidChunks(int pid) const;
     VmCtx vm[kMaxCtx]{};
     // who owns each context, for the fault/stall diagnostics (set by the client in its own process context)
     int ctxPid[kMaxCtx]{};
@@ -291,8 +294,8 @@ public:
             o += snprintf(b + o, n - o, "BO create refused: vis %d hi %d gtt %d handles %d pages %d process %d; VRAM placed as GTT (vis full) %d; last: %s\n",
                           gBoFails[0], gBoFails[1], gBoFails[2], gBoFails[3], gBoFails[4], gBoFails[5], gBoVisToGtt, gBoLastFail[0] ? gBoLastFail : "none");
         if (o > 0 && static_cast<size_t>(o) < n)
-            o += snprintf(b + o, n - o, "per process (K-06/K-07): wired cap %llu MiB, refused %d (BOs and host imports), contexts refused %d (cap %u), process table full %d\n",
-                          phxPidCap() >> 20, gPidRefused, gCtxPerPidRefused, kCtxPerPid, gPidSlotsFull);
+            o += snprintf(b + o, n - o, "per process (K-06/K-07): wired cap %llu MiB, refused %d (BOs and host imports), contexts refused %d (cap %u), process table full %d, table chunks refused %d (cap %u)\n",
+                          phxPidCap() >> 20, gPidRefused, gCtxPerPidRefused, kCtxPerPid, gPidSlotsFull, gPtPidRefused, kPtChunksPerPid);
         return o; }
 private:
     uint32_t ptPoolNext{0};               // navi31: next free 64 KiB chunk of PHX_VRAM_PT_*
