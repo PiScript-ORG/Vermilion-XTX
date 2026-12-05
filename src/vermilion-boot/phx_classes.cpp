@@ -38,7 +38,7 @@ public:
     IOReturn claimAccel();
     bool gpuReady() const { return gq[0].ready || gq[1].ready; }
     // one GPUVM context (VMID 8..15) per client process: RADV instances allocate VAs independently
-    uint32_t vmidAlloc();
+    uint32_t vmidAlloc(int pid, const char *name);   // K-07: at most kCtxPerPid contexts per process
     bool vmidFree(uint32_t vmid, uint64_t lastSeq);   // false: the GPU was not past lastSeq, the tables still map the BOs
     IOReturn vmMap(uint32_t vmid, uint64_t va, IOMemoryDescriptor *md, uint64_t off, uint64_t size);
     IOReturn vmUnmap(uint32_t vmid, uint64_t va, uint64_t size);
@@ -144,6 +144,7 @@ private:
     static constexpr uint32_t kPtChunkBytes = phxvm::kChunkBytes, kPtChunkPages = phxvm::kChunkPages, kPtChunks = phxvm::kChunks;
     using VmCtx = phxvm::Ctx;             // navi31: chunk[] are CPU pointers into BAR0 (VRAM page-table pool)
     static constexpr uint32_t kMaxCtx = 96;
+    static constexpr uint32_t kCtxPerPid = 16;   // K-07: one process cannot take every context
     VmCtx vm[kMaxCtx]{};
     // who owns each context, for the fault/stall diagnostics (set by the client in its own process context)
     int ctxPid[kMaxCtx]{};
@@ -283,8 +284,11 @@ public:
             o += snprintf(b + o, n - o, "BO MB: vis %lld hi %lld gtt %lld host %lld; TLB invalidation timeouts %d, longest wait %u us, submissions refused on one %d; submissions busy after %d ms %d\n",
                           gBoBytes[0] >> 20, gBoBytes[1] >> 20, gBoBytes[2] >> 20, gBoBytes[3] >> 20, gVmInvTimeouts, gVmInvMaxUs, gVmInvRefused, kSubmitWaitMs, gSubmitWaitBusy);
         if (o > 0 && static_cast<size_t>(o) < n)
-            o += snprintf(b + o, n - o, "BO create refused: vis %d hi %d gtt %d handles %d pages %d; VRAM placed as GTT (vis full) %d; last: %s\n",
-                          gBoFails[0], gBoFails[1], gBoFails[2], gBoFails[3], gBoFails[4], gBoVisToGtt, gBoLastFail[0] ? gBoLastFail : "none");
+            o += snprintf(b + o, n - o, "BO create refused: vis %d hi %d gtt %d handles %d pages %d process %d; VRAM placed as GTT (vis full) %d; last: %s\n",
+                          gBoFails[0], gBoFails[1], gBoFails[2], gBoFails[3], gBoFails[4], gBoFails[5], gBoVisToGtt, gBoLastFail[0] ? gBoLastFail : "none");
+        if (o > 0 && static_cast<size_t>(o) < n)
+            o += snprintf(b + o, n - o, "per process (K-06/K-07): wired cap %llu MiB, refused %d (BOs and host imports), contexts refused %d (cap %u), process table full %d\n",
+                          phxPidCap() >> 20, gPidRefused, gCtxPerPidRefused, kCtxPerPid, gPidSlotsFull);
         return o; }
 private:
     uint32_t ptPoolNext{0};               // navi31: next free 64 KiB chunk of PHX_VRAM_PT_*
@@ -458,12 +462,12 @@ private:
     volatile bool closed{false};
     bool sessionClaimed{false};
     uint32_t vmid{0};        // this client's GPUVM context, taken on its first GPU mapping or submission
+    int pidSlot{-1};         // K-06: its process's slot in gPidUse (wired bytes of all its connections)
     uint64_t lastSeq{0};     // its newest submission: the context is released only once the GPU is past it
     bool ensureVmid() {
         if (vmid) return true;
-        if (!(vmid = owner->vmidAlloc())) return false;
-        char n[20] = {0}; proc_selfname(n, sizeof n); owner->vmTag(vmid, proc_selfpid(), n);
-        return true; }
+        char n[20] = {0}; proc_selfname(n, sizeof n);
+        return (vmid = owner->vmidAlloc(proc_selfpid(), n)) != 0; }
     // refused or failed GPU mappings leave VAs the GPU will fault on: say so, with the process (first 40 per client)
     int mapComplaints{0};
     bool leaked{false};      // closed while the GPU was not past its work: BOs kept (see clientClose)

@@ -45,10 +45,57 @@ static bool phxWiredRoom(uint64_t size) {
     const SInt64 used = gBoBytes[0] + gBoBytes[1] + gBoBytes[2] + gBoBytes[3];
     return size <= cap && (used < 0 || static_cast<uint64_t>(used) <= cap - size);
 }
+// K-06: per process too. One process (all its connections) may wire at most 3/8 of RAM, so under the global half
+// at least 1/8 stays for the others, WindowServer included. A slot per process: its connections attach to it, its BOs
+// charge it. A slot whose process died with BOs still wired (a busy close leaks them) keeps the charge, conservatively.
+struct PhxPidUse { int pid; uint32_t conns; uint64_t bytes; };
+static constexpr uint32_t kPidSlots = 128;
+static PhxPidUse gPidUse[kPidSlots];
+static IOLock *gPidLock;
+static volatile SInt32 gPidRefused, gPidSlotsFull, gCtxPerPidRefused;
+static uint64_t phxPidCap() { return max_mem / 2 - max_mem / 8; }
+static int phxPidAttach(int pid) {   // the slot of pid (a new one if it has none), -1 when the table is full
+    if (!gPidLock)
+        return -1;
+    int r = -1, freeSlot = -1;
+    IOLockLock(gPidLock);
+    for (uint32_t i = 0; i < kPidSlots; i++) {
+        if (gPidUse[i].pid == pid && (gPidUse[i].conns || gPidUse[i].bytes)) { r = static_cast<int>(i); break; }
+        if (freeSlot < 0 && !gPidUse[i].conns && !gPidUse[i].bytes) freeSlot = static_cast<int>(i);
+    }
+    if (r < 0 && freeSlot >= 0) { r = freeSlot; gPidUse[r] = PhxPidUse{pid, 0, 0}; }
+    if (r >= 0) gPidUse[r].conns++;
+    IOLockUnlock(gPidLock);
+    if (r < 0) OSIncrementAtomic(&gPidSlotsFull);
+    return r;
+}
+static void phxPidDetach(int slot) {
+    if (slot < 0 || !gPidLock) return;
+    IOLockLock(gPidLock);
+    if (gPidUse[slot].conns) gPidUse[slot].conns--;
+    IOLockUnlock(gPidLock);
+}
+static bool phxPidCharge(int slot, uint64_t size) {   // false (nothing charged) past the per-process cap
+    if (slot < 0 || !gPidLock) return false;
+    const uint64_t cap = phxPidCap();
+    IOLockLock(gPidLock);
+    const bool ok = size <= cap && gPidUse[slot].bytes <= cap - size;
+    if (ok) gPidUse[slot].bytes += size;
+    IOLockUnlock(gPidLock);
+    if (!ok) OSIncrementAtomic(&gPidRefused);
+    return ok;
+}
+static void phxPidUncharge(int slot, uint64_t size) {
+    if (slot < 0 || !gPidLock) return;
+    IOLockLock(gPidLock);
+    gPidUse[slot].bytes = gPidUse[slot].bytes > size ? gPidUse[slot].bytes - size : 0;
+    IOLockUnlock(gPidLock);
+}
 static char gVmLastFail[192];
 // BO creations refused, by cause: 0 visible VRAM budget, 1 hi VRAM budget, 2 GTT, 3 handle table, 4 page allocation
+// (or the global wired cap), 5 the per-process wired cap (K-06)
 // (debug.phxvm), and the last refusal with that client's pools as they were
-static volatile SInt32 gBoFails[5];
+static volatile SInt32 gBoFails[6];
 static volatile SInt32 gBoVisToGtt;   // b70: VRAM BOs placed as GTT because the visible budget was full
 static char gBoLastFail[224];
 // b77: debug.phxpt_reclaim: 0 (default) = page tables behave as b76 (a leaf table, once attached, stays until
