@@ -24,7 +24,7 @@ struct PhxRecEnv {
     uint32_t rd(uint32_t reg) { return (p->*r)(reg); }
     void wr(uint32_t reg, uint32_t v) { (p->*w)(reg, v); }
     void delayUs(uint32_t us) { IODelay(us); }
-    bool moved() { return p->gpuRetired() > stalledAt; }
+    bool moved() { return p->gpuRetiredMask(p->gcQueueMask()) > stalledAt; }
 };
 
 void phxRecNote(PhxRecLast &l, int verdict, uint64_t stalledNs, uint64_t retired, uint64_t emitted, uint32_t st,
@@ -67,7 +67,7 @@ void PhxBringup::recoverPoll() {
         return;
     if (!IOLockTryLock(gRecLock))
         return;   // another waiter is polling or recovering
-    const uint64_t retired = gpuRetired(), emitted = gSeq;
+    const uint64_t retired = gpuRetiredMask(gcQueueMask()), emitted = gSeq;   // K-13: GC only, as recovery acts on GC
     const uint64_t stalled = phxrec::track(gRecStall, retired, emitted, phxNowNs());
     const uint64_t thr = static_cast<uint64_t>(gRecMs) * 1000000ull;
     if (!stalled || stalled < thr || gRecStall.acted) {
@@ -114,7 +114,7 @@ void PhxBringup::recoverPoll() {
     l.killUs = static_cast<uint32_t>((phxNowNs() - k0) / 1000ull);
     l.kills = writes;
     gRecKills += writes;
-    l.retiredAfter = gpuRetired();
+    l.retiredAfter = gpuRetiredMask(gcQueueMask());
     if (l.kill == phxrec::kKillOk) {
         gRecRecoveries++;
         IOLockLock(gpuLock);   // the CNTL read-modify-write must not interleave with faultDefCtl's CNTL writes

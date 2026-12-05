@@ -23,11 +23,12 @@ static bool gStale[16];             // the model: VMID may hold stale translatio
 static long gViol, gBinds, gRefusals;
 struct PhxBringup {
     struct VmCtx { uint32_t hw; uint64_t phys; };
-    struct HwVmid { uint32_t ctx; uint64_t lastSeq, lastUse; bool flushPending; };
+    struct HwVmid { uint32_t ctx; uint64_t lastSeq, lastUse; uint32_t qmask; bool flushPending; };
     VmCtx vm[kMaxCtx]{};
     HwVmid hwv[8]{};
     uint64_t hwTick{0};
     uint64_t gpuRetired() const { return gRetired; }
+    uint64_t gpuRetiredMask(uint32_t) const { return gRetired; }
     void wreg(uint32_t r, uint32_t) const {   // a root pointer write re-points the VMID: its TLB is stale
         if (r >= kRegCtx0BaseLo && r < kRegCtx0BaseLo + 32) gStale[(r - kRegCtx0BaseLo) / 2] = true;
     }

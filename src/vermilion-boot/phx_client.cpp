@@ -228,7 +228,7 @@ IOReturn IOAccelPhxNativeClient::clientClose() {
     // ~2 s) and clears the tables (TLB invalidated) before the pages go, never after
     bool released = true;
     if (vmid && owner) {
-        released = owner->vmidFree(vmid, lastSeq);
+        released = owner->vmidFree(vmid, lastSeq, qmask);
         vmid = 0;
     }
     if (released)
@@ -248,7 +248,7 @@ IOReturn IOAccelPhxNativeClient::clientClose() {
 void IOAccelPhxNativeClient::free() {
     bool released = true;
     if (vmid && owner) {
-        released = owner->vmidFree(vmid, lastSeq);
+        released = owner->vmidFree(vmid, lastSeq, qmask);
         vmid = 0;
     }
     if (!leaked && released)   // a context still running keeps its tables, so its pages stay too
@@ -577,7 +577,7 @@ IOReturn IOAccelPhxNativeClient::doBoFree(IOExternalMethodArguments *a) {
     // reachable. b52: unless it is a scanout slot, the release waits for this client's last submission off the lock:
     // it is recorded here; reap() clears its maps once that seqno retired and releases its pages once the GPU retired
     // the client's work up to that clear too (K-12: clearFreed, relSeq). The handle stays refused until the pages go.
-    if (!b->scanSlot && vmid && owner->gpuRetired() < lastSeq) {
+    if (!b->scanSlot && vmid && owner->gpuRetiredMask(qmask) < lastSeq) {
         b->freeSeq = lastSeq;
         deferred++;
         OSIncrementAtomic(&gDeferFrees);
@@ -635,7 +635,7 @@ void IOAccelPhxNativeClient::releasePages(uint32_t h) {
 // then. Counted in `deferred` until the pages go.
 void IOAccelPhxNativeClient::clearFreed(uint32_t h) {
     dropMaps(h);
-    if (owner->gpuRetired() >= lastSeq) {   // nothing submitted since the free is still running
+    if (owner->gpuRetiredMask(qmask) >= lastSeq) {   // nothing submitted since the free is still running
         deferred--;
         releasePages(h);
         return;
@@ -647,7 +647,7 @@ void IOAccelPhxNativeClient::clearFreed(uint32_t h) {
 void IOAccelPhxNativeClient::reap() {
     if (!deferred || !owner)
         return;
-    const uint64_t r = owner->gpuRetired();
+    const uint64_t r = owner->gpuRetiredMask(qmask);
     if (r == reapedAt)
         return;
     reapedAt = r;
@@ -673,15 +673,15 @@ void IOAccelPhxNativeClient::reap() {
 }
 
 bool IOAccelPhxNativeClient::waitRetired(uint64_t s, const char *why) {
-    for (int i = 0; i < 20000 && owner->gpuRetired() < s; i++) {
+    for (int i = 0; i < 20000 && owner->gpuRetiredMask(qmask) < s; i++) {
         owner->recoverPoll();   // b127: the client lock is held, never gpuLock (lock order client -> gpuLock)
         IODelay(100);
     }
-    if (owner->gpuRetired() >= s)
+    if (owner->gpuRetiredMask(qmask) >= s)
         return true;
     OSIncrementAtomic(&gDeferWaitTimeouts);
     char n[20] = {0}; proc_selfname(n, sizeof n);
-    IOLog("PhxBringup: %s: pid %d %s: GPU at %llu, deferred release waits for %llu after 2 s\n", why, proc_selfpid(), n, owner->gpuRetired(), s);
+    IOLog("PhxBringup: %s: pid %d %s: GPU at %llu, deferred release waits for %llu after 2 s\n", why, proc_selfpid(), n, owner->gpuRetiredMask(qmask), s);
     return false;
 }
 
@@ -825,7 +825,7 @@ IOReturn IOAccelPhxNativeClient::doGemVa(IOExternalMethodArguments *a) {
     }
     for (int i = 0; i < kMaxMaps; i++) {
         if (maps[i].used && !maps[i].unmapSeq && maps[i].handle == v->handle && maps[i].va == va && maps[i].size == v->map_size) {
-            if (vmid && owner->gpuRetired() < lastSeq) {   // b52: cleared by reap() once the GPU is past it
+            if (vmid && owner->gpuRetiredMask(qmask) < lastSeq) {   // b52: cleared by reap() once the GPU is past it
                 maps[i].unmapSeq = lastSeq;
                 deferred++;
                 OSIncrementAtomic(&gDeferUnmaps);
