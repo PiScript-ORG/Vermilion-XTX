@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# kaudit_low_test.sh (audit K-15, K-19 and the other low kernel findings): source checks of the fixes, in order where
+# kaudit_low_test.sh (audit K-15, K-17, K-19 and the other low kernel findings): source checks of the fixes, in order where
 # order matters, each failing on the code before its fix. NO hardware, no compiler.
 #   bash tests/mock/kaudit_low_test.sh
 set -u
@@ -21,4 +21,7 @@ SY=$SRC/phx_sysctl.cpp
 for f in phxIhStatSysctl phxIrqStatSysctl phxFaultDefStatSysctl; do
   ok "k19_$f" 'order "$(body "static int $f SYSCTL_HANDLER_ARGS {" "$SY")" "static int $f" "if (proc_suser(req->p)) return EPERM;" "char b["'
 done
+# K-17: the scanout lock and watchdog are made once in start(), never lazily under a client's own lock
+ok k17_in_start 'order "$(body "bool PhxBringup::start(" "$SRC/phx_core.cpp")" "gpuLock = IOLockAlloc();" "scanLock = IOLockAlloc();" "scanWatch = thread_call_allocate(scanWatchFire, this);"'
+ok k17_not_lazy '[ "$(grep -h "scanLock = IOLockAlloc\|scanWatch = thread_call_allocate" "$SRC"/*.cpp | wc -l | tr -d " ")" = 2 ]'
 echo "RESULT: $PASSN passed, $FAILN failed"; [ $FAILN = 0 ]
