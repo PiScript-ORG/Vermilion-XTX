@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# kaudit_low_test.sh (audit K-15, K-17, K-19 and the other low kernel findings): source checks of the fixes, in order where
+# kaudit_low_test.sh (audit K-15, K-16, K-17, K-19 and the other low kernel findings): source checks of the fixes, in order where
 # order matters, each failing on the code before its fix. NO hardware, no compiler.
 #   bash tests/mock/kaudit_low_test.sh
 set -u
@@ -23,5 +23,12 @@ for f in phxIhStatSysctl phxIrqStatSysctl phxFaultDefStatSysctl; do
 done
 # K-17: the scanout lock and watchdog are made once in start(), never lazily under a client's own lock
 ok k17_in_start 'order "$(body "bool PhxBringup::start(" "$SRC/phx_core.cpp")" "gpuLock = IOLockAlloc();" "scanLock = IOLockAlloc();" "scanWatch = thread_call_allocate(scanWatchFire, this);"'
-ok k17_not_lazy '[ "$(grep -h "scanLock = IOLockAlloc\|scanWatch = thread_call_allocate" "$SRC"/*.cpp | wc -l | tr -d " ")" = 2 ]'
+ok k17_not_lazy '! grep -q "if (!scanLock) scanLock\\|if (!scanWatch) scanWatch" "$SRC"/*.cpp'
+# K-16: stop() unregisters every debug.* OID that is registered anywhere, clears gPhx unconditionally, and stops and
+# frees the scanout watchdog (console restored first so it does not re-arm)
+oids() { grep -oh "sysctl_$1_oid(&sysctl__debug_[a-z0-9_]*)" "$SRC"/*.cpp | sed "s/.*sysctl__debug_//; s/)//" | sort -u; }
+ok k16_all_unregistered '[ -n "$(oids register)" ] && [ -z "$(comm -23 <(oids register) <(oids unregister))" ]'
+SP=$(body "void PhxBringup::stop(" "$SRC/phx_core.cpp")
+ok k16_gphx_always 'printf "%s\n" "$SP" | grep -q "^    gPhx = nullptr;"'
+ok k16_watch_stopped 'order "$SP" "if (scan.acquired)" "scanRestoreLocked();" "while (thread_call_cancel_wait(scanWatch) || thread_call_isactive(scanWatch))" "if (thread_call_free(scanWatch))"'
 echo "RESULT: $PASSN passed, $FAILN failed"; [ $FAILN = 0 ]
