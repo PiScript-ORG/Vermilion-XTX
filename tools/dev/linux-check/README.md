@@ -30,6 +30,7 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=pidcap_test.sh hostsuite.sh` | 19/19: K-06 / K-07 per-process caps (the table extracted + model, source checks, 7 mutations) |
 | `SUITE=vmflush_test.sh hostsuite.sh` | 19/19: K-11, no submission on a VMID with an unacknowledged TLB invalidation (model + 5 mutations); K-08, no busy-wait under `gpuLock` (source checks) |
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
+| `SUITE=edidsrc_test.sh hostsuite.sh` | 7/7: K-18 (in part), the pipe-0 EDID source follows the board connector table (reference board exhaustively the same as before, another wiring follows the table); the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 1 mutation |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
 | `alltest.sh` | 11/11 |
 
