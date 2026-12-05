@@ -52,7 +52,7 @@ struct PhxPidUse { int pid; uint32_t conns; uint64_t bytes; };
 static constexpr uint32_t kPidSlots = 128;
 static PhxPidUse gPidUse[kPidSlots];
 static IOLock *gPidLock;
-static volatile SInt32 gPidRefused, gPidSlotsFull, gCtxPerPidRefused;
+static volatile SInt32 gPidRefused, gPidSlotsFull, gCtxPerPidRefused, gPtPidRefused;   // gPtPidRefused: K-07 table chunks
 static uint64_t phxPidCap() { return max_mem / 2 - max_mem / 8; }
 static int phxPidAttach(int pid) {   // the slot of pid (a new one if it has none), -1 when the table is full
     if (!gPidLock)

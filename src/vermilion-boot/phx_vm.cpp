@@ -49,11 +49,29 @@ PhxVmEnv PhxBringup::vmEnv(uint32_t handle) {
 }
 
 // The physical address of table i, allocating (zeroed, flushed) the chunk it lives in; 0 when that fails.
+// K-07: the page-table chunks the busy contexts of process pid hold (chunks are taken in order, chunk[] is dense).
+uint32_t PhxBringup::ptPidChunks(int pid) const {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < kMaxCtx; i++) {
+        if (!vm[i].busy || ctxPid[i] != pid)
+            continue;
+        for (uint32_t k = 0; k < kPtChunks && vm[i].chunk[k]; k++)
+            n++;
+    }
+    return n;
+}
+
 uint64_t PhxBringup::ptTablePhys(VmCtx &c, uint32_t i) {
     const uint32_t k = i / kPtChunkPages;
     if (k >= kPtChunks)
         return 0;
     if (!c.chunk[k]) {
+        // K-07: a busy context's further chunks count against its process; chunk 0 (the root) is bounded by kCtxPerPid
+        const size_t ci = static_cast<size_t>(&c - vm);
+        if (k && ci < kMaxCtx && c.busy && ptPidChunks(ctxPid[ci]) >= kPtChunksPerPid) {
+            OSIncrementAtomic(&gPtPidRefused);
+            return 0;   // as a full pool: the map fails (EvPoolFull), nothing is written
+        }
         // navi31: chunks come from the VRAM pool, written through BAR0 (the HDP is flushed before TLB invalidation)
         const uint64_t off = PHX_VRAM_PT_OFF + static_cast<uint64_t>(ptPoolNext) * kPtChunkBytes;
         if (!fbAper || off + kPtChunkBytes > PHX_VRAM_PT_OFF + PHX_VRAM_PT_SIZE || off + kPtChunkBytes > fbAperLen)

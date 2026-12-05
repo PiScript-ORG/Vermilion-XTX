@@ -44,9 +44,9 @@ The full report, with the ones still open, is kept in the project's private deve
 | K-12 | a freed buffer's pages were released while the app's later GPU work could still reach them | the pages go only once that later work has finished, as Linux does |
 | K-13 | with VCN on, a video job slower than 200 ms counted as finished, so its buffers could be freed under it | its buffers, page tables and VMID wait for the job; only fence waits stop waiting (a stuck VCN takes no new work), and graphics never waits for VCN |
 | K-18 | the live EDID was read from the line the reference board wires to each connector; on a board wired differently macOS gets a 1080p fallback EDID for your monitor | in part: the line now comes from the board's connector table, so only that table needs another board's values; filling it from the card's VBIOS is not done (no tested way to read the VBIOS in the kext yet). Check: `ioreg -l \| grep phx-edid-live` should read `Yes` |
-| K-07 | one app could take all 96 GPU contexts, leaving none for others (a restarted WindowServer included) | at most 16 per app |
+| K-07 | one app could take all 96 GPU contexts, or the whole page-table pool, leaving none for others (a restarted WindowServer included) | at most 16 contexts and half the page-table pool per app; past that its new mappings fail, not the others' |
 | K-15, K-16, K-17, K-19 | low ones: an interrupt-ring stat read racing the ring being freed, unloading the kext leaving sysctls and a timer pointing at freed code, a lock made lazily without a lock, stat sysctls showing physical addresses to any user | fixed; the stats are root only |
-| K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed (K-07 only in part) |
+| K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed |
 
 ### Boot-path bugs found by the second audit
 
