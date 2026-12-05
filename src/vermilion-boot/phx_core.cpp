@@ -38,6 +38,10 @@ bool PhxBringup::start(IOService *provider) {
     doorbellMap = pci->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress2);
     smuLock = IOLockAlloc();
     gpuLock = IOLockAlloc();
+    // K-17: once, here; scanAcquire used to create them on first use under each caller's own client lock, so two first
+    // callers could make two locks and guard `scan` with different ones
+    scanLock = IOLockAlloc();
+    scanWatch = thread_call_allocate(scanWatchFire, this);
     if (!gWaitSleepLock) gWaitSleepLock = IOLockAlloc();
     if (!gPidLock) gPidLock = IOLockAlloc();   // K-06: per-process wired bytes
     uint32_t dbg = 0;

@@ -35,7 +35,7 @@ PAR=1 bash relight_mut.sh      # any runner / suite: PAR = how many at once (def
 bash b15diff.sh OLD NEW [VAR=v] # decision diff of two b15_boot.sh versions over every b15test.sh scenario (logs, calls, writes, stub call counters)
 bash phxctl_serve_test.sh      # host test of `phxctl serve` (the read server; no kext needed: register items answer empty, sysctl items real) (9/9)
 bash faultdef_test.sh          # FD-0: debug.phxfaultdef (kext b126, PhxFaultDef.h) write order, CNTL 0x2 -> 0x1FFE, refusals, teardown, never MMHUB; glue source checks; 8 header mutations CAUGHT
-bash kaudit_low_test.sh        # XTX fork: source checks of the low kernel-audit fixes (K-15: the IH ring read only under gIhSpin; K-19: the stat sysctls with physical addresses root only)
+bash kaudit_low_test.sh        # XTX fork: source checks of the low kernel-audit fixes (K-15: the IH ring read only under gIhSpin; K-17: the scanout lock made in start(); K-19: the stat sysctls with physical addresses root only)
 bash pidcap_test.sh            # XTX fork, audit K-06 / K-07: the per-process wired-memory table (extracted) against a model, its glue (charged before every BO allocation, uncharged on every release), at most 16 contexts per process; 7 mutations CAUGHT
 bash vmflush_test.sh           # XTX fork, audit K-11: vmBind / vmFlushUser (extracted) against flaky TLB acks: no submission on a VMID with an unacknowledged invalidation; 5 mutations CAUGHT; K-08: the submit waits sleep without gpuLock (source checks)
 bash fd3_shader_test.sh      # FD-3: submit_test fd3 / fd3ok gfx11 shader + IB (tools/phxctl/fd3_shader.h): LLVM golden encodings, independent disassembly, PM4 walk, submit_test wiring (+ fd3 rec, b127); 12 header mutations CAUGHT

@@ -26,7 +26,7 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `bootrate_mut.sh` | 52/56: the same 4 `p0pf` misses as upstream (they need a register dump of the target) |
 | `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |
 | `SUITE=faultdef_test.sh hostsuite.sh` | 18/18, before and after the kernel audit fixes |
-| `bash tests/mock/kaudit_low_test.sh` | 7/7: source checks of the low kernel fixes (K-15, K-19) |
+| `bash tests/mock/kaudit_low_test.sh` | 9/9: source checks of the low kernel fixes (K-15, K-17, K-19) |
 | `SUITE=pidcap_test.sh hostsuite.sh` | 19/19: K-06 / K-07 per-process caps (the table extracted + model, source checks, 7 mutations) |
 | `SUITE=vmflush_test.sh hostsuite.sh` | 19/19: K-11, no submission on a VMID with an unacknowledged TLB invalidation (model + 5 mutations); K-08, no busy-wait under `gpuLock` (source checks) |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |

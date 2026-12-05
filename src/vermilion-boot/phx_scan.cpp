@@ -152,9 +152,7 @@ void PhxBringup::scanQuery(phxn_scan_query *q) {
 IOReturn PhxBringup::scanAcquire(const void *who, uint64_t out[2]) {
     if (!mmio || !fbAper || !gScanOn)
         return kIOReturnUnsupported;
-    if (!scanLock) scanLock = IOLockAlloc();
-    if (!scanWatch) scanWatch = thread_call_allocate(scanWatchFire, this);
-    if (!scanLock || !scanWatch)
+    if (!scanLock || !scanWatch)   // allocated in start() (K-17)
         return kIOReturnNoMemory;
     phxn_scan_query q;
     scanQuery(&q);
