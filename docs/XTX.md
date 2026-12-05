@@ -43,6 +43,7 @@ The full report, with the ones still open, is kept in the project's private deve
 | K-11 | a TLB invalidation the GPU never acknowledged was ignored, so a submission could run on stale translations to memory already freed | a VMID whose invalidation was not acknowledged runs nothing until a retry is acknowledged; the submission is refused meanwhile |
 | K-12 | a freed buffer's pages were released while the app's later GPU work could still reach them | the pages go only once that later work has finished, as Linux does |
 | K-07 | one app could take all 96 GPU contexts, leaving none for others (a restarted WindowServer included) | at most 16 per app |
+| K-15, K-16, K-17, K-19 | low ones: an interrupt-ring stat read racing the ring being freed, unloading the kext leaving sysctls and a timer pointing at freed code, a lock made lazily without a lock, stat sysctls showing physical addresses to any user | fixed; the stats are root only |
 | K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed (K-07 only in part) |
 
 ### Boot-path bugs found by the second audit

@@ -85,6 +85,20 @@ bool PhxBringup::start(IOService *provider) {
 void PhxBringup::stop(IOService *provider) {
     phxHotplugStop();   // b102: the hot-plug poll first (it reads MMIO and calls PhxAccel)
     phxDpWatchStop();   // b120: the DP stream watcher (it reads MMIO)
+    // K-16: the scanout watchdog. The console back first (scan.acquired false), so it does not arm itself again; then
+    // cancelled until it is neither pending nor running (one already past its check may still re-arm once), and freed
+    if (scanLock) {
+        IOLockLock(scanLock);
+        if (scan.acquired)
+            scanRestoreLocked();
+        IOLockUnlock(scanLock);
+    }
+    if (scanWatch) {
+        while (thread_call_cancel_wait(scanWatch) || thread_call_isactive(scanWatch))
+            IOSleep(1);
+        if (thread_call_free(scanWatch))
+            scanWatch = nullptr;
+    }
     if (gIhOn)
         ihDisable();
     if (gIrqSrc) {
@@ -143,9 +157,18 @@ void PhxBringup::stop(IOService *provider) {
         sysctl_unregister_oid(&sysctl__debug_phxdpstream); sysctl_unregister_oid(&sysctl__debug_phxdpstream_stat);   // b117
         sysctl_unregister_oid(&sysctl__debug_phxdpwatch); sysctl_unregister_oid(&sysctl__debug_phxdpwatch_stat); sysctl_unregister_oid(&sysctl__debug_phxdpwatch_snap);   // b120, b122
         sysctl_unregister_oid(&sysctl__debug_phxhotplug); sysctl_unregister_oid(&sysctl__debug_phxhotplug_stat);
-        gPhx = nullptr;
+        // K-16: registered in newUserClient, never unregistered before
+        sysctl_unregister_oid(&sysctl__debug_phxbos_flush_host); sysctl_unregister_oid(&sysctl__debug_phxmtype);
+        sysctl_unregister_oid(&sysctl__debug_phxshot); sysctl_unregister_oid(&sysctl__debug_phxscan);
+        sysctl_unregister_oid(&sysctl__debug_phxedid); sysctl_unregister_oid(&sysctl__debug_phxedid_src);
+        sysctl_unregister_oid(&sysctl__debug_phxedid_auto); sysctl_unregister_oid(&sysctl__debug_phxedid_auto_src);
+        sysctl_unregister_oid(&sysctl__debug_phxedid_other_src); sysctl_unregister_oid(&sysctl__debug_phxedid_other_info);
+#ifdef PHX_VKBD
+        sysctl_unregister_oid(&sysctl__debug_phxkey);
+#endif
         gSysctlUp = 0;
     }
+    gPhx = nullptr;   // K-16: whether or not the sysctls were ever registered (start sets it)
     clearRing();
     if (fbAper) {
         fbAper->release();
