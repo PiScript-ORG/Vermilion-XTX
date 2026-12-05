@@ -158,7 +158,8 @@ uint32_t PhxBringup::vmidAlloc() {
 }
 
 // Points a hardware VMID at the context's tables for a submission (gpuLock held): the one it already has, a free one,
-// or the least recently used one whose submissions the GPU has all finished (waits for one, bounded ~2 s). 0 on timeout.
+// or the least recently used one whose submissions the GPU has all finished. 0 when there is none right now (or its
+// invalidation is not acknowledged, K-11): it does not wait. K-08: the submit loops wait, without gpuLock, and retry.
 uint32_t PhxBringup::vmBind(uint32_t handle) {
     VmCtx &c = vm[handle - 1];
     const uint64_t now = ++hwTick;
@@ -171,7 +172,7 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
         return c.hw;
     }
     int pick = -1;
-    for (int spin = 0; pick < 0; spin++) {
+    {
         const uint64_t done = gpuRetired();
         uint64_t oldest = ~0ull;
         for (uint32_t i = 0; i < kNumUserVmids; i++) {
@@ -184,11 +185,8 @@ uint32_t PhxBringup::vmBind(uint32_t handle) {
                 pick = static_cast<int>(i);
             }
         }
-        if (pick >= 0)
-            break;
-        if (spin > 40000)
+        if (pick < 0)
             return 0;
-        IODelay(50);
     }
     HwVmid &h = hwv[pick];
     if (h.ctx)

@@ -39,6 +39,7 @@ The full report, with the ones still open, is kept in the project's private deve
 | K-04 | a race could report GPU work as finished while it was still running, so its memory was freed under it | the check can no longer run ahead of the GPU (a randomized test of the race went from 1386 bad answers in 2 million to 0) |
 | K-05 | with GPU present on, WindowServer's scanout buffers could be stretched over the GPU's own page tables | each scanout buffer stays inside its 8 MiB slot |
 | K-06 | no limit on the RAM all GPU apps together could wire | at most half of your RAM; past that an allocation fails instead of the machine hanging |
+| K-08 | an app that kept the GPU queue or all eight VMIDs busy made the next submission spin for 2 s holding the GPU lock, freezing every other GPU client (WindowServer included) | the wait sleeps with the lock released, so other apps keep working; the waiting submission still gives up after 2 s |
 | K-11 | a TLB invalidation the GPU never acknowledged was ignored, so a submission could run on stale translations to memory already freed | a VMID whose invalidation was not acknowledged runs nothing until a retry is acknowledged; the submission is refused meanwhile |
 | K-12 | a freed buffer's pages were released while the app's later GPU work could still reach them | the pages go only once that later work has finished, as Linux does |
 | K-07, K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed (K-07 only in part) |
