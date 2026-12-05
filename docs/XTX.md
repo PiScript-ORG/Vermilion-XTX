@@ -81,7 +81,7 @@ All of this ran on Linux. No Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 214/214 (166 upstream + 3 new `unsafe_*` + 20 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext; + 25 `acl_*`: ACLs, audit F11) |
+  | `run.sh` | 216/216 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 62/62 |
   | `dettest.sh` | 11/11 |

@@ -16,7 +16,7 @@
 # Holding the lock blocks pipe-0 flips: phxfb gives a flip up after 3 frames and turns flipping off for head 0
 # (phxfb.cpp flipWaitLocked). If debug.phxfb_flip was 1 before and is 0 after, this script sets it back to 1 and says so.
 # A guard subshell unlocks OTG0 if the script dies inside the lock (after $PHXP0_GUARD_S s, default 2; it leaves
-# /tmp/p0prefetch.lock.fired). Manual emergency unlock: sudo ~/gpu/phxctl.bin wreg 0x504A 0
+# p0prefetch.lock.fired next to the save file, in $G). Manual emergency unlock: sudo ~/gpu/phxctl.bin wreg 0x504A 0
 # Precondition (refuses otherwise, nothing written): OTG0 lit at the Linux-captured 1080p60 timing and OTG1 at 1080p144
 # (the pair of the Linux capture), stutter forced off
 # (0x39BC 0x1002), HUBP0 not blanked and HUBP_VREADY_AT_OR_AFTER_VSYNC 0, the rate group at hubp_dlg.sh linux60
@@ -39,7 +39,7 @@ G=${PHXP0_G:-${PHX_ROOT:-$HOME/gpu}}; P=${PHXP0_PHXCTL:-$G/phxctl.bin}; SAVE=${P
 if [ -n "${PHXP0_SUDO+x}" ]; then SU=$PHXP0_SUDO; elif [ "$(id -u)" = 0 ]; then SU=; else SU="sudo -n"; fi
 SW=${PHXP0_SWSTAT:-sysctl -n debug.phxpipe2_switch_stat}
 FLIPGET=${PHXP0_FLIPGET:-sysctl -n debug.phxfb_flip}; FLIPON=${PHXP0_FLIPON:-sysctl -w debug.phxfb_flip=1}
-GUARD=${PHXP0_GUARD_S:-2}; LK=${PHXP0_LOCKFILE:-/tmp/p0prefetch.lock}; PAIR165=${PHXP0_PAIR165:-0}; SOLO=${PHXP0_SOLO:-0}
+GUARD=${PHXP0_GUARD_S:-2}; LK=${PHXP0_LOCKFILE:-$G/p0prefetch.lock}; PAIR165=${PHXP0_PAIR165:-0}; SOLO=${PHXP0_SOLO:-0}
 # abs | name | GOP value (a macOS register capture, 10-31) | Linux value (the Linux capture), write order
 GRP='0x5046|OTG0_OTG_VSTARTUP_PARAM (VSTARTUP_START, lines: 13 -> 44 = V_TOTAL - V_ACTIVE - 1)|0x0000000D|0x0000002C
 0x5047|OTG0_OTG_VUPDATE_PARAM (WIDTH 320 -> 106 px, OFFSET 550 = H_TOTAL/4)|0x01400226|0x006A0226

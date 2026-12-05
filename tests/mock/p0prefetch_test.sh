@@ -117,4 +117,9 @@ check '[ $RC = 0 ] && [ ! -e $W/calls ]'
 mk guard_unlocks; ( export SIM_DIE_AT=4 PHXP0_G=$G PHXP0_SUDO="" PHXP0_SWSTAT=$W/swstat PHXP0_FLIPGET=$W/flipget PHXP0_FLIPON=$W/flipon \
   PHXP0_GUARD_S=0.5 PHXP0_LOCKFILE=$W/lock; sh "$S" linux > "$W/out" 2>&1 & echo $! > "$W/pid"; wait ) 2> /dev/null; sleep 1.5; RC=x
 check '[ "$(st 0x0504A)" = 0x00000000 ] && [ "$(tail -1 $R/writes)" = "0x0504A 0x00000000" ] && [ -e $W/lock.fired ] && [ ! -e $W/lock ]'
+# audit fix (F11 review): without PHXP0_LOCKFILE the lock is in $G (root-owned on an install), not at a fixed /tmp name
+# a user could plant as a link for root to truncate
+mk guard_default_lock; ( export SIM_DIE_AT=4 PHXP0_G=$G PHXP0_SUDO="" PHXP0_SWSTAT=$W/swstat PHXP0_FLIPGET=$W/flipget PHXP0_FLIPON=$W/flipon \
+  PHXP0_GUARD_S=0.5; unset PHXP0_LOCKFILE; sh "$S" linux > "$W/out" 2>&1 & echo $! > "$W/pid"; wait ) 2> /dev/null; sleep 1.5; RC=x
+check '[ "$(st 0x0504A)" = 0x00000000 ] && [ -e $G/p0prefetch.lock.fired ] && [ ! -e $G/p0prefetch.lock ]'
 echo "RESULT: $PASSN passed, $FAILN failed"; [ $FAILN = 0 ]

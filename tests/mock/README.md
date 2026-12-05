@@ -24,7 +24,7 @@ machine (`P0PF_DUMP=<file>`) and is skipped without one.
 ```
 ./run.sh                       # every scenario (must be all green before deploying the daemon; 11-03: wsp_* / silent_* / late_* added)
 bash bootflags_mut.sh          # 16 mutations of hotplug_boot / gamma_boot, each must be CAUGHT by run.sh (11-01)
-bash wsprefs_mut.sh            # 17 mutations of the offer-gate handling, the v4 leftover restore, dispovr and the silent-crash watches (11-03, v7)
+bash wsprefs_mut.sh            # 19 mutations of the offer-gate handling, the v4 leftover restore, dispovr and the silent-crash watches (11-03, v7; 2 XTX fork: private temp dirs)
 bash bootrate_mut.sh           # mutations of the boot-rate (aocboot / aocboot1) path in the daemon, b15_boot.sh and p0prefetch.sh (11-03 v8: +19 p0solo)
 bash p0prefetch_test.sh        # p0prefetch.sh incl. PHXP0_SOLO (27/27)
 bash relight_mut.sh            # 50 mutations of b15_boot.sh's Acer relight (watch2 rl_*), each must be CAUGHT by the rl_* scenarios it names (11-04; RLALL=1: all rl_*)
