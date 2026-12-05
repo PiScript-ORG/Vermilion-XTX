@@ -399,17 +399,25 @@ inline int readEdid(const Io &io, unsigned source, uint8_t out[256], unsigned *l
 
 // M7 / M6: the EDID source of the connector the GOP lit on pipe 0 (OTG0). The enabled DIG back end (DIGn_DIG_BE_EN_CNTL
 // bit 0) whose front end takes OTG0 (DIGn_DIG_FE_CNTL DIG_SOURCE_SELECT 2:0 = 0) names the connector: DIG_BE_CNTL
-// DIG_HPD_SELECT (30:28) = HPD n, DIG_MODE (18:16): 0 = DP -> AUX engine n (0x20 + n), 3 = HDMI -> DDC1 (0x10, the only
-// HDMI connector of this board: vbios object table). Seen 10-29: Acer alone = DIG3 BE_CNTL 0x00030800 (HPD0, HDMI);
-// with the AOC on DP the GOP drove OTG0 from DIG1 0x20000200 (HPD2, DP). Returns -1 when nothing matches (caller keeps
-// its default source). DIG register stride 0x100 from DIG0 (0x554B FE_CNTL, 0x5571 BE_CNTL, 0x5572 BE_EN_CNTL).
+// DIG_HPD_SELECT (30:28) = HPD n, DIG_MODE (18:16): 0 = DP, 3 = HDMI. K-18: the line is the one of the board table's
+// connector of that kind on HPD n (boardConnectors, one place to fill from another board's VBIOS); only a pin the table
+// does not list falls back to the reference board's rule, DP -> AUX engine n (0x20 + n), HDMI -> DDC1 (0x10). Seen
+// 10-29: Acer alone = DIG3 BE_CNTL 0x00030800 (HPD0, HDMI); with the AOC on DP the GOP drove OTG0 from DIG1 0x20000200
+// (HPD2, DP). Returns -1 when nothing matches (caller keeps its default source). DIG register stride 0x100 from DIG0
+// (0x554B FE_CNTL, 0x5571 BE_CNTL, 0x5572 BE_EN_CNTL).
 constexpr uint32_t kDig0FeCntl = 0x554B, kDig0BeCntl = 0x5571, kDig0BeEnCntl = 0x5572, kDigStride = 0x100;
 inline int scanoutSource(const Io &io) {
+    unsigned nt = 0;
+    const Connector *t = boardConnectors(&nt);
     for (unsigned d = 0; d < 5; d++) {
         if (!(rd(io, kDig0BeEnCntl + kDigStride * d) & 1u)) continue;
         if (rd(io, kDig0FeCntl + kDigStride * d) & 7u) continue;            // fed by another OTG
         const uint32_t be = rd(io, kDig0BeCntl + kDigStride * d);
         const unsigned hpd = (be >> 28) & 7u, mode = (be >> 16) & 7u;
+        if (mode != 0 && mode != 3) continue;
+        const uint8_t kind = mode == 0 ? kConnDp : kConnHdmi;
+        for (unsigned i = 0; t && i < nt; i++)
+            if (t[i].hpd == hpd && t[i].type == kind) return static_cast<int>(connSource(t[i]));
         if (mode == 0 && hpd < 5) return static_cast<int>(0x20 + hpd);
         if (mode == 3) return 0x10;
     }
