@@ -1,0 +1,19 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# kaudit_low_test.sh (audit K-15 and the other low kernel findings): source checks of the fixes, in order where
+# order matters, each failing on the code before its fix. NO hardware, no compiler.
+#   bash tests/mock/kaudit_low_test.sh
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd); SRC=${KLOW_SRC:-$HERE/../../src/vermilion-boot}; PASSN=0; FAILN=0
+ok() { if eval "$2"; then PASSN=$((PASSN + 1)); echo "PASS  $1"; else FAILN=$((FAILN + 1)); echo "FAIL  $1 ($2)"; fi; }
+body() { awk -v f="$1" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$2"; }
+# order <text> <fixed string>...: each found, on a later line than the one before
+order() { local f=$1 n=0 l; shift; for p in "$@"; do l=$(printf '%s\n' "$f" | awk -v p="$p" -v n=$n 'NR > n && index($0, p) {print NR; exit}'); [ -n "$l" ] || return 1; n=$l; done; }
+IH=$SRC/phx_ih_irq.cpp
+# K-15: ihStat reads the ring only under gIhSpin, after checking it is there; ihDisable clears it under the lock first
+ST=$(body "int PhxBringup::ihStat(" "$IH"); DI=$(body "void PhxBringup::ihDisable(" "$IH")
+ok k15_stat_locked 'order "$ST" "IOSimpleLockLockDisableInterrupt(gIhSpin);" "if (gIhOn && gIhRing) {" "ihDrain();" "gIhRing + kIhRingBytes" "IOSimpleLockUnlockEnableInterrupt(gIhSpin, is);"'
+ok k15_stat_no_ring_outside '[ "$(printf "%s\n" "$ST" | grep -v "^ *//" | grep -c "gIhRing")" = 2 ] && ! printf "%s\n" "$ST" | grep -q "const uint8_t \*ring = gIhRing"'
+ok k15_disable_locked 'order "$DI" "IOSimpleLockLockDisableInterrupt(gIhSpin);" "gIhRing = nullptr;" "IOSimpleLockUnlockEnableInterrupt(gIhSpin, is);" "OSSafeReleaseNULL(gIhBuf)"'
+ok k15_selftest '! order "$DI" "OSSafeReleaseNULL(gIhBuf)" "gIhRing = nullptr;"'
+echo "RESULT: $PASSN passed, $FAILN failed"; [ $FAILN = 0 ]
