@@ -73,7 +73,9 @@ if [ -n "${XTX_DMESG:-}" ]; then cat "$XTX_DMESG"; else dmesg 2>/dev/null || jou
   grep -aiE "$klog" >"$OUT/kernel.log"
 
 for bdf in $devs; do
-  P=$SYS/bus/pci/devices/$bdf; D=$bdf
+  # the folder name has no ":" (0000-03-00.0): NTFS and exFAT refuse one, and the archive must unpack on Windows
+  P=$SYS/bus/pci/devices/$bdf; D=${bdf//:/-}
+  mkdir -p "$OUT/$D/pci" || { echo "xtx-linux-diag: cannot create $OUT/$D: nothing collected (try another folder, e.g. your home)" >&2; exit 1; }
   cpl "$P" "$D/pci" $SYSFS_PCI
   # resource: one "start end flags" line per BAR; the size is end - start + 1
   # (bash arithmetic, not awk: mawk, the default awk of Debian/Ubuntu live images, has no strtonum)
@@ -114,7 +116,7 @@ done
 {
   echo "== Vermilion-XTX: what Linux amdgpu saw ($(date -u '+%F %T') UTC) =="
   for bdf in $devs; do
-    D=$OUT/$bdf
+    D=$OUT/${bdf//:/-}
     echo; echo "-- $bdf: device $(cat "$D/pci/device" 2>/dev/null) revision $(cat "$D/pci/revision" 2>/dev/null)" \
          "(RX 7900 XTX = 0x744c rev 0xc8; XT = rev 0xcc), subsystem $(cat "$D/pci/subsystem_vendor" 2>/dev/null):$(cat "$D/pci/subsystem_device" 2>/dev/null)"
     echo "   VBIOS $(cat "$D/sysfs/vbios_version" 2>/dev/null); VRAM $(cat "$D/sysfs/mem_info_vram_total" 2>/dev/null) B, CPU-visible $(cat "$D/sysfs/mem_info_vis_vram_total" 2>/dev/null) B"

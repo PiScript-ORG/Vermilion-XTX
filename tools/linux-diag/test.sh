@@ -54,7 +54,7 @@ printf '%s\n' "[    0.512] efifb: mode is 1600x900x32, linelength=6400, pages=1"
 before=$(cd "$S" && find . -type f -o -type p | sort | while read -r f; do [ -p "$f" ] && echo "$f fifo" || echo "$f $(md5sum <"$f")"; done)
 
 out=$(XTX_SYS=$S XTX_DMESG=$T/dmesg XTX_NO_LSPCI=1 timeout 30 bash "$HERE/xtx-linux-diag.sh" "$T/out" 2>&1); rc=$?
-O=$T/out/0000:03:00.0
+O=$T/out/0000-03-00.0
 ok finishes "[ $rc = 0 ]"   # 124 = a FIFO was opened
 ok tarball "[ -s '$T/out.tar.gz' ] && tar -tzf '$T/out.tar.gz' | grep -q 'out/summary.txt'"
 ok revision "grep -q 'device 0x744c revision 0xc8 ' '$T/out/summary.txt'"
@@ -71,7 +71,14 @@ ok debugfs "[ -s '$O/debugfs/amdgpu_vbios' ] && grep -q crtc-0 '$O/debugfs/state
 ok not_other_debugfs "! grep -rq 'not this one' '$T/out'"
 ok no_danger "! grep -rqa DANGER-READ '$T/out' && ! tar -xzOf '$T/out.tar.gz' | grep -qa DANGER-READ"
 ok hwmon "grep -q 'temp1_input 41000' '$O/sysfs/hwmon-hwmon3.txt'"
-ok skips "[ ! -e '$T/out/0000:03:00.1' ] && [ ! -e '$T/out/0000:00:02.0' ]"
+ok skips "[ ! -e '$T/out/0000-03-00.1' ] && [ ! -e '$T/out/0000-00-02.0' ]"
+# NTFS / exFAT refuse these characters in a name
+ok windows_names "[ -d '$O' ] && ! tar -tzf '$T/out.tar.gz' | grep -q '[<>:\"|?*\\\\]'"
+# the device's folder cannot be created: it stops with one message, and leaves no archive that looks complete
+mkdir -p "$T/out3"; : >"$T/out3/0000-03-00.0"
+# shellcheck disable=SC2034
+out3=$(XTX_SYS=$S XTX_DMESG=$T/dmesg XTX_NO_LSPCI=1 timeout 30 bash "$HERE/xtx-linux-diag.sh" "$T/out3" 2>&1); rc3=$?
+ok cannot_create "[ $rc3 = 1 ] && echo \"\$out3\" | grep -q 'nothing collected' && [ ! -e '$T/out3.tar.gz' ]"
 ok kernel_log_filter "! grep -q 'usb 1-1' '$T/out/kernel.log' && ! grep -q '00:1f.3' '$T/out/kernel.log' && ! grep -q '03:00.1' '$T/out/kernel.log'"
 ok kernel_log_bar "grep -q 'pci 0000:03:00.0: BAR 0' '$T/out/kernel.log'"
 # shellcheck disable=SC2034

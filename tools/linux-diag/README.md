@@ -26,7 +26,8 @@ are read (`amdgpu_gpu_recover` resets the GPU, `amdgpu_test_ib` runs a test, `am
 script reads only the files on its fixed lists, never a whole directory. The one change it can make: if debugfs is not
 mounted at `/sys/kernel/debug`, it mounts it there, as most distributions already do.
 
-The archive contains, for each AMD display device:
+The archive contains, for each AMD display device (`<pci>` is its PCI address with `-` for `:`, e.g. `0000-03-00.0`, so
+it can be written to and unpacked on a Windows drive):
 
 | Where | What |
 |---|---|
