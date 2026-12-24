@@ -1,0 +1,76 @@
+From 5cb0d38294080e9ca733dfaa225c8cbd43b838a7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:32:51 +0000
+Subject: [PATCH 20/20] radv/darwin: an empty submission with wait semaphores
+ waits for them
+
+A vkQueueSubmit without command buffers but with wait semaphores merges their fences into the queue's syncobj through sync
+files. macOS has none, the shim answers ENOSYS (ac_darwin_sync.c, sync_export_sync_file), and radv_amdgpu_cs_submit_zero
+made VK_ERROR_DEVICE_LOST of that: a legal call cost the program its GPU. It now waits for the semaphores itself; what is
+submitted later comes after them in any case.
+
+The Metal plugin never submits without a command buffer and uses no semaphores; this is for other Vulkan programs. The
+fault was pointed out by RedNavi (Helemen7, commit ea84ecf); the code here is our own.
+
+Compiled for syntax only (radv_amdgpu_cs.c with and without HAVE_AMDGPU_DARWIN), not run.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01TBha8gDVwTSHBGGRWKxRxc
+---
+ src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+index 430ad0a..7c81b6f 100644
+--- a/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
++++ b/src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c
+@@ -1205,6 +1205,26 @@ fail:
+    return result;
+ }
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++/* macOS has no sync files, so the fences of the wait semaphores cannot be merged into the queue's syncobj. The caller
++ * waits for them here instead: what is submitted later comes after them in any case. With no end to the wait, as the
++ * Linux path has none: a semaphore may legally be signalled long after this submission.
++ */
++static VkResult
++radv_amdgpu_cs_wait_zero(struct radv_amdgpu_ctx *ctx, const struct radv_winsys_sem_counts *wait)
++{
++   const unsigned flags = DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL | DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT;
++   int ret = 0;
++
++   if (wait->syncobj_count)
++      ret = ac_drm_cs_syncobj_wait(ctx->ws->dev, wait->syncobj, wait->syncobj_count, INT64_MAX, flags, NULL);
++   if (!ret && wait->timeline_syncobj_count)
++      ret = ac_drm_cs_syncobj_timeline_wait(ctx->ws->dev, wait->syncobj + wait->syncobj_count, wait->points,
++                                            wait->timeline_syncobj_count, INT64_MAX, flags, NULL);
++   return ret ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
++}
++#endif
++
+ static VkResult
+ radv_amdgpu_cs_submit_zero(struct radv_amdgpu_ctx *ctx, enum amd_ip_type ip_type, int queue_idx,
+                            struct radv_winsys_sem_info *sem_info)
+@@ -1216,6 +1236,11 @@ radv_amdgpu_cs_submit_zero(struct radv_amdgpu_ctx *ctx, enum amd_ip_type ip_type
+    if (!queue_syncobj)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++#ifdef HAVE_AMDGPU_DARWIN
++   VkResult waited = radv_amdgpu_cs_wait_zero(ctx, &sem_info->wait);
++   if (waited != VK_SUCCESS)
++      return waited;
++#else
+    if (sem_info->wait.syncobj_count || sem_info->wait.timeline_syncobj_count) {
+       int fd;
+       ret = ac_drm_cs_syncobj_export_sync_file(ctx->ws->dev, queue_syncobj, &fd);
+@@ -1262,6 +1287,7 @@ radv_amdgpu_cs_submit_zero(struct radv_amdgpu_ctx *ctx, enum amd_ip_type ip_type
+ 
+       ctx->queue_syncobj_wait[hw_ip][queue_idx] = true;
+    }
++#endif
+ 
+    for (unsigned i = 0; i < sem_info->signal.syncobj_count; ++i) {
+       uint32_t dst_handle = sem_info->signal.syncobj[i];
+-- 
+2.43.0
+

@@ -15,7 +15,8 @@ Required Notice: Copyright (c) 2026 NullMoth Systems (https://nullmothsystems.co
 
 Source: https://github.com/nullmoth/nvidia-macos-driver (`kexts/`, `plugin/`). `src/vermilion-accel` is NullMoth's kernel
 accelerator (NVRM accelerator, AGDC, framebuffer patterns) as adapted to AMD by nullarc and then by Vermilion;
-`src/metal-plugin` is NullMoth's Metal plugin with changes for this card. The headers in `src/vermilion-accel/accel/iofam`,
+`src/metal-plugin` is NullMoth's Metal plugin with changes for this card. Its handling of a missing completion mark
+(`nvmtl_vk.c`, `NVMTL_WSEQ_LOST`) comes from release 3.0, under the same license. The headers in `src/vermilion-accel/accel/iofam`,
 `accel/re` and `AppleGraphicsDeviceControl_re.h` are NullMoth's interoperability descriptions of Apple class layouts;
 they contain no Apple code. Noncommercial use only. Vermilion is not a NullMoth release: NullMoth's official sources
 are only its own repositories, the 1401 app and nullmothsystems.com.
@@ -107,6 +108,12 @@ MIT License, Copyright (c) 2026 Vermilion contributors ([`LICENSES/MIT.txt`](LIC
 https://github.com/ownback/vermilion-xtx (another fork of Vermilion, at commit `45372b9`). `scripts/build/llvm.sh` and
 `tools/phxctl/air_runtime_install.sh` are its files with small changes, named at the top of each. The check in
 `tools/phxctl/bringup_navi31.sh` that refuses a card whose firmware already runs follows its idea.
+
+The Metal plugin's crash fixes are its work too (by Dumitru Nanu, commits `7d71496`, `fa1fe0d`, `ae253b0`, `27a6ac7`, `6bc2d57`,
+`7f66ab6`, `ac47d18`, `b72a0dc`, `aa9b7fd`, `c97868f`, `c05e8a2`, `66a3a95`): `NVMTLDeadEncoder.m`, `nvmtl_safe_copy.h`,
+`nvmtl_pool_range.h` and changes in the plugin's other files, PolyForm Noncommercial 1.0.0 like the rest of
+`src/metal-plugin`; `tests/plugin/test_{dead_cmdbuf,pool_range,private_pool_gpu,safe_copy,texture_nil_log}` are MIT. The
+"finding" files their comments name are in that repository.
 
 ## LLVM and zstd — built on your machine, not shipped
 

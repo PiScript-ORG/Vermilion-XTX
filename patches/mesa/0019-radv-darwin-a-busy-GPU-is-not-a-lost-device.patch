@@ -1,0 +1,212 @@
+From ed73f4e7bd59a7a0ac377b9552579f08b8d3ab56 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:32:34 +0000
+Subject: [PATCH 19/20] radv/darwin: a busy GPU is not a lost device
+
+When another process keeps the GPU at work, a submission can find no ring space or no free VMID. The kernel waits 2 s and
+then answers BUSY, with nothing queued. The shim passed that on as -EBUSY, radv_amdgpu_cs_submit made VK_ERROR_UNKNOWN of
+it and radv_queue_submit marks the device lost after any failed submission: this process had no GPU any more, and in
+WindowServer that ends the session.
+
+amdgpu never fails a submission for either reason, the scheduler holds the job until there is room (drm_sched,
+amdgpu_vmid_grab_idle). So the shim now makes the same call again, for at most 30 s, and only then reports the error, for
+a GPU that hangs.
+
+acd_kext_test: 12 new checks (they fail without the change); its check of the default service class expected the name from
+before 0017.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01TBha8gDVwTSHBGGRWKxRxc
+---
+ src/amd/common/darwin/ac_darwin_kext.c     | 46 +++++++++++++++++---
+ src/amd/common/darwin/ac_darwin_kext.h     |  4 +-
+ src/amd/common/darwin/test/acd_kext_test.c | 50 +++++++++++++++++++++-
+ 3 files changed, 91 insertions(+), 9 deletions(-)
+
+diff --git a/src/amd/common/darwin/ac_darwin_kext.c b/src/amd/common/darwin/ac_darwin_kext.c
+index 88b7500..b67f7f2 100644
+--- a/src/amd/common/darwin/ac_darwin_kext.c
++++ b/src/amd/common/darwin/ac_darwin_kext.c
+@@ -519,6 +519,44 @@ acd_cs_plan_init(struct acd_cs_plan *plan, uint32_t ctx_id, uint32_t bo_list_han
+    return r;
+ }
+ 
++/*
++ * One Submit call. The kernel answers BUSY when a submission waited 2 s and still found no ring space or no free VMID:
++ * another process keeps the GPU at work. Nothing was queued then, so the same call is made again. amdgpu never fails a
++ * submission for either: the scheduler holds the job until the ring has room and a VMID is idle (drm_sched,
++ * amdgpu_vmid_grab_idle). Passed on, the error became VK_ERROR_DEVICE_LOST and this process had no GPU any more.
++ * The end after ACD_SUBMIT_BUSY_MAX_NS is for a GPU that hangs.
++ */
++static int
++submit_call(struct acd_kext *k, const void *in, size_t in_size, uint64_t *seq)
++{
++   static unsigned said;
++   bool waiting = false;
++   uint64_t since = 0;
++
++   for (;;) {
++      uint64_t sout[1] = {0};
++      uint32_t nout = 1;
++      const int r = kcall(k, ACD_SEL_SUBMIT, NULL, 0, in, in_size, sout, &nout, NULL, NULL);
++      if (r != -EBUSY) {
++         if (!r && nout != 1)
++            return -EIO;
++         *seq = sout[0];
++         return r;
++      }
++      const uint64_t now = acd_kext_now_ns(k);
++      if (!waiting) {
++         waiting = true;
++         since = now;
++         if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 8)
++            fprintf(stderr, "radv-darwin: no room on the GPU for 2 s (another process keeps it busy), waiting on\n");
++      } else if (now - since >= ACD_SUBMIT_BUSY_MAX_NS) {
++         fprintf(stderr, "radv-darwin: still no room on the GPU after %u s, giving up\n",
++                 (unsigned)((now - since) / 1000000000ull));
++         return r;
++      }
++   }
++}
++
+ int
+ acd_kext_submit(struct acd_kext *k, const struct acd_cs_plan *plan, uint64_t *last_seqno)
+ {
+@@ -547,8 +585,6 @@ acd_kext_submit(struct acd_kext *k, const struct acd_cs_plan *plan, uint64_t *la
+       memcpy(buf, &hdr, sizeof(hdr));
+       memcpy(buf + sizeof(hdr), plan->ibs + off, n * sizeof(struct n48n_cs_ib));
+ 
+-      uint64_t sout[1] = {0};
+-      uint32_t nout = 1;
+       if (trace_enabled()) {
+          for (uint32_t i = 0; i < n; i++) {
+             const struct n48n_cs_ib *t = plan->ibs + off + i;
+@@ -558,13 +594,9 @@ acd_kext_submit(struct acd_kext *k, const struct acd_cs_plan *plan, uint64_t *la
+          }
+       }
+       acd_sfence();
+-      int r = kcall(k, ACD_SEL_SUBMIT, NULL, 0, buf, sizeof(hdr) + n * sizeof(struct n48n_cs_ib), sout, &nout,
+-                    NULL, NULL);
++      int r = submit_call(k, buf, sizeof(hdr) + n * sizeof(struct n48n_cs_ib), &seq);
+       if (r)
+          return r;
+-      if (nout != 1)
+-         return -EIO;
+-      seq = sout[0];
+    }
+    *last_seqno = seq;
+    return 0;
+diff --git a/src/amd/common/darwin/ac_darwin_kext.h b/src/amd/common/darwin/ac_darwin_kext.h
+index c5e8e58..59f369d 100644
+--- a/src/amd/common/darwin/ac_darwin_kext.h
++++ b/src/amd/common/darwin/ac_darwin_kext.h
+@@ -73,6 +73,7 @@ enum acd_sel {
+ #define ACD_KR_BUSY             0xe00002d5u /* second ScanoutAcquire */
+ 
+ #define ACD_TIMEOUT_INFINITE    0xffffffffffffffffull /* == AMDGPU_TIMEOUT_INFINITE */
++#define ACD_SUBMIT_BUSY_MAX_NS  30000000000ull /* a Submit answered BUSY is repeated this long */
+ #define ACD_GB_ADDR_CONFIG_GFX1201 0x08200545u
+ #define ACD_GB_ADDR_CONFIG_REG     0x263eu
+ /* SMUIO GOLDEN_TSC upper/lower (Phoenix, SMUIO 13.0.7): the 100 MHz counter the CP stamps; ReadRegs answers it for
+@@ -189,7 +190,8 @@ int acd_cs_plan_init(struct acd_cs_plan *plan, uint32_t ctx_id, uint32_t bo_list
+ void acd_cs_plan_fini(struct acd_cs_plan *plan);
+ 
+ /* Splits into Submits of <= N48N_MAX_IBS IBs (fence on the last only). Returns
+- * the last seqno. */
++ * the last seqno. BUSY (no ring space or VMID for 2 s, nothing queued) is
++ * waited out, for at most ACD_SUBMIT_BUSY_MAX_NS. */
+ int acd_kext_submit(struct acd_kext *k, const struct acd_cs_plan *plan, uint64_t *last_seqno);
+ /* Number of Submit calls a plan of n IBs needs. */
+ uint32_t acd_cs_split_count(uint32_t n_ibs);
+diff --git a/src/amd/common/darwin/test/acd_kext_test.c b/src/amd/common/darwin/test/acd_kext_test.c
+index f779934..1955945 100644
+--- a/src/amd/common/darwin/test/acd_kext_test.c
++++ b/src/amd/common/darwin/test/acd_kext_test.c
+@@ -43,6 +43,9 @@ struct fake {
+    uint64_t last_wait_rel;
+    unsigned wait_calls;
+    int first_refuse;
++   unsigned busy_submits; /* Submit finds no room this many times, 2 s each */
++   unsigned busy_from;    /* ... beginning with this Submit call (0 = the first) */
++   unsigned submits;
+ };
+ 
+ static int
+@@ -67,6 +70,11 @@ fake_call(void *ctx, uint32_t sel, const uint64_t *sin, uint32_t nsin, const voi
+       return f->next_kr;
+    switch (sel) {
+    case ACD_SEL_SUBMIT:
++      if (f->submits++ >= f->busy_from && f->busy_submits) {
++         f->busy_submits--;
++         f->now += 2000000000ull;
++         return (int)ACD_KR_BUSY;
++      }
+       sout[0] = ++f->seq;
+       *nsout = 1;
+       break;
+@@ -283,6 +291,45 @@ test_split(void)
+    acd_kext_destroy(k);
+ }
+ 
++/* A GPU kept busy by another process: the submission waits, as on Linux, and the device is not lost. */
++static void
++test_submit_busy(void)
++{
++   static struct cs_build b;
++   struct fake f;
++   struct acd_kext *k = mk(&f);
++   struct acd_cs_plan p;
++   uint64_t seq = 0;
++
++   memset(&b, 0, sizeof(b));
++   add_ibs(&b, 70); /* 64 + 6 */
++   CHECK(acd_cs_plan_init(&p, 6, 0, b.n, b.ptr) == 0);
++
++   /* 8 s without room, then both parts go out, each once and unchanged */
++   f.busy_submits = 4;
++   CHECK(acd_kext_submit(k, &p, &seq) == 0 && f.ncalls == 6 && f.seq == 2 && seq == 2);
++   CHECK(!memcmp(f.calls[0].stin, f.calls[4].stin, f.calls[4].stinsz) && f.calls[0].stinsz == f.calls[4].stinsz);
++   CHECK(f.calls[4].stinsz == 32 + 32 * 64 && f.calls[5].stinsz == 32 + 32 * 6);
++
++   /* no room for the second part: only that one is repeated */
++   f.ncalls = 0; f.submits = 0; f.busy_from = 1; f.busy_submits = 2; f.seq = 0;
++   CHECK(acd_kext_submit(k, &p, &seq) == 0 && f.ncalls == 4 && f.seq == 2 && seq == 2);
++   CHECK(f.calls[0].stinsz == 32 + 32 * 64);
++   for (unsigned i = 1; i < 4; i++)
++      CHECK(f.calls[i].stinsz == 32 + 32 * 6);
++
++   /* a GPU that hangs: given up after 30 s, not before */
++   f.ncalls = 0; f.submits = 0; f.busy_from = 0; f.busy_submits = 1000; f.now = 0; seq = 77;
++   CHECK(acd_kext_submit(k, &p, &seq) == -EBUSY && seq == 77);
++   CHECK(f.now == 2000000000ull + ACD_SUBMIT_BUSY_MAX_NS && f.ncalls == 16);
++
++   /* any other error ends it at once, during a wait as well */
++   f.busy_submits = 0; f.ncalls = 0; f.next_kr = (int)ACD_KR_ABORTED;
++   CHECK(acd_kext_submit(k, &p, &seq) == -ECANCELED && f.ncalls == 1);
++   acd_cs_plan_fini(&p);
++   acd_kext_destroy(k);
++}
++
+ static void
+ test_wait(void)
+ {
+@@ -441,7 +488,7 @@ test_import_host(void)
+ static void
+ test_service_class(void)
+ {
+-   CHECK(strcmp(acd_kext_service_class(), "Navi48Bringup") == 0); /* the default is unchanged */
++   CHECK(strcmp(acd_kext_service_class(), ACD_SERVICE_PHOENIX) == 0); /* the default */
+    CHECK(acd_kext_set_service_class("Navi48Accelerator") == 0);
+    CHECK(strcmp(acd_kext_service_class(), "Navi48Accelerator") == 0);
+    CHECK(acd_kext_set_service_class("Navi48Bringup") == 0);
+@@ -471,6 +518,7 @@ main(void)
+    test_timeouts();
+    test_chunks();
+    test_split();
++   test_submit_busy();
+    test_wait();
+    test_misc();
+    test_import_host();
+-- 
+2.43.0
+
