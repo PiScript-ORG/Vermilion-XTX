@@ -8,8 +8,8 @@ an RX 7900 XT with its two 1080p monitors. This fork does two things:
 2. **It prepares it for the RX 7900 XTX.** The XTX is the same Navi 31 chip as the XT with nothing disabled.
 
 **Only the first half has run on real hardware.** On 24 December 2026, one RX 7900 XTX got through GPU start-up, a compute
-queue and a graphics queue ([results](VALIDATION.md#first-hardware-test)). The accelerated desktop, Metal and power saving
-have not been tested on hardware. Everything below was also checked as far as that goes without a GPU: compiling, the
+queue and a graphics queue ([results](VALIDATION.md#first-hardware-test)). The accelerated desktop, Metal, power saving and
+the temperature guard have not been tested on hardware. Everything below was also checked as far as that goes without a GPU: compiling, the
 upstream test suites, and new tests. None of this proves the stack runs on your machine. Read
 [What is still unknown](#what-is-still-unknown) before you start.
 
@@ -49,23 +49,41 @@ wiring all of your RAM until the machine hangs. All 19 findings are in the table
 | K-15, K-16, K-17, K-19 | low ones: an interrupt-ring stat read racing the ring being freed, unloading the kext leaving sysctls and a timer pointing at freed code, a lock made lazily without a lock, stat sysctls showing physical addresses to any user | fixed; the stats are root only |
 | K-09, K-10, K-14 | smaller ones: running out of GPU contexts, a WindowServer check by name only, two out-of-bounds reads/writes in debug paths | fixed |
 
+### What keeps the card safe
+
+No driver can promise that a card never breaks, and this one is young. These are the ways a driver could hurt a card, and
+what this fork puts in front of each:
+
+| Way | In front of it |
+|---|---|
+| Writing to the card's BIOS chip, the usual way to brick a card | Nothing here ever does. The boot kext refuses it from its debug interface too, which can reach 26,645 of the chip's first 262,144 registers, only those the start-up and the display tools use. The registers of the BIOS chip's port, the voltage regulators, the fuses and the fan are not among them |
+| Too much voltage, power or clock | The card's own power table stays as it is. The kext passes on a short list of messages to the card's power controller. The ones that change power limits, the power table, the overclocking table, the fan or the protections are not on it |
+| Heat | The card's firmware keeps controlling the fan, slowing the card down at 110 °C and tripping at 118 °C; the start-up stops when these protections are not on. Power saving is part of the start-up (upstream: two optional flags; without them an idle card draws about 250 W). The start-up stops at 95 °C, and [the temperature guard](INSTALL.md#75-the-temperature-guard) then stays and switches the PC off at 105 °C, when the card stops answering, or when it gets hot with a fan that stands still |
+| Loading firmware into a card that already runs, which Linux never does | The start-up refuses such a card before it writes anything. After Linux, Windows or a session with this driver, shut the PC down: [off, not restart](INSTALL.md#76-off-not-restart) |
+| Stopping half-way | The PC switches itself off within 3 minutes. That clears everything the start-up wrote: it is all in the card's memory and registers, nothing of it is permanent |
+
+What is left: the guard and the checks have only run on a simulated card so far, and they protect against mistakes of
+these tools, not against somebody who already is root on your Mac.
+
 ### Boot-path bugs found by the second audit
 
 The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch.
 
 | Finding | Upstream | This fork |
 |---|---|---|
-| F1 (critical) | if the GPU start-up failed or hung (the likeliest failure on a card it has never run on), its 3-minute safety reboot fired at every boot: the machine rebooted every few minutes, forever | a failed or unfinished start-up turns the GPU path off (`phxboot-off`), so the next boot is a normal one; delete that file to try again |
+| F1 (critical) | if the GPU start-up failed or hung (the likeliest failure on a card it has never run on), its 3-minute safety reboot fired at every boot: the machine rebooted every few minutes, forever | a failed or unfinished start-up turns the GPU path off (`phxboot-off`), so the next boot is a normal one; delete that file to try again. The timer now switches the PC off instead of rebooting it |
 | F2, F3 | the "only root can change what root runs" check could be fooled by a symbolic link, and one step ran before it | links are refused, and the check runs first |
 | F4 | nothing warned you when VT-d would block the GPU's memory access | a `WARNING: AppleVTD` line in the boot log |
-| F5, F6 | PSP errors were ignored, and the 3-minute reboot could stay armed after a start-up that looked fine | the start-up stops at the first PSP error, and a reboot still armed counts as a failure |
+| F5, F6 | PSP errors were ignored, and the 3-minute reboot could stay armed after a start-up that looked fine | the start-up stops at the first step that fails, and a timer still armed counts as a failure |
 | F7 | a file anyone can create in a temp folder could freeze the crash handler, so the fallback never happened | fixed |
 | F8, F9 | the memory-clock pin took any number; the clock-gating script could leave part of the GPU in safe mode | values checked; safe mode always exited |
 | F10 | a thread-safety slip in how the XTX's device entry is picked | fixed |
 
-One behaviour change: if the machine reboots or shuts down during the first minute or two after boot (while the GPU
-starts up), the next boot treats that as a failed start-up and turns the GPU path off. Wait for `done` in
-`/var/log/phxboot.log` before rebooting, as INSTALL.md already says.
+Behaviour changes:
+
+- If the machine goes down during the first minute or two after boot (while the GPU starts up), the next boot treats that
+  as a failed start-up and turns the GPU path off. Wait for `done` in `/var/log/phxboot.log` first, as INSTALL.md says.
+- Where upstream reboots after a failure, this fork switches the PC off once the card has been started. Switch it on again.
 
 ### RX 7900 XTX
 
@@ -88,7 +106,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 216/216 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11) |
+  | `run.sh` | 231/231 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 62/62 |
   | `dettest.sh` | 11/11 |
@@ -96,7 +114,10 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
   | New `unsafe_mut.sh` | 43/43 |
-  | New `upfail_mut.sh` (the bring-up mark) | 6/6 |
+  | New `upfail_mut.sh` (a bring-up that fails or refuses, the temperature guard) | 22/22 |
+  | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 180 steps fails once, plus wrong answers and heat | 321/321 (78 of them mutations) |
+  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 104/104 (59 mutations) |
+  | New `tempguard_test.sh`: the temperature guard | 118/118 (61 mutations; its rule has 59 more checks of its own) |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
   Linux's `amdgpu_drm.h` structs, and its CU bitmap counts 96.
@@ -110,8 +131,10 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 ## What is still unknown
 
 - **Whether the desktop works on an XTX.** The bring-up replays a sequence Linux sent to *one* XT, and it has worked on
-  *one* XTX. Drawing (the accelerator kext, RADV with its XTX entry, the Metal plugin) and the power-saving steps have not
-  been tested on an XTX with this fork.
+  *one* XTX. Drawing (the accelerator kext, RADV with its XTX entry, the Metal plugin) has not been tested on an XTX with
+  this fork.
+- **The power saving and the temperature guard on a real card.** They came after that test. Another fork runs the same
+  power-saving steps on its RX 7900 XTX: 62-70 W and a 43-52 °C hotspot at idle, with the fan standing still.
 - **The second monitor.** Upstream lights its second monitor (`phxboot-m7`) with register and DMUB command tables
   captured from Linux for *its* Acer, on *its* HDMI port, at 1080p. The capture tool isn't in the repository. Another
   monitor, resolution, port or board needs new captures, and nothing in this fork can make them for you.
@@ -175,24 +198,21 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
    `UEFI > Output > Resolution` to `Max` (or your monitor's native size, e.g. `1920x1080`). OpenCore then asks the GOP
    for that resolution before macOS starts, and that is the mode you keep: there is no mode switching on this path,
    and the refresh rate is whatever timing the GOP uses for it (usually 60 Hz, even on a faster monitor).
-5. **First boot: one monitor connected.** Set only the flags `phxboot-sdma`, `phxboot-cg` and `phxboot-uclk` (`456`),
-   as root. Leave the `m7`, `aoc`, `b15`, `dispovr`, `hotplug` and `dpwatch` flags off: they are tuned to upstream's
-   monitors.
-
-   ```sh
-   sudo touch /Library/Vermilion/phxboot-sdma /Library/Vermilion/phxboot-cg
-   echo 456 | sudo tee /Library/Vermilion/phxboot-uclk
-   ```
+5. **First boot: one monitor connected, no flag set, from off** (not a restart, and not straight after Linux or Windows).
+   Leave the `m7`, `aoc`, `b15`, `dispovr`, `hotplug` and `dpwatch` flags off for good: they are tuned to upstream's
+   monitors. Stay with the machine, and listen to its fans.
 6. **Check the XTX-specific parts** after `done` shows up in `/var/log/phxboot.log`:
+   - `sudo /Library/Vermilion/sbin/phxctl temps` shows a card that has calmed down, and `phxctl guard status` that the
+     temperature guard runs.
    - `ioreg -l | grep '"model"'` names an `AMD Radeon RX 7900 XTX`.
    - `sudo /Library/Vermilion/sbin/phxctl regs 0x28dd 0x28de` (the GC system aperture, read-only) shows
      `0x00200000` and `0x00217fff`. An XT would show `0x00213fbf`.
    - `/Library/Vermilion/metaltest` prints `Metal devices: 1` and `COMPUTE RESULT: 4096/4096 correct`.
 7. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 6 looks right. If the desktop attempt fails,
-   the daemon falls back to the firmware framebuffer on the next boot. If the **bring-up** itself fails (or the box
-   hangs or goes down during it), `bringup_navi31.sh` may still reboot the box once (its 3-minute PSP watchdog), and
-   the daemon sets the kill switch `/Library/Vermilion/phxboot-off`, so the next boot does not try again: the log
-   says `bring-up FAILED` or `previous bring-up did not finish`; remove the kill switch to retry.
+   the daemon switches the PC off, and the next boot is on the firmware framebuffer. If the **bring-up** itself fails (or
+   the box hangs or goes down during it), the PC switches itself off within 3 minutes, and the daemon sets the kill switch
+   `/Library/Vermilion/phxboot-off`, so the next boot does not try again: the log says `bring-up FAILED` or
+   `previous bring-up did not finish`; remove the kill switch to retry.
    `sudo touch /Library/Vermilion/phxboot-off` (or `-phxbringupoff` in boot-args) turns the GPU path off.
 
 Keep a copy of your working EFI on a USB stick through all of this.

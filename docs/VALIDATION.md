@@ -47,12 +47,13 @@ Passing a test on one XTX board does not establish compatibility with every XTX 
 | Boot kext | passed: build 127, BAR0 256 MiB |
 | PSP ring, `LOAD_TOC`, `SETUP_TMR` | passed: the PSP asks for a TMR of `0x1300000`, as on the reference XT |
 | SMU firmware | passed: version `0x004e8200`, driver interface `0x40` |
-| Every `LOAD_IP_FW`, RLC autoload, GFX power-up | passed, watchdog cancelled |
+| The card's own protection | on: feature words `0x0003ebb8` / `0x71ffffff`, with throttling, voltage regulator, over-temperature and fan control bits set, the same as another fork read from its RX 7900 XTX under macOS and Linux |
+| Every `LOAD_IP_FW`, RLC autoload, GFX power-up | passed, the 3-minute timer cancelled |
 | `mesboot gart` | passed: system aperture `0x00200000`..`0x00217fff` (FB location `0x8000`..`0x85ff`) |
 | MES and its KIQ | passed |
 | One compute queue and one graphics queue, added through MES | passed: both ran their test packets |
-| Power saving (`phxboot-sdma`, `phxboot-cg`, `phxboot-uclk`) | not tested |
+| Power saving (SDMA engines idle, clock gating) | not tested |
 | Temperatures, clocks, power | not measured |
 | `VermilionAccel.kext`, RADV, Metal, the accelerated desktop | not tested |
 
-The power-saving steps were left out of this test and the fans sped up. [INSTALL.md 7.3](INSTALL.md#73-flag-files) says why: without them the card idles at about 250 W with a 110 °C hotspot. Run them as soon as the start-up is done.
+The power-saving steps were left out of this test and the fans sped up: without them the card idles at about 250 W with a 110 °C hotspot. Since then they are part of the start-up, which also refuses a card that is not cold, checks the card's own protection, reads the temperature after every step and leaves [the temperature guard](INSTALL.md#75-the-temperature-guard) behind. **None of that has run on a real card yet**, only on a simulated one (`tests/mock/bringup_test.sh`, `tempguard_test.sh`, `regguard_test.sh`). Do not run single stages by hand any more; run `navi31_up.sh`.

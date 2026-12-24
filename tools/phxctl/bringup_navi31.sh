@@ -8,13 +8,22 @@
 # driver; CP firmware is RS64 + per-pipe stacks; RLC_V is loaded; no EnableGfxImu SMU message (APU-only — on a dGPU
 # AUTOLOAD_RLC starts IMU/RLC); the bootload status register is 0xee82 (0xee7e is the GC 11.0.1 variant).
 # Offsets/sizes inside each firmware file follow Linux 6.8's ucode headers and match what Linux loaded, ucode by ucode.
-# Firmware: linux-firmware amdgpu/ files (non-kicker: this card is 0x744c rev 0xcc) in $FW. Run as root or with sudo.
-# A reboot is armed for 3 minutes in case the PSP hangs and cancelled at the end.
+# Firmware: linux-firmware amdgpu/ files (non-kicker: this card is 0x744c rev 0xcc) in $FW.
+#
+# Run navi31_up.sh, not this: a card this script started runs at full power (250 W and more, however idle) until
+# navi31_up.sh has its queues up and its power saving on.
+# Exit 0: started, the timer below still armed. Exit 3: refused, nothing was written to the card. Exit 1: it stopped half-way.
+# The timer: 3 minutes after the start the PC switches itself off, unless navi31_up.sh cancels that once all is well. Off
+# and not a reboot: a half-started card can stay as it is through a reboot, and only losing its power surely resets it.
 set -u
+no(){ echo "refused: $1: nothing was written to the card"; exit 3; }
+die(){ echo "STOPPED: $1"; echo "the PC switches itself off within 3 minutes (do not cancel that: the card is half-started, and a killed"
+       echo "shutdown can leave /etc/nologin behind, which blocks every login)"; exit 1; }
 SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
 FW=${FW:-${PHX_ROOT:-$HOME/gpu}/fw/navi31}
 PHXCTL=${PHXCTL:-${PHX_SBIN:-/usr/local/sbin}/phxctl}   # root-owned copy, so a password-less sudo rule for it does not grant arbitrary root
 P(){ $SUDO "$PHXCTL" "$@"; }
+Q(){ local out; out=$(P "$@" 2>&1) || die "phxctl $*: $(echo "$out" | tail -1)"; }   # a step that is only heard of when it fails
 
 # VRAM layout (PhxNativeABI.h, navi31): FB MC base 0x80_0000_0000; ring carve-out at 48 MiB; TMR at 96 MiB;
 # fw_buf at 128 MiB. The TOC is staged in the last MiB of fw_buf so it never overlaps a LOAD_IP_FW slot.
@@ -26,43 +35,75 @@ TMR_SIZE=0x1300000          # Linux SETUP_TMR size on the reference XT; the PSP'
 TMR_CAP=0x1400000           # the TMR room the VRAM layout keeps at 96 MiB (PhxNativeABI.h PHX_VRAM_TMR_CAP)
 TMR_PA_LO=0x06000000        # system_phy_addr = VRAM offset (MMMC_VM_FB_OFFSET reads 0 on this dGPU)
 
-for f in psp_13_0_0_sos.bin smu_13_0_0.bin sdma_6_0_0.bin gc_11_0_0_pfp.bin gc_11_0_0_me.bin gc_11_0_0_mec.bin \
-         gc_11_0_0_mes_2.bin gc_11_0_0_mes1.bin gc_11_0_0_imu.bin gc_11_0_0_rlc.bin; do
-  [ -f "$FW/$f" ] || { echo "missing $FW/$f"; exit 1; }
-done
+# The offsets and sizes below belong to exactly these files (md5, as in tools/firmware/fw.lock): from another revision of
+# one the card would be sent the wrong piece of it.
+md5of(){ md5 -q "$1" 2>/dev/null || md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+while read -r sum f; do
+  [ -f "$FW/$f" ] || no "missing $FW/$f"
+  [ "$(md5of "$FW/$f")" = "$sum" ] || no "$FW/$f is not the file this script was written for (md5 $sum)"
+done <<'SUMS'
+cdf9da6c2212d30c04f1b56722ee9904 psp_13_0_0_sos.bin
+e03d47119f712a80619a656766d9c8d8 smu_13_0_0.bin
+9e2efc0c3f06932cdf15b49e6645ef09 sdma_6_0_0.bin
+ae392d606697cbe8e0084a57ee720563 gc_11_0_0_pfp.bin
+22a746ed47cf44836aa32fc3837fd666 gc_11_0_0_me.bin
+4b358b7270818e95ce3ad36ad647173b gc_11_0_0_mec.bin
+b865dc0966459d7d156e0f421d333750 gc_11_0_0_mes_2.bin
+0e8a562095bcc6787a11ce564c216b69 gc_11_0_0_mes1.bin
+f57b77879159d1c3f25083f501a821eb gc_11_0_0_imu.bin
+281b8319edd38e1ba2a4902ee8ea6cd8 gc_11_0_0_rlc.bin
+SUMS
 
-reg(){ P regs "$1" | awk '{print $NF}'; }
+reg(){ P regs "$1" 2>/dev/null | awk '{print $NF}'; }
 
 # PSP bootloader stage (Linux psp_v13_0_bootloader_load_component / _load_sos, as traced on this card): after a
-# cold boot through the GOP the sOS is NOT running (C2PMSG_81 = 0) and the bootloader waits with C2PMSG_35 = 0x80000000.
+# cold boot through the GOP the sOS is NOT running (C2PMSG_81 = 0) and the bootloader waits with C2PMSG_35 = 0x80000000
+# (exactly that, as Linux: another low bit is the error the last command ended with).
 # Each component is staged at fw_buf+0 (VRAM 128 MiB, 1 MiB aligned; MC 0x80_0800_0000 >> 20 = 0x80080), its address
 # goes to C2PMSG_36 and the command to C2PMSG_35. Linux used a GTT buffer; VRAM is the driver's own debug option.
 FWBUF_MC_1M=0x80080
-ZERO=$FW/zero-1m.bin
-[ -f "$ZERO" ] || head -c 1048576 /dev/zero > "$ZERO"
+ZERO=$FW/zero-1m.bin   # clears the staging area; made here at the first start
+[ -n "$(find "$ZERO" -size 1048576c 2>/dev/null)" ] || head -c 1048576 /dev/zero > "$ZERO" || no "cannot write $ZERO"
 bl_wait(){
   local v
-  for _ in $(seq 1 300); do v=$(reg 0x16063); [ $(( v >> 31 )) -eq 1 ] && return 0; sleep 0.01; done
+  for _ in $(seq 1 300); do v=$(reg 0x16063); [ "$v" = 0x80000000 ] && return 0; sleep 0.01; done
   echo "PSP bootloader not ready (C2PMSG_35=$v)"; return 1
 }
 bl_load(){   # <name> <offset in sos.bin> <size> <bootloader cmd>
-  bl_wait || return 1
-  P stage "$ZERO" 0 1048576 0 >/dev/null
-  P stage "$FW/psp_13_0_0_sos.bin" "$2" "$3" 0 >/dev/null
-  P wreg 0x16064 $FWBUF_MC_1M >/dev/null
-  P wreg 0x16063 "$4" >/dev/null
+  bl_wait || die "the PSP bootloader did not take the step before $1"
+  Q stage "$ZERO" 0 1048576 0
+  Q stage "$FW/psp_13_0_0_sos.bin" "$2" "$3" 0
+  Q wreg 0x16064 $FWBUF_MC_1M
+  Q wreg 0x16063 "$4"
   echo "  $1 ($3 B) cmd $4 sent"
 }
 
-echo "== watchdog: reboot in 3 min unless cancelled =="
-( $SUDO /sbin/shutdown -r +3 >/dev/null 2>&1 & )   # matches the navi31 sudoers rule exactly
+echo "== cold card? (C2PMSG_81 sign of life, C2PMSG_58 version, C2PMSG_35 bootloader) =="
+# A card whose secure OS runs was already started: in this boot, or before it, by Linux, Windows or macOS (a reboot is not
+# always a reset for it). Linux resets such a card first, which this script cannot; loading firmware into it again is
+# something Linux never does. Only reads up to here. (From the fork ownback/vermilion-xtx, MIT.)
+SEEN=$(P regs 0x16091 0x1607a 0x16063 2>&1); echo "$SEEN"
+SOS=$(echo "$SEEN" | grep -Ex '0x16091: 0x[0-9a-f]{8}' | head -1); SOS=${SOS#*: }
+case "$SOS" in
+  0x00000000) ;;
+  ''|0xffffffff) no "the card does not answer (C2PMSG_81: $(echo "$SEEN" | head -1))";;
+  *) no "warm card (its secure OS already runs, C2PMSG_81=$SOS); shut the PC down (off, not a restart) and start it again";;
+esac
+bl_wait || no "the card's bootloader does not wait for us; shut the PC down (off, not a restart) and start it again"
+
+echo "== timer: the PC switches itself off in 3 minutes unless navi31_up.sh cancels that =="
+# audit fix: navi31_up.sh cancels with `killall shutdown`, which would take a shutdown that somebody else planned with it
+pgrep -x shutdown >/dev/null 2>&1 && no "a shutdown is already planned (cancel it first: sudo killall shutdown)"
+( $SUDO /sbin/shutdown -h +3 >/dev/null 2>&1 & )
+timer(){ for _ in $(seq 1 25); do pgrep -x shutdown >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
+if ! { timer && sleep 1 && timer; }; then   # twice: one that ends with an error is seen for a moment too
+  $SUDO /usr/bin/killall shutdown 2>/dev/null; no "the timer did not start"; fi
 
 # Audit fix: a PSP command that IOKit refused or whose fence never came back (status 0xffffffff, after the kext's 5 s)
-# stops the bring-up there, as Linux's psp_cmd_submit_buf fails on a timeout; the watchdog stays armed (the PSP may be
-# hung). Before, every later command went to the hung PSP (5 s each) until the watchdog rebooted mid-sequence. A nonzero
-# PSP status alone is only logged, as Linux does.
+# stops the bring-up there, as Linux's psp_cmd_submit_buf fails on a timeout. Before, every later command went to the hung
+# PSP (5 s each) until the timer ended it mid-sequence. A nonzero PSP status alone is only logged, as Linux does.
 psp_ok(){ case "$1" in *"kr 0x00000000"*) case "$1" in *"status 0xffffffff"*) return 1;; esac; return 0;; esac; return 1; }
-psp_die(){ echo "PSP $1 failed or timed out ($(echo "$2" | tail -1)); stopping, the watchdog reboots in a few minutes"; exit 1; }
+psp_die(){ die "PSP $1 failed or timed out ($(echo "$2" | tail -1))"; }
 L(){ local out; out=$(P loadfw "$@" 2>&1 | grep loadfw); echo "$out" | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
      psp_ok "$out" || psp_die "LOAD_IP_FW (fw type $4)" "$out"; }
 # The TMR size the PSP asks for: Linux takes it from the LOAD_TOC response (psp_load_toc: resp.tmr_size, psp_gfx_if.h
@@ -86,52 +127,32 @@ toc_tmr(){ local out v
     tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), not the reference XT's $TMR_SIZE: using the PSP's size, as Linux does"
     TMR_SIZE=$(printf '0x%x' $v)
   else
-    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), more than the $TMR_CAP the VRAM layout keeps for it at 96 MiB; stopping, the watchdog reboots in a few minutes"
+    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), more than the $TMR_CAP the VRAM layout keeps for it at 96 MiB"
     return 1
   fi; }
 
-# RESUME=after_tmr: continue on the ring left by an earlier STOP_AFTER=smu run (sOS up, SMU fw + TMR already
-# loaded). Loading the SMU firmware a second time into a running SMU is something Linux never does.
-if [ "${RESUME:-}" != after_tmr ]; then
-  : > "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
-  echo "== sOS alive? (C2PMSG_81 sign of life, C2PMSG_58 version) =="
-  P regs 0x16091 0x1607a 0x16063
-  if [ "$(reg 0x16091)" = "0x00000000" ]; then
-    echo "== PSP bootloader: KDB, SPL, SYS_DRV, SOS (offsets of the psp_v2 firmware layout) =="
-    bl_load KDB     259344   5888 0x00080000 || exit 1
-    bl_load SPL     265232    672 0x10000000 || exit 1
-    bl_load SYS_DRV    256 157584 0x00010000 || exit 1
-    bl_load SOS     157840  99200 0x00020000 || exit 1
-    for _ in $(seq 1 200); do [ "$(reg 0x16091)" != "0x00000000" ] && break; sleep 0.01; done
-    P regs 0x16091 0x1607a 0x16080
-    [ "$(reg 0x16091)" != "0x00000000" ] || { echo "sOS did not start; leaving the watchdog armed"; exit 1; }
-    echo "sOS up (Linux saw version 0x00310035)"
-  else
-    P psp destroy >/dev/null 2>&1   # a ring may survive from an earlier run
-  fi
-  if [ "${STOP_AFTER:-}" = sos ]; then
-    $SUDO /usr/bin/killall shutdown 2>/dev/null; echo "STOP_AFTER=sos: stopped with the sOS up, watchdog cancelled"; exit 0
-  fi
-  out=$(P psp create $RING_OFF 2>&1); echo "$out"; psp_ok "$out" || psp_die "ring create" "$out"
-  echo "== LOAD_TOC (from psp_13_0_0_sos.bin) =="
-  P stage "$FW/psp_13_0_0_sos.bin" 257040 2304 $TOC_BUF >/dev/null
-  out=$(P raw 0x20 $TOC_MC_LO 0x80 0x900 0 0 0 2>&1); echo "$out"; psp_ok "$out" || psp_die LOAD_TOC "$out"
-  toc_tmr || exit 1
+: > "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"
+echo "== PSP bootloader: KDB, SPL, SYS_DRV, SOS (offsets of the psp_v2 firmware layout) =="
+# SPL: Linux sends the KDB once more under this command (psp_v13_0_bootloader_load_spl hands over psp->kdb), at every cold
+# start of this chip, never the file's own SPL table (672 bytes at 265232), which this script used to send. As Linux now.
+bl_load KDB     259344   5888 0x00080000
+bl_load SPL     259344   5888 0x10000000
+bl_load SYS_DRV    256 157584 0x00010000
+bl_load SOS     157840  99200 0x00020000
+for _ in $(seq 1 200); do case "$(reg 0x16091)" in 0x00000000|0xffffffff) ;; 0x*) SOS=up; break;; esac; sleep 0.01; done
+P regs 0x16091 0x1607a 0x16080
+[ "$SOS" = up ] || die "the sOS did not start"
+echo "sOS up (Linux saw version 0x00310035)"
+out=$(P psp create $RING_OFF 2>&1); echo "$out"; psp_ok "$out" || psp_die "ring create" "$out"
+echo "== LOAD_TOC (from psp_13_0_0_sos.bin) =="
+Q stage "$FW/psp_13_0_0_sos.bin" 257040 2304 $TOC_BUF
+out=$(P raw 0x20 $TOC_MC_LO 0x80 0x900 0 0 0 2>&1); echo "$out"; psp_ok "$out" || psp_die LOAD_TOC "$out"
+toc_tmr || die "the TMR does not fit"
 
-  echo "== load firmware =="
-  L "$FW/smu_13_0_0.bin" 256 261632 18 0x000000            # SMC (before SETUP_TMR, as Linux)
-  echo "== SETUP_TMR =="
-  out=$(P raw 0x5 $TMR_MC_LO 0x80 $TMR_SIZE 0x2 $TMR_PA_LO 0x0 2>&1); echo "$out"; psp_ok "$out" || psp_die SETUP_TMR "$out"
-  if [ "${STOP_AFTER:-}" = smu ]; then
-    echo "== SMU check: TestMessage(0x1234) -> 0x1235, GetSmuVersion (Linux: 0x004e8200 = 78.130.0), GetDriverIfVersion (0x40) =="
-    P smu 0x01 0x1234; P smu 0x02 0; P smu 0x03 0
-    $SUDO /usr/bin/killall shutdown 2>/dev/null; echo "STOP_AFTER=smu: stopped after SMC + TMR, watchdog cancelled"; exit 0
-  fi
-else
-  echo "== RESUME=after_tmr: reusing the existing ring; SMU check =="
-  P psp status
-  P smu 0x02 0
-fi
+echo "== load firmware =="
+L "$FW/smu_13_0_0.bin" 256 261632 18 0x000000            # SMC (before SETUP_TMR, as Linux)
+echo "== SETUP_TMR =="
+out=$(P raw 0x5 $TMR_MC_LO 0x80 $TMR_SIZE 0x2 $TMR_PA_LO 0x0 2>&1); echo "$out"; psp_ok "$out" || psp_die SETUP_TMR "$out"
 L "$FW/sdma_6_0_0.bin" 256 17408 71 0x040000              # SDMA_UCODE_TH0
 L "$FW/sdma_6_0_0.bin" 17664 16896 72 0x050000            # SDMA_UCODE_TH1
 L "$FW/gc_11_0_0_pfp.bin" 256 91488 87 0x060000           # CP_RS64_PFP
@@ -164,8 +185,8 @@ out=$(P autoload 2>&1); echo "$out"; psp_ok "$out" || psp_die AUTOLOAD_RLC "$out
 
 # On a dGPU the SMU powers GFX up: Linux sent this right after AUTOLOAD_RLC (+745 ms), and the RLC autoload only
 # completed afterwards. Tables go to our VRAM (+144 MiB driver table, +145 MiB tools table, MC 0x80_09xx_xxxx);
-# the kext refuses DRAM addresses outside that window. TransferTableSmu2Dram(1) reads the combo PPTable from PMFW.
-S(){ local out; out=$(P smu "$@"); echo "$out"; echo "$out" | grep -q "(OK)" || { echo "SMU message $1 failed; the watchdog reboots in a few minutes"; exit 1; }; }
+# the kext refuses DRAM addresses outside that window. `phxctl limits` = TransferTableSmu2Dram(1): the combo PPTable from PMFW.
+S(){ SMU=$(P smu "$@" 2>&1); echo "$SMU"; echo "$SMU" | grep -q "(OK)" || die "SMU message $1 failed"; }
 echo "== SMU init (Linux order) =="
 S 0x03 0              # GetDriverIfVersion
 S 0x02 0              # GetSmuVersion
@@ -173,80 +194,77 @@ S 0x0E 0x80           # SetDriverDramAddrHigh
 S 0x0F 0x09000000     # SetDriverDramAddrLow
 S 0x10 0x80           # SetToolsDramAddrHigh
 S 0x11 0x09100000     # SetToolsDramAddrLow
-S 0x12 1              # TransferTableSmu2Dram(TABLE_COMBO_PPTABLE)
+out=$(P limits 2>&1) || die "the card's power table cannot be read: $(echo "$out" | tail -1)"; echo "$out"
+case "$out" in *"NOT AS EXPECTED"*) echo "WARNING: the heat limits in this card's power table are not where an RX 7900 XTX has them";; esac
 S 0x36 0              # RunDcBtc
 S 0x06 0              # EnableAllSmuFeatures (Linux: ~135 ms)
 S 0x0D 0; S 0x0C 0    # GetRunningSmuFeaturesHigh / Low
+# The card's own protection has to be on before anything runs on it: THROTTLERS (bit 24), VR0HOT (28), FW_CTF (29, off at
+# too much heat) and FAN_CONTROL (30), smu13_driver_if_v13_0_0.h. Low word on two RX 7900 XTX: 0x71ffffff.
+low=${SMU##* }; case "$low" in 0x????????) ;; *) low=0;; esac
+[ $(( low & 0x71000000 )) -eq $((0x71000000)) ] || die "the card's heat protection or fan control is not on (features low $low)"
 echo "== wait for CP_STAT == 0 and RLC_RLCS_BOOTLOAD_STATUS bit 31 (Linux saw 0xc000001f) =="
 ok=0
 for i in $(seq 1 50); do
   out=$(P regs 0x21a0 0xee82)
   cp=$(echo "$out" | awk '/0x021a0/{print $2}'); bl=$(echo "$out" | awk '/0x0ee82/{print $2}')
-  if [ "$cp" = "0x00000000" ] && [ $(( bl >> 31 )) -eq 1 ]; then ok=1; break; fi
+  case "$cp $bl" in "0x00000000 0x"[89a-f]???????) ok=1; break;; esac
   sleep 0.1
 done
 echo "$out"
-if [ $ok -ne 1 ]; then
-  echo "autoload did not complete; the watchdog reboots in a few minutes (do not cancel it late: a killed"
-  echo "shutdown leaves /etc/nologin behind and blocks every login until a manual restart)"; exit 1
-fi
+[ $ok = 1 ] || die "the RLC autoload did not complete"
 
 echo "== RS64 program-counter setup (Linux gfx_v11_0_config_gfx_rs64, 33 writes from the trace) =="
-P wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL pipe 0
-P wreg 0x030a4 0x00000c00   # CP_PFP_PRGRM_CNTR_START
-P wreg 0x030b9 0x0001c000   # CP_PFP_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000001   # GRBM_GFX_CNTL pipe 1
-P wreg 0x030a4 0x00000c00   # CP_PFP_PRGRM_CNTR_START
-P wreg 0x030b9 0x0001c000   # CP_PFP_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
-P wreg 0x0a803 0x153c0000   # CP_ME_CNTL
-P wreg 0x0a803 0x15300000   # CP_ME_CNTL
-P wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL pipe 0
-P wreg 0x030a5 0x00000c00   # CP_ME_PRGRM_CNTR_START
-P wreg 0x030d9 0x0001c000   # CP_ME_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000001   # GRBM_GFX_CNTL pipe 1
-P wreg 0x030a5 0x00000c00   # CP_ME_PRGRM_CNTR_START
-P wreg 0x030d9 0x0001c000   # CP_ME_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
-P wreg 0x0a803 0x15300000   # CP_ME_CNTL
-P wreg 0x0a803 0x15000000   # CP_ME_CNTL
-P wreg 0x0a900 0x00000004   # GRBM_GFX_CNTL MEC pipe 0
-P wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
-P wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000005   # GRBM_GFX_CNTL MEC pipe 1
-P wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
-P wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000006   # GRBM_GFX_CNTL MEC pipe 2
-P wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
-P wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000007   # GRBM_GFX_CNTL MEC pipe 3
-P wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
-P wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
-P wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
-P wreg 0x0c904 0x400f0000   # CP_MEC_RS64_CNTL
-P wreg 0x0c904 0x40000000   # CP_MEC_RS64_CNTL
+Q wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL pipe 0
+Q wreg 0x030a4 0x00000c00   # CP_PFP_PRGRM_CNTR_START
+Q wreg 0x030b9 0x0001c000   # CP_PFP_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000001   # GRBM_GFX_CNTL pipe 1
+Q wreg 0x030a4 0x00000c00   # CP_PFP_PRGRM_CNTR_START
+Q wreg 0x030b9 0x0001c000   # CP_PFP_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
+Q wreg 0x0a803 0x153c0000   # CP_ME_CNTL
+Q wreg 0x0a803 0x15300000   # CP_ME_CNTL
+Q wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL pipe 0
+Q wreg 0x030a5 0x00000c00   # CP_ME_PRGRM_CNTR_START
+Q wreg 0x030d9 0x0001c000   # CP_ME_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000001   # GRBM_GFX_CNTL pipe 1
+Q wreg 0x030a5 0x00000c00   # CP_ME_PRGRM_CNTR_START
+Q wreg 0x030d9 0x0001c000   # CP_ME_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
+Q wreg 0x0a803 0x15300000   # CP_ME_CNTL
+Q wreg 0x0a803 0x15000000   # CP_ME_CNTL
+Q wreg 0x0a900 0x00000004   # GRBM_GFX_CNTL MEC pipe 0
+Q wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
+Q wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000005   # GRBM_GFX_CNTL MEC pipe 1
+Q wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
+Q wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000006   # GRBM_GFX_CNTL MEC pipe 2
+Q wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
+Q wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000007   # GRBM_GFX_CNTL MEC pipe 3
+Q wreg 0x0c900 0x00000c00   # CP_MEC_RS64_PRGRM_CNTR_START
+Q wreg 0x0c938 0x0001c000   # CP_MEC_RS64_PRGRM_CNTR_START_HI
+Q wreg 0x0a900 0x00000000   # GRBM_GFX_CNTL
+Q wreg 0x0c904 0x400f0000   # CP_MEC_RS64_CNTL
+Q wreg 0x0c904 0x40000000   # CP_MEC_RS64_CNTL
 
 echo "== doorbells (Linux values; the GOP boot leaves them off) =="
 # NBIO doorbell aperture, S2A doorbell routing (above the 1 MiB BAR5 window: indirect through
 # BIF_BX0_PCIE_INDEX2/DATA2 = 0xe/0xf, as amdgpu_device_indirect_wreg), CP MEC/RB doorbell ranges.
-IW(){ P wreg 0xe "$(printf 0x%x $(( $1 * 4 )))" >/dev/null; P wreg 0xf "$2" >/dev/null; }
-P wreg 0xde0 0x1 >/dev/null                                   # RCC DOORBELL_APER_EN
+IW(){ Q wreg 0xe "$(printf 0x%x $(( $1 * 4 )))"; Q wreg 0xf "$2"; }
+Q wreg 0xde0 0x1                       # RCC DOORBELL_APER_EN
 IW 0x507a40 0x30000007; IW 0x507a41 0x00057801; IW 0x507a42 0x3051001d
 IW 0x507a43 0x3000000d; IW 0x507a44 0x40118809; IW 0x507a45 0x70118c0f
-P wreg 0x305c 0x0 >/dev/null; P wreg 0x305d 0x450 >/dev/null # CP_MEC_DOORBELL_RANGE_LOWER/UPPER
-P wreg 0x305a 0x458 >/dev/null; P wreg 0x305b 0x7f8 >/dev/null # CP_RB_DOORBELL_RANGE_LOWER/UPPER
+Q wreg 0x305c 0x0; Q wreg 0x305d 0x450     # CP_MEC_DOORBELL_RANGE_LOWER/UPPER
+Q wreg 0x305a 0x458; Q wreg 0x305b 0x7f8   # CP_RB_DOORBELL_RANGE_LOWER/UPPER
 P regs 0xde0 0x305c 0x305d 0x305a 0x305b
 
 echo "== unhalt MEC (4 pipes) and ME, as Linux's last CP writes before MES start =="
-P wreg 0xc904 0x3c000000 >/dev/null   # CP_MEC_RS64_CNTL: pipes 0-3 active, MEC_HALT clear
-P wreg 0xa803 0x01000000 >/dev/null   # CP_ME_CNTL
+Q wreg 0xc904 0x3c000000   # CP_MEC_RS64_CNTL: pipes 0-3 active, MEC_HALT clear
+Q wreg 0xa803 0x01000000   # CP_ME_CNTL
 P regs 0xc904 0xa803
 
 echo "== state: CP_STAT, GRBM_STATUS, CP_ME_CNTL, CP_MEC_RS64_CNTL, IMU fw (expect 0x0b1f4b00) =="
 P regs 0x21a0 0x2004 0xa803 0xc904 0xe068
-$SUDO /usr/bin/killall shutdown 2>/dev/null; rc=$?
-# audit fix: "watchdog cancelled" is what navi31_up.sh takes as success: say it only when no shutdown is left pending
-# (an uncancelled watchdog reboots the box mid-session, 3 minutes after every boot)
-for _ in $(seq 1 25); do pgrep -x shutdown >/dev/null 2>&1 || break; sleep 0.2; done   # its TERM handler unlinks /etc/nologin first
-if pgrep -x shutdown >/dev/null 2>&1; then echo "watchdog NOT cancelled (killall rc=$rc, a shutdown is still pending): the box reboots in a few minutes"; exit 1; fi
-echo "watchdog cancelled rc=$rc"
+echo "gfx up: the card runs at full power, the timer is armed"

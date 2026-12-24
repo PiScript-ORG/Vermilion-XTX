@@ -369,12 +369,13 @@ Anything you add later (flags, a rebuilt binary) goes in with `sudo` too, so it 
 | Path (`V=/Library/Vermilion`) | Used by |
 |---|---|
 | `$V/phxboot-navi31.sh` | the LaunchDaemon |
-| `$V/phxctl/navi31_up.sh`, `$V/phxctl/bringup_navi31.sh` | the bring-up (`navi31_up.sh` changes into `$V/phxctl` and runs `bringup_navi31.sh` from there) |
+| `$V/phxctl/navi31_up.sh`, `$V/phxctl/bringup_navi31.sh` | the bring-up (`navi31_up.sh` changes into `$V/phxctl` and runs `bringup_navi31.sh` from there, then `sdma_idle.sh` and `gfx_cg.sh`) |
 | `$V/fw/navi31/` | `bringup_navi31.sh`, `vcn_up.sh` (section 2) |
-| `$V/sbin/phxctl` | the daemon, `bringup_navi31.sh`, `ptwalk.sh` |
+| `$V/sbin/phxctl` | the daemon, `navi31_up.sh`, `bringup_navi31.sh`, `ptwalk.sh`; it is also the temperature guard (`phxctl guard`) |
 | `$V/sbin/mesboot` | `navi31_up.sh` (GART, MES, KIQ, queues), `vcn_up.sh` |
-| `$V/phxctl.bin` | `gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh`, `b15_boot.sh` and its helpers, `m7_boot.sh`, `vcn_up.sh` |
-| `$V/gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh` (+ `smumetrics.py` for `uclk.sh show`), `ptwalk.sh` | the daemon's clock gating, SDMA idle, memory clock pin and hang dump |
+| `$V/phxctl.bin` | `b15_boot.sh` and its helpers, `m7_boot.sh`, `vcn_up.sh`, and `gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh` when you run them by hand |
+| `$V/gfx_cg.sh`, `sdma_idle.sh` | the power saving: part of the bring-up, which refuses to start the card when one of them is missing |
+| `$V/uclk.sh` (+ `smumetrics.py` for `uclk.sh show`), `ptwalk.sh` | the daemon's memory clock pin and hang dump |
 | `$V/m7_boot.sh`, `m7_phase.sh` | the second monitor at boot (`m7_boot.sh` finds `phxctl.bin` and `m7_phase.sh` next to itself) |
 | `$V/b15_boot.sh`, `wm144.sh`, `det.sh`, `dalwm.sh`, `dal.sh`, `hubp_dlg.sh`, `uclk.sh`, `p0prefetch.sh` | the display power recipe; `b15_boot.sh` refuses to run when one of the first six is missing |
 | `$V/dispovr.sh` | the display overrides before the WindowServer restart |
@@ -384,6 +385,8 @@ Anything you add later (flags, a rebuilt binary) goes in with `sudo` too, so it 
 
 The daemon (root) writes its state files here too (`hubp_dlg.saved`, `phxboot-rate-last`, `phxboot-b21guard.orig`,
 ...). Running a helper script by hand: `sudo PHX_ROOT=/Library/Vermilion PHX_SBIN=/Library/Vermilion/sbin <script>`.
+
+After an update of an older install, copy all of the scripts and both binaries again, not just some: they belong together.
 
 ### `metaltest`
 
@@ -431,8 +434,8 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/local.phxboot.plist
 ```
 
 but that starts the daemon at once (`RunAtLoad`): it powers the GPU up in the running session. Do that only on a boot
-where the daemon has not run yet (a first install), never a second time in the same boot: the bring-up loads the SMU
-firmware, and loading it again into a running SMU is something the Linux driver never does.
+where the daemon has not run yet (a first install). A second start in the same boot is refused (`refused: warm card`):
+the bring-up loads the SMU firmware, and loading it again into a running SMU is something the Linux driver never does.
 
 ### 7.2 What it does at each boot
 
@@ -440,18 +443,25 @@ firmware, and loading it again into a running SMU is something the Linux driver 
    `VermilionBoot`'s `PhxFBSquatter` takes the IOFramebuffer category, so the firmware console never starts and the
    screen stays dark until the daemon arms the display. Otherwise the firmware framebuffer (GOP) drives the screen.
 2. Stops if the kill switch `/Library/Vermilion/phxboot-off` exists (a squat boot first reboots onto the firmware framebuffer).
+   In Safe Mode it starts nothing either.
 3. Stops if the in-progress mark `/var/db/phxboot.pending` exists, i.e. the previous desktop attempt never finished:
    it creates the kill switch, clears the one-shots and stays on the firmware framebuffer (rebooting first on a squat
    boot). The same for the bring-up mark `/var/db/phxboot.bringup` (set from the bring-up until `NMXAccel` is up):
    the box hung or went down during the bring-up (`previous bring-up did not finish`).
 4. A **desktop-arm boot** is a squat boot or one with `/Library/Vermilion/phxboot-desktop`. On it, the daemon sets `phxfb-boot`
    (read once by `PhxAMDFB`).
-5. Waits for `phx-build` in ioreg, loads `VermilionAccel.kext` with `kmutil load -p` if the AuxKC did not, and runs the
-   bring-up (`/Library/Vermilion/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES, KIQ, compute and gfx queues; it arms a 3-minute
-   reboot in case the PSP hangs and cancels it at the end). Then SDMA idle, clock gating and the memory clock pin, each
-   behind its flag, and `mesboot claim`. A bring-up that fails sets the kill switch (`bring-up FAILED`: a failure that
-   repeats would otherwise reboot the box through that watchdog at every boot), claims nothing, and on a desktop-arm
-   boot reverts to the firmware framebuffer.
+5. Waits for `phx-build` in ioreg and loads `VermilionAccel.kext` with `kmutil load -p` if the AuxKC did not (without it
+   the card is not started). Then it runs the bring-up, `/Library/Vermilion/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES,
+   KIQ, compute and gfx queues, then the power saving (both SDMA engines started idle, clock gating), a check that the
+   card calms down, and the temperature guard, which stays (section 7.5). Then the memory clock pin behind its flag, and
+   `mesboot claim`. The bring-up can end in three ways:
+   - `navi31 up: ...`: all of that worked.
+   - `refused: ...`: nothing was written to the card, most often because it is not cold (`warm card`: Linux, Windows or an
+     earlier macOS session started it, and a restart does not always reset a card). The boot goes on without
+     acceleration, no kill switch. Shut the PC down, wait a few seconds and switch it on again.
+   - `navi31 NOT up: ...` (the daemon logs `bring-up FAILED`): the card is half-started. The kill switch goes on, so that the
+     next boot does not repeat it, and the PC **switches itself off within 3 minutes**: the bring-up arms that timer before
+     its first write and cancels it only when everything worked.
 6. Without a desktop arm: writes an allow list that gives every app Metal (WindowServer stays on the firmware
    framebuffer), logs `no desktop arm: GOP + Metal for apps` and `done`.
 7. With a desktop arm: touches the in-progress mark, waits for `PhxAMDFB` on the panel and for `metaltest`, refuses if
@@ -459,9 +469,9 @@ firmware, and loading it again into a running SMU is something the Linux driver 
    **once** so it enumerates the Metal device, then watches 120 s for WindowServer crashes. Three crashes (or no
    WindowServer) = revert: the next boot is on the firmware framebuffer. Success logs `SUCCESS`, removes the mark,
    re-arms `phxfb-squat` for the next boot when `/Library/Vermilion/phxboot-auto` exists, and logs `done`.
-8. After `done`: VCN, the late clock gating / memory clock calls, hot-plug, gamma, the DP stream watcher and the
-   display power recipe, each behind its flag, then a watch that reverts to the firmware framebuffer after two
-   WindowServer GPU hangs within five minutes.
+8. After `done`: clock gating once more, then VCN, the late memory clock call, hot-plug, gamma, the DP stream watcher and
+   the display power recipe, each behind its flag, then a watch that keeps the temperature guard running and reverts to the
+   firmware framebuffer after two WindowServer GPU hangs within five minutes.
 
 **Nobody may be logged in at the console or over an interactive SSH session before the WindowServer restart**: the
 daemon checks `who` before arming and again right before the restart, and a logged-in user fails the attempt. Turn
@@ -480,9 +490,7 @@ stated.
 | `phxboot-auto` | success / GOP boot | re-arms `phxfb-squat` for the next boot after a `SUCCESS`, and on a GOP boot unless `phxboot-failed` exists: the accelerated desktop at every boot |
 | `phxboot-failed` | GOP boot | written by the daemon at every revert to the firmware framebuffer; while it exists a GOP boot does not re-arm `phxfb-squat` (no reboot loop after a real failure). A `SUCCESS` removes it; remove it by hand after fixing the cause |
 | `phxboot-b21guard` | start | the login-window guard (7.4). Absent or anything but `0` = on (default); `0` = the daemon never touches `SHOWFULLNAME` |
-| `phxboot-sdma` | after the bring-up | starts both SDMA engines idle, so the RLC can grant clock gating (without it the card idles at ~150 W) |
-| `phxboot-cg` | after the bring-up and after `done` | GFX clock gating as Linux enables it (without it the idle card runs ~250 W at a 110 C hotspot with the fans at full) |
-| `phxboot-uclk` (value: MHz, e.g. `456`) | after the bring-up and after `done` | memory clock hard minimum; without it a memory clock switch under GPU load can underflow the display |
+| `phxboot-uclk` (value: MHz, e.g. `456`) | after the bring-up and after `done` | memory clock hard minimum, against a picture that glitches when the memory clock switches under GPU load. It costs power at idle and has nothing to do with heat |
 | `phxboot-m7-aocmodes` or `phxboot-m7-aoc144` | before the claim | head 0 lists the DisplayPort monitor's 60 and 144 Hz modes |
 | `phxboot-m7` | desktop arm | the second monitor at boot (`m7_boot.sh light` before the arm, `bind` after it); any failure = one monitor this boot |
 | `phxboot-aoc-rate` (value: `144`, `60` or `last`) | desktop arm, before the restart | puts the DisplayPort monitor at 144 Hz before the WindowServer restart. Needs the head-0 mode list flag and `phxboot-b15` (plus `phxboot-b15-2pipe` with two monitors, `phxboot-m7` with one); `last` = the rate remembered in `phxboot-rate-last` |
@@ -510,15 +518,18 @@ Flags read by the helper scripts, not by the daemon itself:
 | `phxboot-c3-off` | `m7_boot.sh` | turns off the cold-boot PHY SRAM load (on by default) |
 | `phxboot-rate-last` | `m7_boot.sh`, written by `b15_boot.sh` | state file: the last stable rates |
 
-The upstream reference machine runs with `auto`, `sdma`, `cg`, `uclk` (`456`), `m7`, `m7-aocmodes`, `m7-aoc144`, `m7-modes`,
+The upstream reference machine runs with `auto`, `uclk` (`456`), `m7`, `m7-aocmodes`, `m7-aoc144`, `m7-modes`,
 `m7-head1`, `m7-rate` (`165`), `aoc-rate` (`144`), `dispovr`, `b15`, `b15-dpm`, `b15-2pipe`, `b15-2pipe-sr`,
 `b15-2pipe-p0pf`, `hotplug`, `hotplug0` (`2`), `dpwatch` (`2`) and `vcn`. Most of these are tuned to its two monitors.
-A reasonable first set on one monitor is `sdma`, `cg` and `uclk` (`456`); add `auto` once a desktop boot has worked
-(section 8).
+Start with no flag at all on one monitor; add `auto` once a desktop boot has worked (section 8), and `uclk` (`456`) only
+if the picture glitches while the GPU works.
 
-The LaunchDaemon can also pass `PHXBOOT_NO_SDMA=1`, `PHXBOOT_NO_CG=1`, `PHXBOOT_NO_UCLK=1`, `PHXBOOT_NO_AOC=1`,
-`PHXBOOT_NO_VCN=1`, `PHXBOOT_NO_B15=1` or `PHXBOOT_NO_WATCH=1` in its `EnvironmentVariables` to skip a step regardless
-of the flags.
+Upstream's flags `phxboot-sdma` and `phxboot-cg` (power saving) are gone: both steps always run, because without them the
+idle card draws about 250 W, its hotspot at 110 °C and the fans at full.
+
+The LaunchDaemon can also pass `PHXBOOT_NO_UCLK=1`, `PHXBOOT_NO_AOC=1`, `PHXBOOT_NO_VCN=1`, `PHXBOOT_NO_B15=1` or
+`PHXBOOT_NO_WATCH=1` in its `EnvironmentVariables` to skip a step regardless of the flags. `PHXBOOT_NO_WATCH=1` also ends
+the check that restarts a lost temperature guard.
 
 ### 7.4 The login-window guard
 
@@ -541,6 +552,40 @@ So the daemon manages that key (unless `/Library/Vermilion/phxboot-b21guard` hol
 With the guard on, do not set `SHOWFULLNAME` by hand during a session: the shutdown hook records the current value as
 yours.
 
+### 7.5 The temperature guard
+
+`phxctl guard` is a small process of its own (root, logs to `/var/log/phxguard.log`). The bring-up starts it, and it reads
+the card's temperatures once a second. The card's own protection stays in charge: its firmware controls the fan, lowers the
+clocks at its limits (110 °C hotspot, 108 °C memory) and trips at 118 °C. The guard is a second line below that, for the
+case that this driver, which is not AMD's, brings the card into a state its firmware cannot cool. It switches the **PC** off
+when
+
+- hotspot or memory is at or above 105 °C three times in a row (95 °C after a bring-up that failed),
+- the card has not told its temperature for 20 seconds, or
+- the hotspot is at 85 °C or more and the fan has stood still for 10 seconds.
+
+```sh
+sudo /Library/Vermilion/sbin/phxctl temps          # temperatures, fan and power right now
+sudo /Library/Vermilion/sbin/phxctl guard status   # is it running?
+```
+
+- After it switched the PC off, the reason is in `/var/db/phxguard.tripped`. While that file exists, the bring-up refuses to
+  start the card. Find out why first (fan, dust, the log), then remove it: `sudo rm /var/db/phxguard.tripped`.
+- The daemon checks every 15 seconds that the guard still runs and starts it again if not (`the temperature guard is gone`).
+- **Exception:** with a second monitor lit out of phase at boot (`phxboot-m7`), messages to the card's power controller can
+  hang it, so the guard stays off for that boot. The log then says `NOTHING WATCHES THE CARD'S TEMPERATURE this boot`.
+- Keep the Mac from sleeping (section 10): a card that slept does not answer any more, and the guard then switches the PC
+  off.
+
+### 7.6 Off, not restart
+
+- After Linux, Windows or a macOS session with this driver, **shut the PC down** and switch it on again before the next start
+  with this driver. A card can stay as it is through a restart, and the bring-up refuses such a card (`warm card`).
+- The daemon does the same by itself: once it has started the card, every way back to the firmware framebuffer switches the
+  PC off instead of restarting it.
+- `sudo killall shutdown` cancels every planned shutdown, also one you planned yourself. The bring-up does that at its end,
+  so it refuses to start while a shutdown is already planned.
+
 ## 8. First boot and checks
 
 ### 8.1 First boot: no desktop arm
@@ -548,7 +593,7 @@ yours.
 Leave `phxboot-auto` and `phxboot-desktop` out and `phxfb-squat` unset for the first boot. The daemon then powers the
 GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffer.
 
-1. Reboot.
+1. Shut the PC down and switch it on again (7.6).
 2. Check that the boot kext is loaded and which build:
 
    ```sh
@@ -562,8 +607,8 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
    ```
 
    Each boot starts with a `== <date> <time> phxboot(navi31, ...)` header; look at the last one. This boot should show
-   `== bring-up + claim ==`, `navi31 up: compute + gfx queues ready`, `NMXAccel up`, `no desktop arm: GOP + Metal for apps`
-   and `done <time>`. If `/var/log/phxboot.log` does not exist, the daemon never ran: the GPU stays unaccelerated
+   `== bring-up + claim ==`, `idle: ok`, `guard: on, the PC goes off at 105 C`, `navi31 up: compute + gfx queues ready, power saving and
+   temperature guard on`, `NMXAccel up`, `no desktop arm: GOP + Metal for apps` and `done <time>`. If `/var/log/phxboot.log` does not exist, the daemon never ran: the GPU stays unaccelerated
    until sections 6 and 7 are done. `phx-stage` = `E3` does not mean the bring-up happened.
 
 4. Check the kernel side and Metal:
@@ -575,6 +620,9 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
 
    `metaltest` must print `Metal devices: 1`. `sysctl debug | grep phx` lists every Vermilion sysctl.
 
+5. Look at the temperature: `sudo /Library/Vermilion/sbin/phxctl temps`. An idle RX 7900 XTX with the power saving on was
+   measured (by another fork) at 62-70 W, a hotspot of 43-52 °C and the memory at 64-70 °C, with its fan standing still.
+
 ### 8.2 Turn on the accelerated desktop
 
 ```sh
@@ -582,20 +630,20 @@ sudo touch /Library/Vermilion/phxboot-auto
 sudo nvram phxfb-squat=1
 ```
 
-Reboot, and **do not log in until the login window has come back once**: on this squat boot the screen stays dark
+Shut down, switch on again, and **do not log in until the login window has come back once**: on this squat boot the screen stays dark
 until the daemon arms the display, then WindowServer restarts once. After the
 login, `tail /var/log/phxboot.log` should show `Metal device ready`, `AGDC up`, `restarting WindowServer once`,
 `watching 120s for crashes`, `SUCCESS at <time>`, `phxfb-squat re-armed for the next boot` and `done`.
 `sysctl debug.nvaccel_iop_ok` grows while the screen changes (frames drawn by the GPU).
 
-### 8.3 Never reboot before `done`
+### 8.3 Never shut down before `done`
 
 From the moment the daemon touches the in-progress mark until `SUCCESS`, a boot that ends without the daemon's own
 shutdown handling counts as a failed attempt: the next boot finds `/var/db/phxboot.pending`, logs
 `previous attempt did not finish -> GOP`, turns the kill switch on and stays on the firmware framebuffer. A clean
 restart or shutdown (launchd sends TERM) is handled: the daemon logs `clean shutdown (TERM)`, clears the mark and
 re-arms the next boot. A hang, a power cut, a forced power-off or a job killed before its TERM handler ran is not.
-After `SUCCESS` the late steps still send SMU and display commands until `done`. Waiting for `done` before any reboot
+After `SUCCESS` the late steps still send SMU and display commands until `done`. Waiting for `done` before any shutdown
 avoids all of these; on the upstream reference machine a warm reboot in a fallback state once hung after OpenCore and needed a
 power cycle.
 
@@ -604,7 +652,8 @@ power cycle.
 - The login window shows name and password fields instead of the avatar (the guard of 7.4).
 - The desktop works but is composited on the CPU; apps may still get Metal.
 - `/var/log/phxboot.log` says why: `kill switch present`, `previous attempt did not finish -> GOP`,
-  `bring-up FAILED`, `previous bring-up did not finish`, or `FAIL (<reason>): reverting to GOP` (the reason names the
+  `bring-up refused` (the line before it says why, 7.2), `bring-up FAILED`, `previous bring-up did not finish`,
+  `safe mode`, `VermilionAccel is not loaded`, or `FAIL (<reason>): reverting to GOP` (the reason names the
   step: no `phx-build`, `NMXAccel did not start`, `PhxAMDFB never took the panel`, `Metal device never came up`,
   `a user is logged in`, `AGDC never armed`, `WindowServer crashed/hung N times`). A GPU hang also leaves a dump in
   `/var/log/phxhang-<time>/`.
@@ -619,7 +668,8 @@ power cycle.
    sudo nvram phxfb-squat=1
    ```
 
-3. Reboot once and wait for `done`.
+   If the log says the temperature guard switched the PC off, see 7.5 first.
+3. Shut the PC down, switch it on again and wait for `done`.
 
 Do not leave `/Library/GPUBundles/nvmtl-allow.txt` restricted before a desktop boot: after a failure the daemon writes
 a "test tools only" list until the next boot rewrites it, and with such a list `metaltest` gets no device and the
@@ -641,7 +691,7 @@ To remove the inherited driver stack completely, in this order:
 
    ```sh
    sudo launchctl bootout system/local.phxboot
-   sudo rm -f /Library/LaunchDaemons/local.phxboot.plist /var/db/phxboot.pending /var/db/phxboot.bringup
+   sudo rm -f /Library/LaunchDaemons/local.phxboot.plist /var/db/phxboot.pending /var/db/phxboot.bringup /var/db/phxguard.tripped
    sudo nvram -d phxfb-squat
    sudo nvram -d phxfb-boot
    ```
@@ -707,7 +757,8 @@ The following limitations were observed or documented upstream; this fork's XTX 
   sudo pmset -a powernap 0 tcpkeepalive 0 womp 0
   ```
 
-  Do not use Apple menu > Sleep or a short press of the power button (what they do on this stack has not been tested).
+  `sudo pmset -a disablesleep 1` also blocks Apple menu > Sleep and the power button's sleep (not tested on this stack). The
+  card does not answer after a sleep, and the temperature guard then switches the PC off (7.5).
   Display sleep leaves the display links powered.
 - **No HDMI / DisplayPort audio** from the GPU.
 - **Two monitors at most**: no third or fourth monitor.

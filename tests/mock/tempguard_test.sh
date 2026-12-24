@@ -88,9 +88,10 @@ sys.exit(0 if select.select([r], [], [], 3)[0] and not os.read(r, 1) else 1)' "$
   started; SIM_TEMPS="50 60 96 97 98" fc_ctl guard 95; until_ '[ $(count "^shutdown") -ge 1 ]'
   ok guard_hot '[ "$(grep "^shutdown" "$FAKE/log" | head -1)" = "shutdown -h now" ] && [ $(readings) = 5 ] && glog | grep -q "SWITCHING THE PC OFF: the card is at or above 95 C. Last reading: hotspot 98 C"'
   ok guard_new_maximum 'glog | grep -q "new maximum: hotspot 60 C"'
+  ok guard_note 'grep -Eq "^20[0-9-]* [0-9:]*, the card is at or above 95 C\. Last reading: hotspot 98 C, edge" "$FAKE/guard.tripped"'
   fc_ctl guard stop; fc_ctl guard status; ok guard_off_means_off '[ $RC = 0 ]'
   ok guard_asks_again 'until_ "[ \$(count ^halt) -ge 1 ]" && [ $(count "^shutdown -h now") = 4 ] && grep -q "^halt -q$" "$FAKE/log"'; fc_end
-  started; SIM_TEMPS="50 96 60 97 98 60" fc_ctl guard 95; until_ '[ $(readings) -ge 12 ]'; ok guard_two_hot_ones_pass '! grep -q "^shutdown" "$FAKE/log"'; fc_end
+  started; SIM_TEMPS="50 96 60 97 98 60" fc_ctl guard 95; until_ '[ $(readings) -ge 12 ]'; ok guard_two_hot_ones_pass '! grep -q "^shutdown" "$FAKE/log" && [ ! -e "$FAKE/guard.tripped" ]'; fc_end
   started; SIM_MEM=105 fc_ctl guard; ok guard_memory 'until_ "[ \$(count ^shutdown) -ge 1 ]"'; fc_end
 
   # silent (three messages of the start, ten readings, then nothing): each try takes the kext 4 s, the sixth is the last
@@ -158,6 +159,9 @@ mut fan_cold_too $G 'r->hot < GPU_FAN_C || r->fan > 0' 'r->fan > 0'
 mut fan_percent_only $G '|| r->rpm >= 250' ''
 mut fan_adds_up $G '         g->fan_reads = 0;' '         ;'
 mut not_closer $G '? GPU_CLOSER : GPU_FINE;' '? GPU_FINE : GPU_FINE;'
+mut calm_board_only $G 'r->board > r->chip ? r->board : r->chip' 'r->board'
+mut calm_no_power $G 'return w > 0 && w <=' 'return w <='
+mut calm_more $G 'GPU_IDLE_W = 150,' 'GPU_IDLE_W = 151,'
 mut near_memory $G ' || r->mem >= g->max - GPU_NEAR_C ?' ' ?'
 mut limit_above_the_cards $G 'GPU_MAX_C = 105,' 'GPU_MAX_C = 108,'
 
@@ -172,12 +176,14 @@ mut one_try $C 'const int kr = read_temps(&r, 3), max' 'const int kr = read_temp
 mut temps_never_hot $C '      if (hot)
          return 3;' ''
 mut temps_memory $C 'const bool hot = r.hot >= max || r.mem >= max;' 'const bool hot = r.hot >= max;'
-mut idle_at_once $C 'calm = r.board <= GPU_IDLE_W ? calm + 1 : 0;' 'calm++;'
+mut idle_at_once $C 'calm = gpu_is_calm(&r) ? calm + 1 : 0;' 'calm++;'
 mut idle_one_reading $C 'if (hot || calm == 2 ||' 'if (hot || (calm && (calm = 2)) ||'
 mut idle_hot $C 'const bool hot = r.hot >= GPU_START_MAX_C;' 'const bool hot = false;'
 mut idle_never_ends $C ' || PHX_NOW() >= end) {' ') {'
 mut limits_twice $C 'const int kr = smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS);' 'const int kr = smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS) | smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS);'
 mut only_logged $C '         power_off();
+' ''
+mut no_note $C '         leave_note(why, &r);
 ' ''
 mut restarts_instead $C '{"shutdown", "-h", "now", NULL}' '{"shutdown", "-r", "now", NULL}'
 mut later $C '{"shutdown", "-h", "now", NULL}' '{"shutdown", "-h", "+3", NULL}'

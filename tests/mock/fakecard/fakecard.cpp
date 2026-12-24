@@ -16,16 +16,19 @@
 //
 // $FAKE/log gets one line for everything that reached the card, in order:
 //   wreg <reg> <value> | smn <dword> <value> | raw <cmd> <6 words> | loadfw <type> <fw_buf offset> <size> | autoload |
-//   ring create|destroy | smu <msg> <arg> | dal <msg> <arg> | vramw <offset> <value>
+//   ring create|destroy | smu <msg> <arg> | dal <msg> <arg> | vramw <offset> <value> | stage <fw_buf offset> <first dword>
 // and "kext: ..." for every IOLog line, so a refusal shows as "kext: PhxBringup: refused ...".
 //
 // Knobs (environment; default = a cold card on which everything works):
 //   SIM_SOS=<v>              C2PMSG_81 before the start-up (default 0 = cold); SIM_BL=<v> C2PMSG_35 (default: 0x80000000,
-//                            ready for a command, until the secure OS runs, then 0)
+//                            ready for a command, until the secure OS runs, then 0); SIM_BL_ERROR=<v> the bootloader
+//                            command after which it reads 0x80000005, an error, for good
 //   SIM_NO_SOS=1             the secure OS never starts; SIM_HDP_REMAP=<v> the NBIO remap register (0x385C)
 //   SIM_NO_KEXT=1            no kext; SIM_READ_ERROR=1: every register read fails
-//   SIM_FAIL=<log line>      the call with this log line (a prefix is enough) fails: no answer from the PSP / the power
-//                            controller, a wreg ends with an IOKit error
+//   SIM_FAIL=<log line>      the call with this log line (a prefix is enough, a $ at the end stands for the line's end)
+//                            fails: no answer from the PSP / the power controller, everything else ends with an IOKit error
+//   SIM_REG_STUCK=<reg>      a write to this register is taken and changes nothing
+//   SIM_BOOTLOAD=<v>         RLC_RLCS_BOOTLOAD_STATUS once the graphics core is up (default 0xc000001f)
 //   SIM_FEATURES="<hi> <lo>" running features after EnableAllSmuFeatures (default as measured on the 7900 XTX)
 //   SIM_TEMPS="a b c"        hotspot per metrics read in C, the last one repeats (default 45); - = answered OK, but the
 //                            card wrote no table; SIM_MEM=<C> memory temperature (default: 8 below the hotspot)
@@ -65,7 +68,7 @@ static constexpr size_t kVram = 0x10000000;                                 // t
 static constexpr uint32_t kRing = 0x3000000, kSmuTable = 0x9000000;
 struct Card {
     uint32_t magic, reg[kRegs];
-    uint32_t sos, smuUp, smuMsgs, featuresOn, autoload, metricsReads;
+    uint32_t sos, blError, smuUp, smuMsgs, featuresOn, autoload, metricsReads;
     uint64_t ringMc;
     // what the kext keeps between calls
     uint32_t smnIndex; phxguard::SmuFirmware smuFw; phxguard::SmuTables smuTables; SInt32 refused; uint32_t why, what, value;
@@ -90,7 +93,7 @@ static void vlogLine(const char *pre, const char *fmt, va_list ap) {
 static void logLine(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vlogLine("", fmt, ap); va_end(ap); }
 static bool fcQuiet;   // regguard_test.cpp sweeps a quarter of a million refusals
 static void IOLog(const char *fmt, ...) { if (fcQuiet) return; va_list ap; va_start(ap, fmt); vlogLine("kext: ", fmt, ap); va_end(ap); }
-static bool simFail(const char *line) { const char *f = getenv("SIM_FAIL"); return f && *f && !strncmp(line, f, strlen(f)); }
+static bool simFail(const char *line) { const char *f = getenv("SIM_FAIL"); return f && *f && !strncmp((std::string(line) + "$").c_str(), f, strlen(f)); }
 
 static void *mapFile(const char *name, size_t size, bool *fresh) {
     char p[400];
@@ -117,12 +120,12 @@ static uint32_t cardRead(uint32_t r) {
     const bool gfxUp = card->autoload && card->featuresOn;
     switch (r) {
     case 0x16091: return card->sos;                                         // C2PMSG_81
-    case 0x16063: return envHex("SIM_BL", card->sos ? 0 : 0x80000000u);     // C2PMSG_35
+    case 0x16063: return card->blError ? 0x80000005u : envHex("SIM_BL", card->sos ? 0 : 0x80000000u);     // C2PMSG_35
     case 0x1607A: return card->sos ? 0x00310035u : 0;                       // C2PMSG_58
     case 0x16080: return card->sos ? 0x80000000u : 0;                       // C2PMSG_64
     case 0x00E4D: return envHex("SIM_HDP_REMAP", 0x385Cu);                  // where the HDP flush register is
     case 0x021A0: return 0;                                                 // CP_STAT
-    case 0x0EE82: return gfxUp ? 0xC000001Fu : 0;                           // RLC_RLCS_BOOTLOAD_STATUS
+    case 0x0EE82: return gfxUp ? envHex("SIM_BOOTLOAD", 0xC000001Fu) : 0;                           // RLC_RLCS_BOOTLOAD_STATUS
     case 0x0E068: return gfxUp ? 0x0B1F4B00u : 0;                           // IMU firmware version
     case 0x01285: return (card->reg[0x12E0] & 1) && card->reg[0xF89A] == 0x08084000u ? 0x46DEE557u : 0;   // SDMA0_STATUS_REG, bit 0 idle
     case 0x01885: return (card->reg[0x18E0] & 1) && card->reg[0xF8BA] == 0x08084000u ? 0x46DEE557u : 0;   // SDMA1_STATUS_REG
@@ -133,7 +136,8 @@ static uint32_t cardRead(uint32_t r) {
 }
 static void cardWrite(uint32_t r, uint32_t v) {
     logLine("wreg 0x%x 0x%x", r, v);
-    card->reg[r] = v;
+    if (r != envHex("SIM_REG_STUCK", ~0u)) card->reg[r] = v;
+    if (r == 0x16063 && v == envHex("SIM_BL_ERROR", ~0u)) card->blError = 1;
     if (r == 0x0F) logLine("smn 0x%x 0x%x", card->reg[0x0E] >> 2, v);
     if (r == 0x16063 && v == 0x00020000u && !getenv("SIM_NO_SOS")) card->sos = 0x000EB03Fu;
 }
@@ -222,7 +226,8 @@ struct PhxBringup {
             if (!card->sos) r = kIOReturnNotReady;
             else if (card->ringMc) r = kIOReturnBusy;
             else if (off != kRing) r = kIOReturnBadArgument;
-            else { card->ringMc = fbMcBase + off; logLine("ring create"); }
+            else if (logLine("ring create"); simFail("ring create")) r = kIOReturnTimeout;
+            else card->ringMc = fbMcBase + off;
         } else if (op == 2) { card->ringMc = 0; logLine("ring destroy"); }
         out[0] = cardRead(0x16080); out[1] = card->ringMc;
         return r;
@@ -307,12 +312,22 @@ kern_return_t IOConnectCallMethod(io_connect_t, uint32_t sel, const uint64_t *in
     case PHXN_SEL_DBG_VRAM_WRITE: {
         if (in[0] + 4 > kVram) return kIOReturnBadArgument;
         const uint32_t v = static_cast<uint32_t>(in[1]);
-        logLine("vramw 0x%x 0x%x", static_cast<uint32_t>(in[0]), v);
+        snprintf(line, sizeof(line), "vramw 0x%x 0x%x", static_cast<uint32_t>(in[0]), v);
+        logLine("%s", line);
+        if (simFail(line)) return kIOReturnError;
         memcpy(vram + in[0], &v, 4);
         return 0;
     }
     case PHXN_SEL_DBG_FW_STAGE:
         if (in[0] + sinsz > PHX_VRAM_FWBUF_SIZE) return kIOReturnBadArgument;
+        if (static bool first = true; first) {                              // a phxctl process stages one piece
+            uint32_t v;
+            memcpy(&v, sin, 4);
+            snprintf(line, sizeof(line), "stage 0x%x 0x%x", static_cast<uint32_t>(in[0]), v);
+            logLine("%s", line);
+            if (simFail(line)) return kIOReturnError;
+            first = false;
+        }
         memcpy(vram + PHX_VRAM_FWBUF_OFF + in[0], sin, sinsz);
         return 0;
     case PHXN_SEL_DBG_PSP_SUBMIT: return gKext.pspSubmit(static_cast<uint32_t>(in[0]), o);

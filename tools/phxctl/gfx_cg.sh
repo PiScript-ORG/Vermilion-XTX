@@ -4,6 +4,7 @@
 # (gfx_v11_0 update_gfx_clock_gating; register values from a register trace of Linux amdgpu on this card).
 # Without it the PMFW counts GFX as always busy (100 % activity, ~250 W and 110 C hotspot at idle).
 # "off" writes back the values our bring-up leaves (hardware reset values). Run with sudo on the box; GC must be idle.
+# navi31_up.sh runs "on" at every start.
 set -eu
 P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
 r() { "$P" regs "$1" | awk '$2 ~ /^0x/ {print $2}'; }   # audit fix: a "(error)" read used to count as 0 in the RMWs below
@@ -26,6 +27,7 @@ on)
     w 0xec48 0x000600c1          # RLC_CGTT_MGCG_OVERRIDE: MGCG/MGLS on (Linux steps through 607c1, 605c1, 604c1)
     w 0x306a $(( $(r 0x306a) | 0x003c0000 ))   # CP_INT_CNTL
     safe_exit
+    [ "$(r 0xec48) $(r 0xec49)" = "0x000600c1 0x0000363f" ] || echo "gfx_cg.sh: WARNING: clock gating does not read back as written"
     show ;;
 off)
     safe_enter

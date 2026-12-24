@@ -14,13 +14,15 @@
  *   phxctl idle [<s>]                     waits (15 s) until the idle card draws little power; exit 1 = it does not, 3 = hot
  *   phxctl limits                         the limits the card has of its own, from its power table
  *   phxctl guard [<max C>]                stays behind and switches the PC off when the card gets hotter than that (105),
- *                                         stops answering, or gets hot with its fan standing still. Replaces an older one
+ *                                         stops answering, or gets hot with its fan standing still. Replaces an older one.
+ *                                         /var/log/phxguard.log; its reason also in /var/db/phxguard.tripped (navi31_up.sh)
  *   phxctl guard stop | status
  *
  * Absolute offsets = IP discovery segment base + Linux register offset (hardware/dumps/firebat_u6c/ip_discovery.txt):
  * GC segment 0 = 0x1260, segment 1 = 0xA000.
  */
 #include <IOKit/IOKitLib.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
@@ -191,6 +193,7 @@ static int serve(void)
 #define PHX_HALT "/sbin/halt"
 #define PHX_GUARD_LOCK "/var/run/phxguard.lock"
 #define PHX_GUARD_LOG "/var/log/phxguard.log"
+#define PHX_GUARD_TRIPPED "/var/db/phxguard.tripped"
 #define PHX_NAP nap
 #define PHX_NOW now_ms
 static void nap(unsigned ms)
@@ -274,7 +277,7 @@ static int idle(int seconds)   // 0, 1 = still at full power, 3 = too hot, or re
       if (kr)
          return kr;
       const bool hot = r.hot >= GPU_START_MAX_C;
-      calm = r.board <= GPU_IDLE_W ? calm + 1 : 0;
+      calm = gpu_is_calm(&r) ? calm + 1 : 0;
       if (hot || calm == 2 || PHX_NOW() >= end) {
          printf("idle: %s: %s\n", hot ? "TOO HOT" : calm == 2 ? "ok" : "NOT idle, the card still draws full power", temps_text(&r));
          return hot ? 3 : calm == 2 ? 0 : 1;
@@ -342,6 +345,20 @@ static int guard_lock(void)   // ends the guard that runs, if any, and takes its
    return -1;
 }
 
+// For the next boot: while this note is there, navi31_up.sh does not start the card. Otherwise the boot service would start
+// it again at once, and with a dead fan the PC would go off a few minutes after every boot.
+static void leave_note(const char *why, const struct gpu_reading *r)
+{
+   FILE *f = fopen(PHX_GUARD_TRIPPED, "w");
+   char when[32];
+   time_t t = time(NULL);
+   strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&t));
+   if (!f || fprintf(f, "%s, %s. Last reading: %s\n", when, why, temps_text(r)) < 0 || fflush(f) || fsync(fileno(f)))
+      say("cannot write %s: %s", PHX_GUARD_TRIPPED, strerror(errno));
+   if (f)
+      fclose(f);
+}
+
 static volatile sig_atomic_t guard_told_to_stop;
 static void on_term(int sig)
 {
@@ -376,6 +393,7 @@ static int guard_run(int max)
       const enum gpu_next next = gpu_guard_step(&g, got ? &r : NULL, PHX_NOW(), why, sizeof why);
       if (next == GPU_OFF) {
          say("SWITCHING THE PC OFF: %s. Last reading: %s", why, temps_text(&r));
+         leave_note(why, &r);
          power_off();
       }
       if (got && r.hot >= top + 5) {

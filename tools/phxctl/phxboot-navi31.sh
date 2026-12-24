@@ -121,11 +121,19 @@ release(){ sysctl -w debug.phxfb_hold=0 >/dev/null 2>&1; }
 apps_only(){ printf '# phxboot: Metal for test tools only\n' > "$ALLOW"; }
 DENY="mediaanalysisd photoanalysisd Spotlight Dock"   # NotificationCenter allowed again 2026-10-26 (BIG_PAGE fix); iconservicesagent allowed 2026-10-26: its "?" icons were cold shader compiles, not broken rendering
 all_apps(){ { printf '# phxboot: Metal for every app%s\n' "$1"; for d in $DENY; do printf -- '-%s\n' "$d"; done; printf '*\n'; [ -z "$2" ] || printf '%s\n' "$2"; } > "$ALLOW"; }
-# revert to a safe GOP boot: drop the panel/arm, consume the one-shots, reboot.
+# How the box goes down to come back on the firmware display. Off, not a restart, once this boot started the card: a card can
+# stay as it is through a restart, the start-up refuses one that runs, and nothing would watch its temperature. Off too when
+# phxfb-squat is still set although it was deleted (NVRAM writes blocked): each restart would end here again, forever.
+UPTRIED=0
+godown(){ local why=""; sync
+  if [ $UPTRIED = 1 ]; then why="this boot started the card, and only losing its power surely resets it"
+  elif nvram phxfb-squat >/dev/null 2>&1; then why="phxfb-squat cannot be cleared (NVRAM write-protected?)"; fi
+  if [ -n "$why" ]; then echo "the PC switches off instead of restarting: $why"; sync; shutdown -h now; else shutdown -r now; fi; }
+# revert to a safe GOP boot: drop the panel/arm, consume the one-shots, go down.
 # The clean-shutdown TERM trap is dropped first: the TERM of the reboot below must not run it (it would log a clean
 # shutdown and re-arm phxfb-squat after a failure).
 m2_fail(){ trap - TERM; echo "FAIL ($1): reverting to GOP"; b21_on "FAIL: the next boot is GOP"; touch "$FAILF"; apps_only; sysctl -w debug.phxagdc=0 >/dev/null 2>&1
-           nvram -d phxfb-boot; nvram -d phxfb-squat; rm -f "$MARK" "$DESKTOP"; sync; shutdown -r now; exit 0; }
+           nvram -d phxfb-boot; nvram -d phxfb-squat; rm -f "$MARK" "$DESKTOP"; godown; exit 0; }
 # Login-window guard (11-04): a WindowServer without Metal (the first
 # one of every boot until the restart below, or the only one of a GOP boot) aborts in QuartzCore CA::OGL push_surface when
 # loginwindow draws the Memoji lock-screen avatar. SHOWFULLNAME true (name + password fields) avoids the avatar. loginwindow
@@ -298,30 +306,35 @@ wait_fb(){ for i in $(seq 1 90); do ioreg -rc IOFramebuffer -d0 | grep -q 'class
 echo "squat boot (PhxFBSquatter holds IOFramebuffer, no IONDRV console): $SQUAT (decided by $SQWHY)"
 if [ $REFUSE = 1 ]; then
     echo "refusing: $UNSAFE can be changed by a non-root user, who could then run code as root here (docs/INSTALL.md: root-owned PHX_ROOT and PHX_SBIN; PHXBOOT_ALLOW_INSECURE=1 in the LaunchDaemon overrides)"; release
-    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
+    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }
     exit 0
 fi
 # a squat boot has no display until we arm, so every early exit on one must reboot (back to IONDRV) instead
 if [ -e "$OFF" ]; then
   echo "kill switch present"; rm -f "$BMARK"; release   # a bring-up mark left with it would set it again after rm phxboot-off
-  [ $SQUAT = 1 ] && { echo "squat boot with the kill switch on: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
+  [ $SQUAT = 1 ] && { echo "squat boot with the kill switch on: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }
+  exit 0
+fi
+if [ "$(sysctl -n kern.safeboot 2>/dev/null)" = 1 ]; then   # Safe Mode is for getting out of trouble, and has no VermilionAccel
+  echo "safe mode: the card is not started"; release
+  [ $SQUAT = 1 ] && { echo "squat boot in safe mode: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }
   exit 0
 fi
 if [ -e "$MARK" ]; then
   echo "previous attempt did not finish -> GOP (kill switch on, one-shots cleared)"; touch "$OFF"
   rm -f "$MARK" "$DESKTOP"; nvram -d phxfb-boot; nvram -d phxfb-squat; sync
-  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; shutdown -r now; }
+  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; godown; }
   exit 0
 fi
-# Audit fix (bring-up reboot loop): bringup_navi31.sh arms `shutdown -r +3` (its PSP watchdog) and leaves it armed when a
-# step fails, and a failure that repeats on every boot (untested board, firmware, VBIOS) used to reboot the box every few
-# minutes, forever. BMARK is set before the bring-up and cleared once NMXAccel is up (it covers the SDMA / clock gating /
-# UCLK steps and the claim too; MARK takes over from there on a desktop boot); a failed bring-up sets the kill switch, and
+# Audit fix (bring-up reboot loop): bringup_navi31.sh arms `shutdown -h +3` (its timer) and leaves it armed when a
+# step fails, and a failure that repeats on every boot (untested board, firmware, VBIOS) used to take the box down every few
+# minutes, forever. BMARK is set before the bring-up and cleared once NMXAccel is up (it covers the UCLK pin and the claim
+# too; MARK takes over from there on a desktop boot); a failed bring-up sets the kill switch, and
 # a boot that finds BMARK (the box hung or went down in between) does the same without a second try.
 if [ -e "$BMARK" ]; then
   echo "previous bring-up did not finish (it hung, or the box went down during it) -> GOP (kill switch on, one-shots cleared; rm $OFF to try again)"
   touch "$OFF"; rm -f "$BMARK" "$DESKTOP"; nvram -d phxfb-boot; nvram -d phxfb-squat; release; sync
-  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; shutdown -r now; }
+  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; godown; }
   exit 0
 fi
 
@@ -335,30 +348,52 @@ ioreg -l | grep -q '"phx-build"' || { [ $DESK = 1 ] && m2_fail "PhxBringup not l
 # PhxAMDFB takes the panel at start only with phxfb-boot set (it clears it at once)
 [ $DESK = 1 ] && nvram phxfb-boot=1
 # PhxAccel lives in the AuxKC, which does not always load it at boot
-kmutil showloaded 2>/dev/null | grep -q org.vermilion.accel || kmutil load -p "$ACCEL" 2>&1 | tail -2
+accel_loaded(){ kmutil showloaded 2>/dev/null | grep -q org.vermilion.accel; }
+accel_loaded || kmutil load -p "$ACCEL" 2>&1 | tail -2
+if ! accel_loaded; then echo "VermilionAccel is not loaded: nothing could use the card, so it is not started"
+  [ $DESK = 1 ] && m2_fail "VermilionAccel not loaded"
+  release; exit 0
+fi
 echo "== bring-up + claim =="
 # audit: the kexts give the GPU physical system-memory addresses (kIOMemoryMapperNone); an active VT-d remapper does not map them
 ioreg -rc AppleVTD -d0 2>/dev/null | grep -q AppleVTD && echo "WARNING: AppleVTD (VT-d DMA remapping) is active: the GPU's system-memory accesses are not mapped for it (docs/XTX.md: VT-d off or OpenCore DisableIoMapper)"
 touch "$BMARK"; sync
-UPOUT=$(bash "$G/phxctl/navi31_up.sh" 2>&1); echo "$UPOUT" | tail -4
+UPTRIED=1; UPOUT=$(bash "$G/phxctl/navi31_up.sh" 2>&1); UPRC=$?; echo "$UPOUT" | tail -40
+if [ $UPRC = 3 ]; then   # "refused: ...": not a failure, nothing was written to the card (a warm one, mostly: it was started before)
+  UPTRIED=0; rm -f "$BMARK"; nvram -d phxfb-boot; sync
+  echo "bring-up refused: no claim this boot, no kill switch"
+  [ $SQUAT = 1 ] && { echo "squat boot: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; exit 0; }
+  case "$UPOUT" in *"refused: warm card"*) if [ -e "$AUTO" ] && [ ! -e "$FAILF" ]; then rearm "for the start after a full power-off"; fi;; esac
+  release; exit 0
+fi
 if ! echo "$UPOUT" | grep -q "navi31 up:"; then
   # no claim on a GPU whose queues did not pass their tests (a GOP boot would hand it to every app)
   touch "$OFF"; rm -f "$BMARK"; sync
-  echo "bring-up FAILED: kill switch on ($OFF) so the next boot does not repeat it (its PSP watchdog may still reboot this one); no claim this boot"
+  echo "bring-up FAILED: kill switch on ($OFF) so the next boot does not repeat it; no claim this boot; the PC switches itself off within 3 minutes"
   [ $DESK = 1 ] && m2_fail "bring-up failed"
   release; exit 0
 fi
-# Idle power: clock gating and the UCLK pin right after the GPU is up, not only after `done`: without them the card sat at
-# ~110 C hotspot / 260 W for the ~2 min of the boot; the late calls below re-apply them after
-# vcn_boot.
+# From here on the GPU is up, its power saving (sdma_idle.sh, gfx_cg.sh) is on and the temperature guard runs: navi31_up.sh
+# does all that and says "up" only then. The late clock gating below re-applies it after vcn_boot.
+# The guard asks the power controller for its table every second. guard_off / guard_on: around m7_boot.sh light. guard_check
+# (watch_hangs, every 15 s): a guard that is gone is started again.
+GUARD=1
+guard_on(){ GUARD=1; echo "$(date '+%T') $("$PHXCTL" guard 2>&1 | tail -1)"; }
+guard_off(){ GUARD=0; "$PHXCTL" guard stop 2>&1 | tail -1; }
+guard_check(){ [ $GUARD = 1 ] || return 0; "$PHXCTL" guard status >/dev/null 2>&1 && return 0
+  echo "$(date '+%F %T') the temperature guard is gone: starting it again"; guard_on; }
 # M7 (10-29): the second monitor at boot when $G/phxboot-m7 exists (m7_boot.sh = tools/phxctl/m7_boot.sh):
 # light (pipe 1 stream) before the AGDC arm, bind (head 1 + plane + flip) after it, so the ONE WindowServer restart
 # below already sees both displays. Any M7 failure is logged and undone; the boot goes on with one monitor.
 M7LIT=0; M7PHASE=0; M7BOUND=0
 m7_light(){ [ -e "$G/phxboot-m7" ] || return 0
   [ -e "$G/m7_boot.sh" ] || { echo "m7: $G/m7_boot.sh missing"; return 0; }
+  guard_off
   sh "$G/m7_boot.sh" light; r=$?
-  [ $r = 0 ] && { M7LIT=1; M7PHASE=1; }; [ $r = 3 ] && M7LIT=1; return 0; }
+  [ $r = 0 ] && { M7LIT=1; M7PHASE=1; }; [ $r = 3 ] && M7LIT=1
+  if [ "$M7LIT" = 1 ] && [ "$M7PHASE" != 1 ]; then   # see `done` below: an SMU message then stalls the PMFW
+    echo "WARNING: NOTHING WATCHES THE CARD'S TEMPERATURE this boot: pipe 1 is lit out of phase, and the temperature guard would stall the power controller (rm $G/phxboot-m7 to have it back)"
+  else guard_on; fi; return 0; }
 m7_bind(){ [ "$M7LIT" = 1 ] || return 0
   if sh "$G/m7_boot.sh" bind; then M7BOUND=1; else echo "m7: bind failed: one monitor this boot"; fi; return 0; }
 # 11-01: two head-1 features validated live on 10-31/11-01, each
@@ -476,26 +511,15 @@ aoc_boot(){ [ -e "$AOCRATE" ] || return 0
   echo "aocboot: head 0 resync answered '$id', not id 2: the AOC back to 60"
   sh "$G/b15_boot.sh" aocback 2>&1; return 0; }
 cg_boot(){
-  [ -e "$G/phxboot-cg" ] || return 0
   [ -e "$G/gfx_cg.sh" ] || { echo "cg: $G/gfx_cg.sh missing"; return 0; }
-  echo "cg: $(PHXCTL=$G/phxctl.bin sh "$G/gfx_cg.sh" on 2>&1 | tail -1 | cut -c1-120)"; }
+  echo "cg: $(PHXCTL=$PHXCTL sh "$G/gfx_cg.sh" on 2>&1 | tail -1 | cut -c1-120)"; }
 # Memory clock hard minimum (MHz in $G/phxboot-uclk, e.g. 456): without the DAL hand-off a UCLK switch under GPU load
 # underflows the display (glitches under video decode); needs kext >= b71
 uclk_boot(){
   [ -e "$G/phxboot-uclk" ] || return 0
   [ -e "$G/uclk.sh" ] || { echo "uclk: $G/uclk.sh missing"; return 0; }
-  echo "uclk: $(PHXCTL=$G/phxctl.bin sh "$G/uclk.sh" pin "$(cat "$G/phxboot-uclk")" 2>&1 | tail -1 | cut -c1-120)"; }
-# Idle power root cause: the RLC grants CGCG only once both SDMA engines report idle; never-started engines stay "busy" and
-# the card idles at ~150 W with PMFW activity 100 %. Start their queue 0 idle, before cg_boot.
-sdma_boot(){
-  [ -e "$G/phxboot-sdma" ] || return 0
-  [ -e "$G/sdma_idle.sh" ] || { echo "sdma: $G/sdma_idle.sh missing"; return 0; }
-  echo "sdma: $(PHXCTL=$G/phxctl.bin sh "$G/sdma_idle.sh" 2>&1 | tail -1 | cut -c1-100)"; }
-if echo "$UPOUT" | grep -q "navi31 up:"; then   # only on a GPU that came up (gfx_cg.sh polls the RLC)
-  [ "${PHXBOOT_NO_SDMA:-0}" = 1 ] || sdma_boot
-  [ "${PHXBOOT_NO_CG:-0}" = 1 ] || cg_boot
-  [ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
-fi
+  echo "uclk: $(PHXCTL=$PHXCTL sh "$G/uclk.sh" pin "$(cat "$G/phxboot-uclk")" 2>&1 | tail -1 | cut -c1-120)"; }
+[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
 # AOC at 144 (10-31): with $G/phxboot-m7-aocmodes or -aoc144, PhxAMDFB head 0
 # lists the AOC's 60 and 144 Hz modes. It reads the kext's phx-pipe0-modes once, when it starts at the claim below, so the
 # kext flag goes up first (kext b101+; an older kext has no such sysctl: one mode as before). The switch itself stays
@@ -649,9 +673,9 @@ else
   [ "${PHXBOOT_NO_VCN:-0}" = 1 ] || vcn_boot
 fi
 
-# 10-28: with $G/phxboot-cg present, after "done": GFX clock gating as Linux enables it (gfx_cg.sh on). Without it the
-# idle card runs ~250 W at a 110 C hotspot with the fans at full.
-[ "${PHXBOOT_NO_CG:-0}" = 1 ] || cg_boot
+# 10-28, after "done": GFX clock gating as Linux enables it (gfx_cg.sh on; navi31_up.sh turned it on already). Without it
+# the idle card runs ~250 W at a 110 C hotspot with the fans at full.
+cg_boot
 if [ "$M7LIT" = 1 ] && [ "$M7PHASE" != 1 ]; then
   [ -e "$G/phxboot-uclk" ] && echo "uclk: late pin skipped: pipe 1 lit at boot (an SMU message then stalls the PMFW)"
 else
@@ -680,6 +704,7 @@ watch_hangs(){ local base n now first=0 wsp p c silent=0 it=0
   base=$(ls "$DR" 2>/dev/null | grep -c '^WindowServer-.*\.ips$'); wsp=$(wspid)
   while nap 15; do
     it=$((it+1)); [ -n "${PHXBOOT_WATCH_MAX:-}" ] && [ $it -gt "$PHXBOOT_WATCH_MAX" ] && return 0
+    guard_check
     dpwatch_check   # 11-03 S3: the DP stream watcher's new STUCK / recovery / fix events into this log
     p=$(wspid)
     if [ -n "$p" ] && [ -n "$wsp" ] && [ "$p" != "$wsp" ]; then
@@ -691,7 +716,7 @@ watch_hangs(){ local base n now first=0 wsp p c silent=0 it=0
     n=$((n+base)); [ $n -gt $base ] || continue
     now=$(date +%s); [ $first = 0 ] && first=$now
     if [ $((n-base)) -ge 2 ]; then
-      echo "$(date '+%F %T') WindowServer hung $((n-base))x on GPU: reverting to GOP"; b21_on "revert to GOP after the hangs"; gpu_dump "WindowServer hung $((n-base))x"; touch "$FAILF"; nvram -d phxfb-boot; nvram -d phxfb-squat; rm -f "$DESKTOP"; sync; shutdown -r now; return
+      echo "$(date '+%F %T') WindowServer hung $((n-base))x on GPU: reverting to GOP"; b21_on "revert to GOP after the hangs"; gpu_dump "WindowServer hung $((n-base))x"; touch "$FAILF"; nvram -d phxfb-boot; nvram -d phxfb-squat; rm -f "$DESKTOP"; godown; return
     fi
     [ $((now-first)) -gt 300 ] && { base=$(ls "$DR" 2>/dev/null | grep -c '^WindowServer-.*\.ips$'); silent=0; first=0; }
   done; }

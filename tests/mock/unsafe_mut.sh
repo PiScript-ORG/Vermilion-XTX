@@ -35,9 +35,9 @@ mut symlink_trusted     "audit_unsafe_symlink audit_unsafe_symlink_mb" '\( -type
 mut guard_before_check  "audit_unsafe_b21_leak audit_unsafe_b21_create" 'if [ $REFUSE = 1 ]; then echo "b21guard: not run (unsafe install, refused below)"
 elif b21_ok' 'if b21_ok'
 mut tools_dir_skipped   "unsafe_refused unsafe_squat" 'for p in "$0" "$G" "$MB" "$PHXCTL" "$ACCEL"; do' 'for p in "$0" "$MB" "$PHXCTL" "$ACCEL"; do'
-mut squat_no_reboot     "unsafe_squat"          '[ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }' ':'
-mut refusal_goes_on     "unsafe_refused"        '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }
-    exit 0' '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; sync; shutdown -r now; }'
+mut squat_no_reboot     "unsafe_squat"          '[ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }' ':'
+mut refusal_goes_on     "unsafe_refused"        '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }
+    exit 0' '    [ $SQUAT = 1 ] && { echo "squat boot with an unsafe install: rebooting onto IONDRV"; nvram -d phxfb-squat; godown; }'
 mut allow_ignored       "unsafe_allowed"        'if [ "${PHXBOOT_ALLOW_INSECURE:-0}" = 1 ]; then' 'if false; then'
 # audit F11: the ACL check. In the trees every allow entry is refused, above them all but the read-only ones; the
 # patterns themselves are covered entry by entry by acl_test.sh, these break the wiring

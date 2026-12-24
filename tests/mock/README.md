@@ -42,7 +42,8 @@ bash vmflush_test.sh           # XTX fork, audit K-11: vmBind / vmFlushUser (ext
 bash vcnstuck_test.sh          # XTX fork, audit K-13: gpuRetiredMask (extracted) against a model with VCN slower than 200 ms: a stuck VCN entry still counts for BO, table and VMID lifetimes, only fence waits skip it, the GC queues never wait for VCN; 4 mutations CAUGHT
 bash edidsrc_test.sh           # XTX fork, audit K-18 (in part): PhxDdc.h scanoutSource follows the board connector table (built as is and with another board's table); PhxVbios.h parse on a synthesized AtomBIOS image and 300k corrupted ones (ASan); 1 mutation CAUGHT
 bash regguard_test.sh          # XTX fork: the card guard (kext b128 / b129, PhxRegGuard.h): the kext's own writeReg / pspRaw / loadIpFw / doDbgSmu (extracted) on the simulated card of fakecard/: every register the tools write passes, everything that leads to the BIOS chip, voltages, power and thermal limits or the fan is refused and nothing reaches the card; no table from the power controller before it knows where to put one; the real start-up, power-saving scripts and mesboot run against it; source checks; 59 mutations CAUGHT
-bash tempguard_test.sh         # XTX fork: `phxctl temps | idle | limits | guard`, the watch over the card's heat: the rule itself (tempguard_test.c, tools/phxctl/gputemp.h) on whole evenings of readings; the real phxctl on the simulated card (too hot, silent, an old table, a fan that stands still), the guard as a process of its own; phxctl is built with recorders in place of /sbin/shutdown and /sbin/halt; 57 mutations CAUGHT
+bash tempguard_test.sh         # XTX fork: `phxctl temps | idle | limits | guard`, the watch over the card's heat: the rule itself (tempguard_test.c, tools/phxctl/gputemp.h) on whole evenings of readings; the real phxctl on the simulated card (too hot, silent, an old table, a fan that stands still), the guard as a process of its own; phxctl is built with recorders in place of /sbin/shutdown and /sbin/halt; 61 mutations CAUGHT
+bash bringup_test.sh           # XTX fork: the start-up (navi31_up.sh, bringup_navi31.sh, sdma_idle.sh, gfx_cg.sh) with the real phxctl on the simulated card: what a good start sends and in which order; 18 refusals with nothing sent; every single thing a good start sends (180) fails once: it stops right there and the timer that switches the PC off stays armed; wrong answers, missing protections, heat, a lost timer; 78 mutations CAUGHT
 bash fd3_shader_test.sh      # FD-3: submit_test fd3 / fd3ok gfx11 shader + IB (tools/phxctl/fd3_shader.h): LLVM golden encodings, independent disassembly, PM4 walk, submit_test wiring (+ fd3 rec, b127); 12 header mutations CAUGHT
 bash recover_test.sh         # b127 debug.phxrecover (src/vermilion-boot/PhxRecover.h): STATUS decode, kill value per VMID, stall clock, stalled-head ownership, decision (refused with phxfaultdef off, only the VMID STATUS names), 1 ms x 10 kill loop, CNTL clear pulse, never MMHUB; glue source checks (poll in every lock-free wait, never under gpuLock, lost context refused); 21 header mutations CAUGHT
 ./run.sh -k                    # keep the work dirs (to debug a FAIL)
@@ -53,7 +54,7 @@ bash m7test.sh                 # the M7 second-monitor boot script m7_boot.sh (m
 bash dettest.sh                # det.sh -p <pipe> show/clear/set/rollback (must be 11/11)
 bash b21guard_mut.sh           # 15 mutations of the login-window guard (b21_on / b21_off and their hooks), each CAUGHT by run.sh b21_* (11-04)
 bash unsafe_mut.sh             # XTX fork: 43 mutations of the unsafe-install refusal (unsafe_install, its ACL check: audit F11; absent paths, links on the way, the kext), each CAUGHT by run.sh unsafe_* / audit_unsafe_* / acl_*; runs acl_test.sh first where present (ACL_TEST=<path>). As root only
-bash upfail_mut.sh             # audit: 6 mutations of the bring-up mark (no retry after a failed / hung bring-up), each CAUGHT by run.sh audit_upfail_* / audit_cg_hang
+bash upfail_mut.sh             # audit: 22 mutations of how the daemon takes a bring-up that fails, hangs or refuses (the mark, the kill switch, off or restart, Safe Mode) and of its temperature-guard checks, each CAUGHT by run.sh
 PHX_MOCK_TMP=/tmp bash run.sh  # XTX fork: scratch dirs under /tmp instead of /private/tmp (Linux); every suite refuses to run without one
 ```
 
@@ -96,6 +97,10 @@ run.sh's remaining cost is the daemon itself and one `/bin/sleep 0.01` per `slee
 daemon's wall-clock loops and its background jobs).
 
 ## Scenarios in run.sh (each one = a failure mode that used to cost a reboot)
+
+XTX fork: once the daemon has started the card, it switches the PC off (`shutdown -h now`, `expect_poweroff`) where the table
+says reboot; before that it still reboots (`expect_reboot`).
+
 | scenario | injects | expects |
 |---|---|---|
 | happy | everything OK | SUCCESS, killall once, no reboot |
@@ -118,6 +123,9 @@ daemon's wall-clock loops and its background jobs).
 | hotplug_off/on/bootarg/bootarg_like/fail/nohead1/nom7/nodesk (11-01) | ~/gpu/phxboot-hotplug absent / present / boot-arg -phxhotplugoff / a look-alike boot-arg / the write refused / bind failed / no M7 / not a desktop boot | `debug.phxhotplug=2` written exactly once only with the flag on a desktop boot with head 1 bound, after SUCCESS + `done` (WindowServer restarted) and before `b15: started`; one log line with rc + read-back; a refusal is logged and the boot goes on |
 | gamma_off/on/pref_true/pref_absent/nocdpref/busy/busy_stuck/fail/nohead1/nodesk (11-01) | ~/gpu/phxboot-gamma, the cdpref answer, EBUSY once / always, EPERM | `debug.phxgamma=1` once at the same stage (EBUSY: up to 3 writes, anything else: 1); the pref is logged, **never set** (any `cdpref set/delete` fails the scenario) |
 | flags_both, flags_term | both flags; a TERM during the crash watch | one write each, hotplug before gamma before b15; TERM = no write |
+| refused_warm, refused_then_cold, refused_desk, refused_warm_failed, refused_squat (XTX fork) | navi31_up.sh exits 3: a warm card | no claim, no kill switch, no mark; a squat boot goes back to the firmware display; `phxboot-auto` arms the next start, not after a real failure |
+| safe_mode, safe_mode_squat, accel_missing, accel_missing_squat, nvram_stuck (XTX fork) | Safe Mode; VermilionAccel does not load; phxfb-squat cannot be cleared | the card is not started; no endless restarts: power-off when the variable stays |
+| guard_left_alone, guard_gone, guard_m7, guard_m7_unlit, guard_m7_phase (XTX fork) | the temperature guard runs / dies; the second monitor lights, fails, or comes up out of phase | not touched / started again / off only around `m7_boot.sh light`; out of phase: off, with a loud WARNING |
 
 ## b15test.sh (10-29)
 `sh tests/mock/b15test.sh` runs tools/phxctl/b15_boot.sh (the idle-power display recipe the daemon starts with

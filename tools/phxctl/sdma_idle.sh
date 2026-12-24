@@ -1,13 +1,17 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# sdma_idle.sh (box, root, after navi31_up.sh): the idle-power (fan) fix. Our stack never uses the SDMA engines, but the RLC grants
-# GFX coarse-grain clock gating only after both engines report idle (RLC_RLCS_SDMA_INT_STAT 0xEEF5 = 0x003). A halted,
-# never-started engine stays "busy" (0x300) forever: PMFW GFX activity 100 %, ~150 W idle. This starts queue 0 of SDMA0
+# sdma_idle.sh (box, root; navi31_up.sh runs it): the idle-power (fan) fix. Our stack never uses the SDMA engines, but the RLC grants
+# GFX coarse-grain clock gating only after both engines report idle. A halted, never-started engine stays "busy" forever:
+# PMFW GFX activity 100 %, ~150 W idle with clock gating on. This starts queue 0 of SDMA0
 # and SDMA1 the way Linux sdma_v6_0_gfx_resume does (CNTL with CTXEMPTY, F32 unhalt, a 4 KiB ring with rptr writeback
 # and wptr polling in VRAM 0xA1E0000 / 0xA1E8000, inside mesboot's free work area), with no work queued: enabling the
-# ring is enough for the engine to report idle. Prints the RLC's SDMA state. PHXCTL overrides the phxctl path.
+# ring is enough for the engine to report idle. Stops at a register that cannot be written. The last line is for the log:
+# SDMA0/1_STATUS_REG (bit 0 = idle, as sdma_v6_0_is_idle reads it) and RLC_RLCS_SDMA_INT_STAT (0x003 on upstream's RX 7900
+# XT; an RX 7900 XTX showed 0x300 at every start and still went idle). What counts is the power the card draws then:
+# `phxctl idle`. PHXCTL overrides the phxctl path.
 P=${PHXCTL:-${PHX_ROOT:-$HOME/gpu}/phxctl.bin}
-w(){ "$P" wreg "$1" "$2" >/dev/null; }; v(){ "$P" vramw "$1" "$2" >/dev/null; }
+w(){ "$P" wreg "$1" "$2" >/dev/null || { echo "sdma_idle.sh: register $1 not written"; exit 1; }; }
+v(){ "$P" vramw "$1" "$2" >/dev/null || { echo "sdma_idle.sh: VRAM at $1 not written"; exit 1; }; }
 h(){ printf '0x%x' "$1"; }
 for N in 0 1; do
   o=$((N * 0x600)); F=$((0xf89a + N * 0x20)); VB=$((0xa1e0000 + N * 0x8000))
@@ -26,4 +30,4 @@ for N in 0 1; do
   w $(a 0x12e0) 0x00841815; w $(a 0x12ea) 0x00000101         # RB_ENABLE, IB_ENABLE
 done
 sleep 1
-echo "sdma idle: RLC_RLCS_SDMA_INT_STAT $("$P" regs 0xeef5 | awk '{print $2}') (0x00000003 = both idle)"
+echo "sdma: SDMA0_STATUS_REG, SDMA1_STATUS_REG, RLC_RLCS_SDMA_INT_STAT:" $("$P" regs 0x1285 0x1885 0xeef5 | awk '{print $2}')

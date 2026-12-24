@@ -68,7 +68,10 @@ exit 0
 EOF
   cat >"$BIN/navi31_up.sh" <<'EOF'
 #!/bin/bash
-echo "navi31 bring-up: PSP/SMU/RLC/MES/KIQ queues ok"; echo "navi31 up: compute + gfx queues ready"; exit 0   # the real script's success line
+# SIM_REFUSE=<text>: the start-up refuses (nothing written to the card), as navi31_up.sh ends then
+[ -z "${SIM_REFUSE:-}" ] || { echo "refused: $SIM_REFUSE: nothing was written to the card"; exit 3; }
+echo "navi31 bring-up: PSP/SMU/RLC/MES/KIQ queues ok"
+echo "navi31 up: compute + gfx queues ready, power saving and temperature guard on"; exit 0   # the real script's success line
 EOF
   cat >"$BIN/sysctl" <<'EOF'
 #!/bin/bash
@@ -161,7 +164,7 @@ case "${1:-}" in
         [ "$oid" = "${SIM_SYSCTL_FAIL:-}" ] && { echo "sysctl: $2: Operation not permitted" >&2; exit 1; }
         echo "${2#*=}" >"$st/val.$oid"; echo "$oid: 0 -> ${2#*=}";;
       esac; exit 0;;
-  -n) case "${2:-}" in debug.phxagdc) echo "${SIM_AGDC:-1}";; debug.nvaccel_iop_ok) echo 128;; kern.bootargs) echo "${SIM_BOOTARGS:-keepsyms=1}";;
+  -n) case "${2:-}" in debug.phxagdc) echo "${SIM_AGDC:-1}";; debug.nvaccel_iop_ok) echo 128;; kern.bootargs) echo "${SIM_BOOTARGS:-keepsyms=1}";; kern.safeboot) echo "${SIM_SAFE:-0}";;
         debug.phxhotplug|debug.phxhotplug0|debug.phxgamma) rd "$st/val.$2" 0; echo "$RV";; *) echo 0;; esac; exit 0;;
 esac
 exit 0
@@ -233,16 +236,26 @@ EOF
   cat >"$BIN/nvram" <<'EOF'
 #!/bin/bash
 st="${SIM_STATE:-/tmp}"
-case "${1:-}" in -d) echo "nvram -d $2" >>"$st/nvram.log"; exit 0;; *=*) echo "nvram set $1" >>"$st/nvram.log"; exit 0;; *) exit 1;; esac
+# SIM_NVRAM_STUCK=1: a delete changes nothing (firmware or OpenCore that blocks NVRAM writes); then phxfb-squat still reads back
+case "${1:-}" in -d) echo "nvram -d $2" >>"$st/nvram.log"; exit 0;; *=*) echo "nvram set $1" >>"$st/nvram.log"; exit 0;;
+  phxfb-squat) [ "${SIM_NVRAM_STUCK:-0}" = 1 ] && { printf 'phxfb-squat\t1\n'; exit 0; }; exit 1;; *) exit 1;; esac
 EOF
   cat >"$BIN/kmutil" <<'EOF'
 #!/bin/bash
 st="${SIM_STATE:-/tmp}"
-case "${1:-}" in showloaded) [ -e "$st/accel" ] && echo "  160 0 org.vermilion.accel (0.1)";; load) echo "kmutil $*" >>"$st/kmutil.log"; : >>"$st/accel";; esac
+case "${1:-}" in showloaded) [ -e "$st/accel" ] && echo "  160 0 org.vermilion.accel (0.1)";; load) echo "kmutil $*" >>"$st/kmutil.log"; [ "${SIM_NO_ACCEL:-0}" = 1 ] || : >>"$st/accel";; esac
 exit 0
 EOF
   cat >"$BIN/phxctl" <<'EOF'
 #!/bin/bash
+# guard / guard stop / guard status: logged to $st/guard.log with the pipe 1 state; SIM_GUARD_DIES=1: gone at the first look
+st="${SIM_STATE:-/tmp}"
+if [ "${1:-}" = guard ]; then
+  [ -e "$st/m7light" ] && l=yes || l=no
+  case "${2:-}" in
+    status) [ "${SIM_GUARD_DIES:-0}" = 1 ] && [ ! -e "$st/guarded" ] && { echo "guard: not running"; exit 1; }; echo "guard: running, pid 77"; exit 0;;
+    *) echo "guard ${2:-start} light=$l" >>"$st/guard.log"; [ -n "${2:-}" ] || : >"$st/guarded"; echo "guard: ${2:-start} (mock)"; exit 0;; esac
+fi
 echo "GRBM_STATUS 0x02004: 0xa0003028 (mock)"; exit 0
 EOF
   cat >"$BIN/launchctl" <<'EOF'
@@ -354,6 +367,7 @@ world() {   # world: a fresh fake root + default-healthy SIM_* config
   SIM_LW_BROKEN_AT_TERM=0 SIM_LW_FAIL=""   # 11-04 login-window guard
   SIM_LS_FAIL="" SIM_LS_FAIL_BATCH=""   # audit F11: the ACL listing of this path fails; listings of several paths fail
   SIM_TERM_LATE="" SIM_SHUTDOWN_TERM=0
+  SIM_REFUSE="" SIM_SAFE=0 SIM_NVRAM_STUCK=0 SIM_NO_ACCEL=0 SIM_GUARD_DIES=0   # 2026-12 card safety
   # 11-03 first-WindowServer fix: its model off, no silent crashes, the watch after `done` off
   SIM_WSMODEL=0 SIM_WS_SILENT="" SIM_WS_LATE_SILENT="" SIM_WS_LATE_LOGOUT="" SIM_DEFAULTS_FAIL="" SIM_WS_REWRITE=0 SIM_SHUTDOWN_W15=0 SIM_RESAVE="" SIM_OFFER_GATE=0 SIM_OFFER_LATE="" SIM_HEAD0_SINGLE=0 SIM_NO_SOLO=0 SIM_AOCBOOT1_RC=0; NOWATCH=1; WATCHMAX=""
   X_DEFAULTS=""; X_PREFS_ORIG=0; X_PREFS=""
@@ -389,8 +403,9 @@ expect_nolog()   { X_NOLOG="$X_NOLOG
 $1"; }
 expect_killall() { X_KILLALL=1; }      # killall -9 WindowServer MUST have been issued
 expect_no_killall(){ X_KILLALL=0; }    # killall MUST NOT have been issued (safety)
-expect_reboot()  { X_REBOOT=1; }       # m2_fail / watch issued shutdown -r
-expect_no_reboot(){ X_REBOOT=0; }
+expect_reboot()  { X_REBOOT=1; }       # shutdown -r now, and no power-off: only before this boot started the card
+expect_poweroff(){ X_REBOOT=2; }       # shutdown -h now, and no restart: a card that was started is not left running through one
+expect_no_reboot(){ X_REBOOT=0; }      # neither
 
 # boot: one daemon run on the current world (go = boot + the checks). 11-03: the first WindowServer (pid 12345) reads the
 # fake system prefs ONCE, before the daemon runs (SkyLight create_server_preferences): its copy
@@ -403,7 +418,7 @@ boot() {
            SIM_BRINGUP SIM_CLAIM SIM_NMXACCEL SIM_PHXFB SIM_FB SIM_METAL SIM_AGDC SIM_USERS SIM_CRASH_PER_STEP SIM_TERM_IN_WATCH SIM_WS_NORESTART SIM_SQUAT SIM_SQUAT_LATE SIM_AGDC_LATE \
            SIM_BOOTARGS SIM_SYSCTL_FAIL SIM_GAMMA_BUSY SIM_CDPREF SIM_NO_RESYNC SIM_RESYNC_ID SIM_NMODES SIM_AOCBOOT_RC \
            SIM_TERM_LATE SIM_SHUTDOWN_TERM SIM_MARK="$FR/var/db/phxboot.pending" \
-           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL SIM_LS_FAIL SIM_LS_FAIL_BATCH
+           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL SIM_LS_FAIL SIM_LS_FAIL_BATCH SIM_REFUSE SIM_SAFE SIM_NVRAM_STUCK SIM_NO_ACCEL SIM_GUARD_DIES
     export PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin"
     env PHXBOOT_G="$FR/gpu" PHXBOOT_HOME="$FR" PHXBOOT_LOG="$LOGF" PHXBOOT_MARK="$FR/var/db/phxboot.pending" \
         PHXBOOT_OFF="$FR/gpu/phxboot-off" PHXBOOT_DESKTOP="$FR/gpu/phxboot-desktop" \
@@ -432,8 +447,9 @@ go() {   # go <name>
   while IFS= read -r p; do [ -n "$p" ] || continue; grep -Eq -- "$p" "$LOGF" && { ok=0; why="$why unexpected/$p/;"; }; done <<<"$X_NOLOG"
   if [ "$X_KILLALL" = 1 ]; then [ -e "$ST/killall.log" ] || { ok=0; why="$why killall NOT issued;"; }; fi
   if [ "$X_KILLALL" = 0 ]; then [ -e "$ST/killall.log" ] && { ok=0; why="$why killall WAS issued (unsafe!);"; }; fi
-  if [ "$X_REBOOT" = 1 ]; then [ -e "$ST/shutdown.log" ] || { ok=0; why="$why reboot NOT issued;"; }; fi
-  if [ "$X_REBOOT" = 0 ]; then [ -e "$ST/shutdown.log" ] && { ok=0; why="$why reboot WAS issued;"; }; fi
+  if [ "$X_REBOOT" != -1 ]; then
+    local down=0; [ -e "$ST/shutdown.log" ] && { grep -q '^shutdown -r now ' "$ST/shutdown.log" && down=1; grep -q '^shutdown -h now ' "$ST/shutdown.log" && down=$((down+2)); }
+    [ $down = "$X_REBOOT" ] || { ok=0; why="$why went down: $down, not $X_REBOOT (0 not at all, 1 restart, 2 power-off, 3 both);"; }; fi
   : >>"$ST/nvram.log"
   while IFS= read -r p; do [ -n "$p" ] || continue; grep -Eq -- "$p" "$ST/nvram.log" || { ok=0; why="$why nvram missing/$p/;"; }; done <<<"$X_NVRAM"
   while IFS= read -r p; do [ -n "$p" ] || continue; grep -Eq -- "$p" "$ST/nvram.log" && { ok=0; why="$why nvram unexpected/$p/;"; }; done <<<"$X_NONVRAM"
@@ -474,18 +490,18 @@ go() {   # go <name>
 # ---------------------------------------------------------------------------------------------- scenarios
 sc_happy() {            world; expect_rc 0; expect_log 'PhxAMDFB on panel'; expect_log 'Metal device ready'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go happy; }
 sc_metal_stderr_guard(){ world; expect_rc 0; expect_log 'Metal device ready after'; expect_log 'SUCCESS'; expect_nolog 'Metal device never came up'; expect_killall; go metal_stderr_guard; }   # proves the 2>&1 fix: metaltest logs only to stderr
-sc_metal_fail() {       world; SIM_METAL=0; expect_rc 0; expect_log 'FAIL \(Metal device never came up\)'; expect_no_killall; expect_reboot; go metal_fail; }
-sc_phxfb_fail() {       world; SIM_PHXFB=0; expect_rc 0; expect_log 'FAIL \(PhxAMDFB never took the panel'; expect_no_killall; expect_reboot; go phxfb_fail; }
-sc_nmxaccel_fail() {    world; SIM_NMXACCEL=0; expect_rc 0; expect_log 'FAIL \(NMXAccel did not start\)'; expect_no_killall; expect_reboot; go nmxaccel_fail; }
-sc_user_logged() {      world; SIM_USERS="user console 2026 Oct 24"; expect_rc 0; expect_log 'a user is logged in'; expect_no_killall; expect_reboot; go user_logged; }
+sc_metal_fail() {       world; SIM_METAL=0; expect_rc 0; expect_log 'FAIL \(Metal device never came up\)'; expect_no_killall; expect_poweroff; go metal_fail; }
+sc_phxfb_fail() {       world; SIM_PHXFB=0; expect_rc 0; expect_log 'FAIL \(PhxAMDFB never took the panel'; expect_no_killall; expect_poweroff; go phxfb_fail; }
+sc_nmxaccel_fail() {    world; SIM_NMXACCEL=0; expect_rc 0; expect_log 'FAIL \(NMXAccel did not start\)'; expect_no_killall; expect_poweroff; go nmxaccel_fail; }
+sc_user_logged() {      world; SIM_USERS="user console 2026 Oct 24"; expect_rc 0; expect_log 'a user is logged in'; expect_no_killall; expect_poweroff; go user_logged; }
 sc_killswitch() {       world; touch "$FR/gpu/phxboot-off"; expect_rc 0; expect_log 'kill switch present'; expect_no_killall; expect_no_reboot; expect_nolog 'bring-up'; go killswitch; }
 sc_mark_recovery() {    world; mkdir -p "$FR/var/db"; touch "$FR/var/db/phxboot.pending"; expect_rc 0; expect_log 'previous attempt did not finish'; expect_no_killall; expect_no_reboot; go mark_recovery; }
 sc_not_desktop() {      world; DESK=0; expect_rc 0; expect_log 'no desktop arm: GOP'; expect_no_killall; expect_no_reboot; expect_nolog 'SUCCESS'; go not_desktop; }
-sc_crash_loop() {       world; SIM_CRASH_PER_STEP=1; expect_rc 0; expect_log 'WindowServer crashed/hung'; expect_killall; expect_reboot; expect_nolog 'SUCCESS'; go crash_loop; }
-sc_ws_norestart() {     world; SIM_WS_NORESTART=1; expect_rc 0; expect_log 'no WindowServer after the restart'; expect_killall; expect_reboot; go ws_norestart; }
-sc_agdc_fail() {        world; SIM_AGDC=-6; expect_rc 0; expect_log 'AGDC failed to arm'; expect_no_killall; expect_reboot; expect_nolog 'SUCCESS'; go agdc_fail; }        # M2: silent AGDC failure must NOT false-SUCCESS
+sc_crash_loop() {       world; SIM_CRASH_PER_STEP=1; expect_rc 0; expect_log 'WindowServer crashed/hung'; expect_killall; expect_poweroff; expect_nolog 'SUCCESS'; go crash_loop; }
+sc_ws_norestart() {     world; SIM_WS_NORESTART=1; expect_rc 0; expect_log 'no WindowServer after the restart'; expect_killall; expect_poweroff; go ws_norestart; }
+sc_agdc_fail() {        world; SIM_AGDC=-6; expect_rc 0; expect_log 'AGDC failed to arm'; expect_no_killall; expect_poweroff; expect_nolog 'SUCCESS'; go agdc_fail; }        # M2: silent AGDC failure must NOT false-SUCCESS
 sc_agdc_late() {        world; SIM_AGDC_LATE=3; expect_rc 0; expect_log 'AGDC up after'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go agdc_late; }   # oid appears late: the arm must be retried, not lost
-sc_agdc_never() {       world; SIM_AGDC=0; expect_rc 0; expect_log 'AGDC never armed'; expect_no_killall; expect_reboot; expect_nolog 'SUCCESS'; go agdc_never; }
+sc_agdc_never() {       world; SIM_AGDC=0; expect_rc 0; expect_log 'AGDC never armed'; expect_no_killall; expect_poweroff; expect_nolog 'SUCCESS'; go agdc_never; }
 # squat mode: desktop-arm comes from PhxFBSquatter being present (no phxboot-desktop file)
 sc_squat_happy() {      world; DESK=0; SIM_SQUAT=1; AUTOF=1; expect_log 'squat boot .*: 1'; expect_log 'SUCCESS'; expect_log 'phxfb-squat re-armed'; expect_nvram 'set phxfb-boot=1'; expect_nvram 'set phxfb-squat=1'; expect_killall; expect_no_reboot; X_KMLOAD=1; go squat_happy; }
 sc_squat_noauto() {     world; DESK=0; SIM_SQUAT=1; expect_log 'SUCCESS'; expect_nolog 're-armed'; expect_nonvram 'set phxfb-squat'; expect_killall; expect_no_reboot; go squat_noauto; }
@@ -499,9 +515,9 @@ sc_unsafe_allowed() {   world; ALLOWINS=1; chmod g+w "$FR/gpu/phxctl/navi31_up.s
                         expect_log 'SUCCESS'; expect_killall; go unsafe_allowed; }
 sc_squat_killswitch() { world; DESK=0; SIM_SQUAT=1; AUTOF=1; touch "$FR/gpu/phxboot-off"; expect_log 'rebooting onto IONDRV'; expect_nolog 'bring-up'; expect_no_killall; expect_reboot; go squat_killswitch; }
 sc_squat_mark() {       world; DESK=0; SIM_SQUAT=1; AUTOF=1; touch "$FR/var/db/phxboot.pending"; expect_log 'previous attempt did not finish'; expect_log 'rebooting onto IONDRV'; expect_nvram '-d phxfb-squat'; expect_no_killall; expect_reboot; go squat_mark; }
-sc_squat_metal_fail() { world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_METAL=0; expect_log 'FAIL \(Metal device never came up\)'; expect_nvram '-d phxfb-squat'; expect_nonvram 'set phxfb-squat'; expect_no_killall; expect_reboot; go squat_metal_fail; }
-sc_squat_user() {       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_USERS="user console"; expect_log 'a user is logged in'; expect_nonvram 'set phxfb-squat'; expect_no_killall; expect_reboot; go squat_user; }
-sc_squat_crash() {      world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_CRASH_PER_STEP=1; expect_log 'WindowServer crashed/hung'; expect_log 'GPU state .*GRBM_STATUS|GRBM_STATUS'; expect_nonvram 'set phxfb-squat'; expect_reboot; go squat_crash; }
+sc_squat_metal_fail() { world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_METAL=0; expect_log 'FAIL \(Metal device never came up\)'; expect_nvram '-d phxfb-squat'; expect_nonvram 'set phxfb-squat'; expect_no_killall; expect_poweroff; go squat_metal_fail; }
+sc_squat_user() {       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_USERS="user console"; expect_log 'a user is logged in'; expect_nonvram 'set phxfb-squat'; expect_no_killall; expect_poweroff; go squat_user; }
+sc_squat_crash() {      world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_CRASH_PER_STEP=1; expect_log 'WindowServer crashed/hung'; expect_log 'GPU state .*GRBM_STATUS|GRBM_STATUS'; expect_nonvram 'set phxfb-squat'; expect_poweroff; go squat_crash; }
 vcn_stub(){ mkdir -p "$FR/gpu/vcnup"; printf '#!/bin/bash\necho "vcn_up stub"\nexit %s\n' "$1" > "$FR/gpu/vcnup/vcn_up.sh"; chmod +x "$FR/gpu/vcnup/vcn_up.sh"; }
 sc_vcn_off() {          world; vcn_stub 0; expect_log 'SUCCESS'; expect_nolog 'vcn:'; expect_no_reboot; go vcn_off; }
 sc_vcn_up() {           world; vcn_stub 0; touch "$FR/gpu/phxboot-vcn"; expect_log 'SUCCESS'; expect_log 'vcn: up, ring adopted, MMHUB VM on'; expect_no_reboot; go vcn_up; }
@@ -512,7 +528,7 @@ sc_b15_on() {           world; b15_stub; touch "$FR/gpu/phxboot-b15"; expect_log
 sc_b15_missing() {      world; touch "$FR/gpu/phxboot-b15"; expect_log 'SUCCESS'; expect_log 'b15: .*b15_boot.sh missing'; expect_no_reboot; go b15_missing; }
 sc_b15_nodesk() {       world; DESK=0; b15_stub; touch "$FR/gpu/phxboot-b15"; expect_log 'b15: not a desktop boot'; expect_nolog 'b15: stub ran'; expect_no_reboot; go b15_nodesk; }
 # M7 boot bring-up: the stub prints whether the AGDC was armed and WindowServer restarted when it ran (order proof)
-m7_stub(){ printf '#!/bin/sh\nk=no; [ -e "$SIM_STATE/killed" ] && k=yes\na=no; grep -q "debug.phxagdc=1" "$SIM_STATE/sysctl.log" 2>/dev/null && a=yes\necho "m7: stub $1 agdc_written=$a killed=$k"\n[ "$1" = light ] && exit ${M7_LIGHT_RC:-0}\n[ "$1" = bind ] && { [ "${M7_BIND_RC:-0}" = 0 ] && touch "$SIM_STATE/bound"; exit ${M7_BIND_RC:-0}; }\nexit 0\n' > "$FR/gpu/m7_boot.sh"; }
+m7_stub(){ printf '#!/bin/sh\n[ "$1" = light ] && : >"$SIM_STATE/m7light"\nk=no; [ -e "$SIM_STATE/killed" ] && k=yes\na=no; grep -q "debug.phxagdc=1" "$SIM_STATE/sysctl.log" 2>/dev/null && a=yes\necho "m7: stub $1 agdc_written=$a killed=$k"\n[ "$1" = light ] && exit ${M7_LIGHT_RC:-0}\n[ "$1" = bind ] && { [ "${M7_BIND_RC:-0}" = 0 ] && touch "$SIM_STATE/bound"; exit ${M7_BIND_RC:-0}; }\nexit 0\n' > "$FR/gpu/m7_boot.sh"; }
 sc_m7_off() {           world; m7_stub; expect_log 'SUCCESS'; expect_nolog 'm7:'; expect_killall; expect_no_reboot; go m7_off; }
 sc_m7_on() {            world; m7_stub; touch "$FR/gpu/phxboot-m7"; expect_log 'm7: stub light agdc_written=no killed=no'; expect_log 'm7: stub bind agdc_written=yes killed=no'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go m7_on; }
 sc_m7_light_fail() {    world; m7_stub; touch "$FR/gpu/phxboot-m7"; export M7_LIGHT_RC=1; expect_log 'm7: stub light'; expect_nolog 'm7: stub bind'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go m7_light_fail; unset M7_LIGHT_RC; }
@@ -569,7 +585,7 @@ sc_squat_term_late_watch(){ world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_TERM_LATE=5
 sc_term_late_restart(){ world; SIM_TERM_LATE=6; expect_rc 0; expect_log 'clean shutdown \(TERM\)'; expect_nolog 'watching 120s'; expect_killall; expect_no_reboot; X_NOMARK=1; go term_late_restart; }
 sc_term_late_arm() {    world; SIM_TERM_LATE=2; expect_rc 0; expect_log 'clean shutdown \(TERM\)'; expect_nolog 'AGDC up after'; expect_no_killall; expect_no_reboot; X_NOMARK=1; go term_late_arm; }
 # m2_fail's own reboot TERM must not run the clean-shutdown trap (it re-armed phxfb-squat after a crash loop)
-sc_squat_crash_shutdown_term(){ world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_CRASH_PER_STEP=1; SIM_SHUTDOWN_TERM=1; expect_rc 143; expect_log 'WindowServer crashed/hung'; expect_nolog 'clean shutdown'; expect_nonvram 'set phxfb-squat'; expect_nvram '-d phxfb-squat'; expect_reboot; X_NOMARK=1; go squat_crash_shutdown_term; }
+sc_squat_crash_shutdown_term(){ world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_CRASH_PER_STEP=1; SIM_SHUTDOWN_TERM=1; expect_rc 143; expect_log 'WindowServer crashed/hung'; expect_nolog 'clean shutdown'; expect_nonvram 'set phxfb-squat'; expect_nvram '-d phxfb-squat'; expect_poweroff; X_NOMARK=1; go squat_crash_shutdown_term; }
 # 11-02 boot rate: ~/gpu/phxboot-aoc-rate = 144 / last -> b15_boot.sh aocboot after
 # m7_bind and before the WindowServer restart, then debug.phxfb_resync=1 (id 2 = done; else b15_boot.sh aocback); every gate
 # (rate, mode-list flag, b15 two-display flags, head 1 bound + phase-aligned, b15 script, PhxAccel oid, 2 head-0 modes) skips it
@@ -602,13 +618,13 @@ sc_aocrate_b15_gone() { rate_world 144; rm "$FR/gpu/b15_boot.sh"; expect_log 'ao
 sc_aocrate_set_fail() { rate_world 144; SIM_AOCBOOT_RC=1; expect_log 'b15: stub aocboot'; expect_log 'aocboot: b15_boot.sh aocboot rc 1: the AOC stays at 60'; expect_writes 'debug.phxfb_resync' 0; expect_nolog 'aocback'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go aocrate_set_fail; }
 sc_aocrate_resync_bad(){ rate_world 144; SIM_RESYNC_ID=-3; expect_writes '^-w debug.phxfb_resync=1$' 1; expect_log "aocboot: head 0 resync answered '-3', not id 2: the AOC back to 60"; expect_log 'b15: stub aocback killed=no'; expect_order 'stub aocback' 'restarting WindowServer once'; expect_log 'SUCCESS'; expect_no_reboot; go aocrate_resync_bad; }
 sc_aocrate_nodesk() {   rate_world 144; DESK=0; expect_log 'no desktop arm'; expect_nolog 'aocboot'; expect_writes 'debug.phxfb_resync' 0; expect_no_killall; expect_no_reboot; go aocrate_nodesk; }
-sc_aocrate_user() {     rate_world 144; SIM_USERS="user console"; expect_log 'a user is logged in before arming'; expect_nolog 'stub aocboot'; expect_no_killall; expect_reboot; go aocrate_user; }
+sc_aocrate_user() {     rate_world 144; SIM_USERS="user console"; expect_log 'a user is logged in before arming'; expect_nolog 'stub aocboot'; expect_no_killall; expect_poweroff; go aocrate_user; }
 sc_nodesk_no_boot_arm(){ world; DESK=0; expect_log 'no desktop arm'; expect_nonvram 'set phxfb-boot'; expect_no_killall; expect_no_reboot; go nodesk_no_boot_arm; }
 
 sc_nodesk_rearm() {     world; DESK=0; AUTOF=1; expect_log 'no desktop arm'; expect_log 're-armed for the next boot \(GOP boot'; expect_nvram 'set phxfb-squat=1'; expect_no_killall; expect_no_reboot; go nodesk_rearm; }
 sc_nodesk_failed() {    world; DESK=0; AUTOF=1; touch "$FR/gpu/phxboot-failed"; expect_log 'NOT re-armed: the last accelerated attempt failed'; expect_nonvram 'set phxfb-squat'; expect_no_killall; expect_no_reboot; go nodesk_failed; }
 sc_nodesk_noauto() {    world; DESK=0; expect_log 'no desktop arm'; expect_nonvram 'set phxfb-squat'; expect_nolog 're-armed'; go nodesk_noauto; }
-sc_fail_marks() {       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_METAL=0; expect_log 'FAIL'; expect_reboot; expect_file "$FR/gpu/phxboot-failed"; go fail_marks; }
+sc_fail_marks() {       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_METAL=0; expect_log 'FAIL'; expect_poweroff; expect_file "$FR/gpu/phxboot-failed"; go fail_marks; }
 sc_success_clears() {   world; DESK=0; SIM_SQUAT=1; AUTOF=1; touch "$FR/gpu/phxboot-failed"; expect_log 'SUCCESS'; expect_log 're-armed .*phxboot-auto present'; expect_nofile "$FR/gpu/phxboot-failed"; go success_clears; }
 sc_squat_late() {       world; DESK=0; SIM_SQUAT=1; SIM_SQUAT_LATE=5; SIM_FB=0; AUTOF=1; expect_log 'squat boot .*: 1 \(decided by PhxFBSquatter after 5s\)'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go squat_late; }
 sc_fb_first() {         world; DESK=0; AUTOF=1; expect_log 'squat boot .*: 0 \(decided by IOFramebuffer after 0s\)'; expect_log 'no desktop arm'; go fb_first; }
@@ -714,9 +730,9 @@ sc_two_unaligned_no_solo(){ rate_world 144; export M7_LIGHT_RC=3; expect_log 'ao
 sc_one_acer() {         rate_world 144; AUTOF=1; expect_nvram "set phxfb-squat=1"; cp "$FIXT" "$ST/wsprefs.plist"; SIM_WSMODEL=1; SIM_OFFER_GATE=1; SIM_HEAD0_SINGLE=1; SIM_NMODES=0; export M7_LIGHT_RC=1
                         expect_log 'aocboot: head 0 has no 60/144 mode list \(debug.phxfb_nmodes 0\): the AOC stays at 60'; expect_nolog 'stub aocboot1'; expect_log 'first WindowServer survived'; expect_log 'head-0 offer gate open \(verified; already opened before the restart: 0 opening'
                         expect_log 'SUCCESS'; expect_killall; expect_no_reboot; expect_prefs_original; go one_acer; unset M7_LIGHT_RC; }
-sc_silent_crash_loop(){ world; SIM_WS_SILENT=5; expect_log 'watch: WindowServer pid 23456 -> 23457'; expect_log 'WindowServer crashed/hung 3 times'; expect_nolog 'SUCCESS'; expect_killall; expect_reboot; go silent_crash_loop; }
+sc_silent_crash_loop(){ world; SIM_WS_SILENT=5; expect_log 'watch: WindowServer pid 23456 -> 23457'; expect_log 'WindowServer crashed/hung 3 times'; expect_nolog 'SUCCESS'; expect_killall; expect_poweroff; go silent_crash_loop; }
 sc_silent_crash_once(){ world; SIM_WS_SILENT=1; expect_log 'watch: WindowServer pid 23456 -> 23457'; expect_log 'SUCCESS'; expect_no_reboot; go silent_crash_once; }
-sc_late_silent() {      world; NOWATCH=0; WATCHMAX=4; SIM_WS_LATE_SILENT=2; expect_log 'WindowServer pid 23456 crashed \(kernel corpse'; expect_log 'WindowServer hung 2x on GPU: reverting to GOP'; expect_reboot; go late_silent; }
+sc_late_silent() {      world; NOWATCH=0; WATCHMAX=4; SIM_WS_LATE_SILENT=2; expect_log 'WindowServer pid 23456 crashed \(kernel corpse'; expect_log 'WindowServer hung 2x on GPU: reverting to GOP'; expect_poweroff; go late_silent; }
 sc_late_logout() {      world; NOWATCH=0; WATCHMAX=4; SIM_WS_LATE_LOGOUT=2; expect_log 'WindowServer pid 23456 -> 23457 with no kernel corpse'; expect_nolog 'reverting to GOP'; expect_no_reboot; go late_logout; }
 # 11-03 S3: ~/gpu/phxboot-dpwatch (level 1 / 2) after `done`, and watch_hangs'
 # event lines. dpw_stat <read #> <DP-B STUCK> <recovered> <ended off> <fix ok> <fail> <refused> [<event kind>]: the stat text the
@@ -787,11 +803,11 @@ sc_b21_user_false() {   world; sfn_set false; expect_log "SHOWFULLNAME was .0., 
                         expect_lw '^write SHOWFULLNAME -bool false killed=no'; expect_nolw '^delete'; expect_sfn false; expect_b21orig none; expect_killall; go b21_user_false; }
 sc_b21_gop() {          world; DESK=0; expect_log 'no desktop arm: GOP'; expect_log 'ON \(daemon start\)'; expect_nolog 'b21guard: .* OFF'; expect_nolw '^delete'; expect_sfn true; expect_b21orig absent; expect_no_killall; go b21_gop; }
 sc_b21_metal_fail() {   world; SIM_METAL=0; expect_log 'FAIL \(Metal device never came up\)'; expect_log 'ON \(FAIL: the next boot is GOP\)'; expect_nolog 'b21guard: .* OFF'; expect_nolw '^delete'
-                        expect_sfn true; expect_b21orig absent; expect_no_killall; expect_reboot; go b21_metal_fail; }
+                        expect_sfn true; expect_b21orig absent; expect_no_killall; expect_poweroff; go b21_metal_fail; }
 sc_b21_crash_loop() {   world; SIM_CRASH_PER_STEP=1; expect_order 'b21guard: .* OFF before' 'restarting WindowServer once'; expect_order 'restarting WindowServer once' 'ON \(FAIL: the next boot is GOP\)'
-                        expect_lw '^write SHOWFULLNAME -bool true killed=yes'; expect_log "ON \(FAIL: the next boot is GOP\): SHOWFULLNAME was .absent., set true .*recorded now"; expect_sfn true; expect_b21orig absent; expect_reboot; go b21_crash_loop; }
+                        expect_lw '^write SHOWFULLNAME -bool true killed=yes'; expect_log "ON \(FAIL: the next boot is GOP\): SHOWFULLNAME was .absent., set true .*recorded now"; expect_sfn true; expect_b21orig absent; expect_poweroff; go b21_crash_loop; }
 sc_b21_late_revert() {  world; NOWATCH=0; WATCHMAX=4; SIM_WS_LATE_SILENT=2; expect_log 'WindowServer hung 2x on GPU: reverting to GOP'; expect_order 'reverting to GOP' 'ON \(revert to GOP after the hangs\)'
-                        expect_sfn true; expect_b21orig absent; expect_reboot; go b21_late_revert; }
+                        expect_sfn true; expect_b21orig absent; expect_poweroff; go b21_late_revert; }
 sc_b21_shutdown() {     world; NOWATCH=0; WATCHMAX=4; SIM_SHUTDOWN_W15=1; expect_rc 143; expect_log 'SUCCESS'
                         expect_log "ON \(shutdown \(TERM\)\): SHOWFULLNAME was .absent., set true \(defaults rc 0\); the user.s value .absent. recorded now"
                         expect_lw '^write SHOWFULLNAME -bool true killed=yes termed=yes'; expect_sfn true; expect_b21orig absent; expect_no_reboot; go b21_shutdown; }
@@ -816,8 +832,8 @@ sc_b21_off_fails() {    world; sfn_set true; echo absent >"$FR/gpu/phxboot-b21gu
 # the unsafe-install check), A3 (the login-window guard reads/writes the tools dir before that check)
 up_fail_stub(){ cat >"$FR/gpu/phxctl/navi31_up.sh" <<'EOF'
 #!/bin/bash
-echo "== watchdog: reboot in 3 min unless cancelled =="; shutdown -r +3
-echo "sOS did not start; leaving the watchdog armed"; echo "bring-up failed"; exit 1
+echo "== timer: the PC switches itself off in 3 minutes unless navi31_up.sh cancels that =="; shutdown -h +3
+echo "FAILED: the sOS did not start"; echo "navi31 NOT up: the sOS did not start. The PC switches itself off within 3 minutes."; exit 1
 EOF
 chmod +x "$FR/gpu/phxctl/navi31_up.sh"; }
 sc_audit_upfail_loop(){ world; DESK=0; up_fail_stub; boot1; expect_log 'kill switch present'; expect_nolog '== bring-up \+ claim =='
@@ -862,11 +878,11 @@ sc_audit_unsafe_link_owner(){ world; ALLOWINS=0; ln -s "$FR/usr/local/sbin" "$FR
                         au_refused '/sbinlink' 'a symbolic link on the way to mesboot, not owned by root'; go audit_unsafe_link_owner; }
 sc_audit_unsafe_link_ok(){ world; ALLOWINS=0; ln -s "$FR/usr/local/sbin" "$FR/sbinlink"; MBP=$FR/sbinlink/mesboot
                         expect_nolog 'refusing:'; expect_log 'SUCCESS'; expect_killall; go audit_unsafe_link_ok; }
-# the bring-up hangs (the daemon dies with it: its PSP watchdog or a hard reset ends the boot): the next boot must not retry
+# the bring-up hangs (the daemon dies with it: its timer or a hard reset ends the boot): the next boot must not retry
 up_hang_stub(){ cat >"$FR/gpu/phxctl/navi31_up.sh" <<'EOF'
 #!/bin/bash
-echo "== watchdog: reboot in 3 min unless cancelled =="; shutdown -r +3
-# the daemon dies mid-bring-up (a hang ended by the watchdog or a reset): SIGKILL the topmost ancestor running the daemon
+echo "== timer: the PC switches itself off in 3 minutes unless navi31_up.sh cancels that =="; shutdown -h +3
+# the daemon dies mid-bring-up (a hang ended by the timer or a reset): SIGKILL the topmost ancestor running the daemon
 a=$(ps -o args= -p $PPID); t=$PPID; p=$(ps -o ppid= -p $PPID | tr -d ' ')
 while [ -n "$p" ] && [ "$(ps -o args= -p "$p")" = "$a" ]; do t=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
 kill -KILL "$t"; exit 1
@@ -877,24 +893,53 @@ sc_audit_upfail_hang(){ world; DESK=0; up_hang_stub; boot1; expect_log 'previous
 # a failed bring-up is not claimed: no Metal for every app on a GPU whose queues failed their tests; a desktop boot reverts
 sc_audit_upfail_noclaim(){ world; DESK=0; up_fail_stub; expect_log 'bring-up FAILED'; expect_nolog 'NMXAccel up'; expect_nolog 'claim: '
                         expect_cmd '! grep -qx "[*]" "$FR/Library/GPUBundles/nvmtl-allow.txt"'; expect_file "$FR/gpu/phxboot-off"; go audit_upfail_noclaim; }
-sc_audit_upfail_desk(){ world; up_fail_stub; expect_log 'FAIL \(bring-up failed\)'; expect_nolog 'NMXAccel up'; expect_no_killall; expect_reboot; go audit_upfail_desk; }
-# the box hangs in the clock-gating step right after a good bring-up (hard reset): the next boot must not run it again
-sc_audit_cg_hang(){ world; DESK=0; touch "$FR/gpu/phxboot-cg"
-                        cat >"$FR/gpu/gfx_cg.sh" <<'EOF'
+sc_audit_upfail_desk(){ world; up_fail_stub; expect_log 'FAIL \(bring-up failed\)'; expect_nolog 'NMXAccel up'; expect_no_killall; expect_poweroff; go audit_upfail_desk; }
+# the box hangs in the memory-clock step right after a good bring-up (hard reset): the next boot must not run it again
+sc_audit_uclk_hang(){ world; DESK=0; touch "$FR/gpu/phxboot-uclk"
+                        cat >"$FR/gpu/uclk.sh" <<'EOF'
 #!/bin/sh
 a=$(ps -o args= -p $PPID); t=$PPID; p=$(ps -o ppid= -p $PPID | tr -d ' ')
 while [ -n "$p" ] && [ "$(ps -o args= -p "$p")" = "$a" ]; do t=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
 kill -KILL "$t"; exit 1
 EOF
-                        boot1; expect_log 'previous bring-up did not finish'; expect_nolog '== bring-up \+ claim =='; expect_file "$FR/gpu/phxboot-off"; go audit_cg_hang; }
-# the bring-up hangs and its watchdog's `shutdown -r +3` fires: launchd TERMs the daemon (a clean shutdown); that must
+                        boot1; expect_log 'previous bring-up did not finish'; expect_nolog '== bring-up \+ claim =='; expect_file "$FR/gpu/phxboot-off"; go audit_uclk_hang; }
+# the bring-up hangs and its timer (`shutdown -h +3`) ends: launchd TERMs the daemon (a clean shutdown); that must
 # count as an unfinished bring-up too (a TERM handler that cleared the mark would bring the reboot loop back)
 sc_audit_upfail_term(){ world; DESK=0; up_hang_stub; sed -i 's/kill -KILL "\$t"/kill -TERM "$t"/' "$FR/gpu/phxctl/navi31_up.sh"; boot1
                         expect_log 'previous bring-up did not finish'; expect_nolog '== bring-up \+ claim =='; expect_file "$FR/gpu/phxboot-off"; go audit_upfail_term; }
+# 2026-12 card safety: a start-up that refuses is not a failure (nothing was written to the card); once a boot started the
+# card, the box goes off and never restarts; the temperature guard stays on
+WARM='warm card (its secure OS already runs, C2PMSG_81=0x08166787); shut the PC down (off, not a restart) and start it again'
+sc_refused_warm(){      world; DESK=0; AUTOF=1; SIM_REFUSE=$WARM; expect_log 'bring-up refused: no claim this boot, no kill switch'; expect_log 're-armed for the next boot \(for the start after a full power-off'
+                        expect_nvram 'set phxfb-squat=1'; expect_nolog 'claim: '; expect_nolog 'NMXAccel up'; expect_nofile "$FR/gpu/phxboot-off"
+                        expect_cmd '[ ! -e "$FR/var/db/phxboot.bringup" ]'; expect_no_killall; expect_no_reboot; go refused_warm; }
+sc_refused_then_cold(){ world; SIM_REFUSE=$WARM; boot1; SIM_REFUSE=""; expect_cmd 'grep -q "bring-up refused" "$W/boot1.log"'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go refused_then_cold; }
+sc_refused_desk(){      world; AUTOF=1; SIM_REFUSE='the temperature guard switched this PC off: 2026-12-24 12:00:00, the card is at or above 105 C'
+                        expect_log 'bring-up refused'; expect_nvram '-d phxfb-boot'; expect_nonvram 'set phxfb-squat'; expect_nofile "$FR/gpu/phxboot-failed"
+                        expect_file "$FR/gpu/phxboot-desktop"; expect_no_killall; expect_no_reboot; go refused_desk; }
+sc_refused_warm_failed(){ world; DESK=0; AUTOF=1; touch "$FR/gpu/phxboot-failed"; SIM_REFUSE=$WARM; expect_log 'bring-up refused'; expect_nonvram 'set phxfb-squat'; expect_no_reboot; go refused_warm_failed; }
+sc_refused_squat(){     world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_REFUSE=$WARM; expect_log 'squat boot: rebooting onto IONDRV'; expect_nvram '-d phxfb-squat'; expect_nonvram 'set phxfb-squat'
+                        expect_nofile "$FR/gpu/phxboot-off"; expect_no_killall; expect_reboot; go refused_squat; }
+sc_safe_mode(){         world; SIM_SAFE=1; expect_log 'safe mode: the card is not started'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_no_reboot; go safe_mode; }
+sc_safe_mode_squat(){   world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_SAFE=1; expect_log 'squat boot in safe mode: rebooting onto IONDRV'; expect_nvram '-d phxfb-squat'; expect_nolog '== bring-up \+ claim =='
+                        expect_no_killall; expect_reboot; go safe_mode_squat; }
+# a squat boot restarts onto the firmware display; when phxfb-squat cannot be deleted that would never end
+sc_nvram_stuck(){       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_NVRAM_STUCK=1; touch "$FR/gpu/phxboot-off"; expect_log 'switches off instead of restarting: phxfb-squat cannot be cleared'; expect_poweroff; go nvram_stuck; }
+sc_accel_missing(){     world; DESK=0; SIM_NO_ACCEL=1; expect_log 'VermilionAccel is not loaded: nothing could use the card, so it is not started'; expect_nolog '== bring-up \+ claim =='
+                        expect_no_killall; expect_no_reboot; go accel_missing; }
+sc_accel_missing_squat(){ world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_NO_ACCEL=1; expect_log 'FAIL \(VermilionAccel not loaded\)'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_reboot; go accel_missing_squat; }
+sc_guard_left_alone(){  world; NOWATCH=0; WATCHMAX=2; expect_log 'SUCCESS'; expect_nolog 'guard is gone'; expect_cmd '[ ! -e "$ST/guard.log" ]'; expect_no_reboot; go guard_left_alone; }
+sc_guard_gone(){        world; NOWATCH=0; WATCHMAX=2; SIM_GUARD_DIES=1; expect_log 'the temperature guard is gone: starting it again'; expect_cmd '[ "$(cat "$ST/guard.log")" = "guard start light=no" ]'; go guard_gone; }
+sc_guard_m7(){          world; m7_stub; touch "$FR/gpu/phxboot-m7"; expect_log 'SUCCESS'; expect_nolog 'NOTHING WATCHES'
+                        expect_cmd '[ "$(tr "\n" , <"$ST/guard.log")" = "guard stop light=no,guard start light=yes," ]'; go guard_m7; }
+sc_guard_m7_unlit(){    world; m7_stub; touch "$FR/gpu/phxboot-m7"; export M7_LIGHT_RC=1; expect_log 'SUCCESS'; expect_nolog 'NOTHING WATCHES'
+                        expect_cmd '[ "$(tr "\n" , <"$ST/guard.log")" = "guard stop light=no,guard start light=yes," ]'; go guard_m7_unlit; unset M7_LIGHT_RC; }
+sc_guard_m7_phase(){    world; m7_stub; touch "$FR/gpu/phxboot-m7"; export M7_LIGHT_RC=3; NOWATCH=0; WATCHMAX=2; SIM_GUARD_DIES=1; expect_log "WARNING: NOTHING WATCHES THE CARD'S TEMPERATURE this boot"
+                        expect_nolog 'guard is gone'; expect_cmd '[ "$(cat "$ST/guard.log")" = "guard stop light=no" ]'; go guard_m7_phase; unset M7_LIGHT_RC; }
 # the hang dump copies the plugin logs as root: a FIFO named like one (any user can make one in /tmp) must not block it,
 # and with it the revert to GOP (the original cp blocked forever on it)
 sc_audit_dump_fifo(){ world; SIM_CRASH_PER_STEP=1; mkdir -p "$W/dumpsrc"; echo "plugin log" >"$W/dumpsrc/nvmtl-1.log"; mkfifo "$W/dumpsrc/nvmtl-fifo.log"
-                        expect_log 'WindowServer crashed/hung'; expect_reboot; expect_cmd 'ls "$W"/hang/phxhang-*/*nvmtl-1.log'; go audit_dump_fifo; }
+                        expect_log 'WindowServer crashed/hung'; expect_poweroff; expect_cmd 'ls "$W"/hang/phxhang-*/*nvmtl-1.log'; go audit_dump_fifo; }
 # ---- audit F11: ACLs. A macOS ACL can let a user change a root-owned 0755 path, and find -perm does not see it. The
 # entries are served by the lsacl fake (acl.txt). In the checked trees any allow entry is refused (ls does not print the
 # generic rights, so one that lists only reads, or nothing, may still grant write); a directory above them may keep
@@ -970,8 +1015,8 @@ sc_acl_squat(){        world; DESK=0; SIM_SQUAT=1; AUTOF=1; ALLOWINS=0; acl_add 
 sc_acl_allowed(){      world; ALLOWINS=1; acl_add "$FR/gpu/phxctl/navi31_up.sh" 'user:alice allow write'
                        expect_log 'WARNING: .*navi31_up.sh \(ACL entry 0: user:alice allow write\) can be changed by a non-root user'; expect_log 'SUCCESS'; expect_killall; go acl_allowed; }
 ACL="acl_write acl_append acl_add_file acl_add_subdir acl_delete acl_writesecurity acl_chown_mb acl_tree_reads acl_tree_empty acl_parent acl_parent_mb acl_parent_empty acl_parent_flags acl_tolerated acl_newline acl_unnamed acl_ls_fails acl_parent_ls_fails acl_self acl_phxctl acl_accel acl_depth4 acl_root acl_squat acl_allowed"
-AUDIT="audit_tmp_wsp audit_tmp_dispovr audit_dump_fifo audit_upfail_term audit_cg_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create audit_unsafe_mb_absent audit_unsafe_mb_absent_above audit_unsafe_phxctl_absent audit_unsafe_accel_absent_ok audit_unsafe_accel audit_unsafe_link_dir audit_unsafe_link_owner audit_unsafe_link_ok"
-ALL="unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
+AUDIT="audit_tmp_wsp audit_tmp_dispovr audit_dump_fifo audit_upfail_term audit_uclk_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create audit_unsafe_mb_absent audit_unsafe_mb_absent_above audit_unsafe_phxctl_absent audit_unsafe_accel_absent_ok audit_unsafe_accel audit_unsafe_link_dir audit_unsafe_link_owner audit_unsafe_link_ok"
+ALL="refused_warm refused_then_cold refused_desk refused_warm_failed refused_squat safe_mode safe_mode_squat nvram_stuck accel_missing accel_missing_squat guard_left_alone guard_gone guard_m7 guard_m7_unlit guard_m7_phase unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
 make_fakes; make_world_tpl
 TORUN="${*:-$ALL}"
 echo "== phxboot mock harness :: daemon=$DAEMON_SRC (run from a copy in the scratch dir)"

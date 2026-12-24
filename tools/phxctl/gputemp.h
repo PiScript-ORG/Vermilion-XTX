@@ -79,7 +79,7 @@ static inline bool gpu_parse_limits(const uint32_t *w, struct gpu_limits *l)
 }
 
 enum {
-   // An idle card with its clock gating on draws 62-70 W (measured on an RX 7900 XTX), without it 250-290 W. The activity
+   // An idle card with its power saving on draws 62-70 W (measured on an RX 7900 XTX), without it 250-290 W. The activity
    // value proves neither: the firmware of some cards says 100 % at idle.
    GPU_IDLE_W = 150,
    GPU_START_MAX_C = 95,     // the limit while the start-up runs
@@ -92,6 +92,12 @@ enum {
    GPU_FAN_READS = 3,        //   (on the RX 7900 XTX it starts at a hotspot of 70)
    GPU_FAN_MS = 10000,
 };
+
+static inline bool gpu_is_calm(const struct gpu_reading *r)   // no power at all is no answer
+{
+   const int w = r->board > r->chip ? r->board : r->chip;
+   return w > 0 && w <= GPU_IDLE_W;
+}
 
 struct gpu_guard {
    int max;                  // C, hotspot or memory

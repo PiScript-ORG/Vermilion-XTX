@@ -29,7 +29,7 @@ ok unit_all_pass '[ $rc = 0 ] && [ ! -s "$T/u/cc.log" ] && grep -q "RESULT: [0-9
 # --- 2. the real start-up and power-saving scripts, then the real mesboot, on a cold card
 fc_build "$T"; ok fakecard_builds '[ $? = 0 ]'
 none_refused() { ! grep -q "refused" "$FAKE/log"; }
-fc_world; fc navi31_up.sh
+fc_world; fc navi31_up.sh; fc_end   # the temperature guard it leaves behind would go on writing to the log
 ok startup_runs '[ $RC = 0 ] && echo "$OUT" | grep -q "navi31 up: compute + gfx queues ready"'
 ok startup_not_refused 'none_refused && [ "$(grep -c "^wreg" "$FAKE/log")" -ge 60 ] && [ "$(grep -c "^smn 0x507a4" "$FAKE/log")" = 6 ] && [ "$(grep -c "^loadfw" "$FAKE/log")" = 27 ]'
 for s in "sdma_idle.sh" "gfx_cg.sh on" "gfx_cg.sh off" "uclk.sh levels" "uclk.sh pin 456" "uclk.sh unpin"; do fc $s; ok "script_$(echo "$s" | tr ' .' '__')" '[ $RC = 0 ] && none_refused'; done
@@ -37,9 +37,10 @@ fc uclk.sh pin 1301; ok uclk_ceiling '[ $RC = 2 ] && ! grep -q "smu 0x1b 0x20515
 for s in "gart mc" mes "kiqres mc" "schedkiq mc" "cs mc ADOPT" "gfxq mc" dcnflip "dcnpaint secs=0"; do
   "$T/mesboot.real" $s > "$T/m.out" 2>&1; rc=$?; ok "mesboot_$(echo "$s" | tr ' =' '__')" '[ $rc = 0 ] && none_refused'; done
 
-# what a person at the prompt gets for a refused write: exit 1, the reason, and nothing on the card
+# what a person at the prompt gets for a refused write: exit 1, the reason, and nothing on the card (loadfw had copied its
+# piece into the card's staging memory by then: "stage", which starts nothing)
 : > "$FAKE/log"
-bad() { fc_ctl "$@"; ok "refused_$(echo "${*#"$T/"}" | tr ' .' '__')" '[ $RC = 1 ] && echo "$OUT" | grep -q "refused by the kext" && ! grep -v "^kext: PhxBringup: refused" "$FAKE/log"'; }
+bad() { fc_ctl "$@"; ok "refused_$(echo "${*#"$T/"}" | tr ' .' '__')" '[ $RC = 1 ] && echo "$OUT" | grep -q "refused by the kext" && ! grep -Ev "^(kext: PhxBringup: refused|stage )" "$FAKE/log"'; }
 bad wreg 0x160b3 3; bad wreg 0x168ea 0x9f; bad wreg 0x1668b 0; bad wreg 0xbaed 0; bad wreg 0xe 0x59a08; bad wreg 0x16063 0x04800000
 bad raw 0x22 1 0 0 0 0 0; bad raw 0xb 0x16601 0; bad loadfw "$T/fw.bin" 0 4096 73 0; bad loadfw "$T/fw.bin" 0 4096 18 0; bad smu 0x1b 0x20bb8; bad smu 0x10009 0x2ffff; bad smu 0x32 500; bad smu 0x13 9
 fc_ctl smu 0x2 0; ok smu_exit_0 '[ $RC = 0 ]'

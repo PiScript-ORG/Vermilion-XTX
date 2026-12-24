@@ -118,6 +118,15 @@ int main(void)
    }
    ok("limits: and back", gpu_parse_limits(big, &l));
 
+   // idle, by the power it draws
+   {
+      static const struct { int board, chip; bool calm; } at[] = {{66, 54, true}, {150, 54, true}, {151, 54, false}, {250, 230, false}, {0, 54, true}, {0, 151, false}, {66, 151, false}, {0, 0, false}};
+      for (unsigned i = 0; i < sizeof at / sizeof *at; i++) {
+         const struct gpu_reading p = {.edge = 40, .hot = 45, .mem = 60, .board = at[i].board, .chip = at[i].chip};
+         ok("idle or not", gpu_is_calm(&p) == at[i].calm);
+      }
+   }
+
    // the guard: evenings on which nothing may happen
    ok("a quiet evening", !evening(105, "45*10000", NULL));
    ok("a long game", !evening(105, "45*5 70*5 88/92*20000 50*100", NULL));
