@@ -45,7 +45,7 @@ int main() {
     fresh();
     ok("nothing without opening it", run(&me, kWrite, 0x5001, 1) == kNotOpen && run(&me, kMemory, 0, 0, "abcd", 4) == kNotOpen && run(nullptr, kWrite, 0x5001, 1) == kNotOpen && !writes && !stores);
     place.ready = false; ok("not before the card is up", run(&me, kOpen) == kNotReady && run(&me, kWrite, 0x5001, 1) == kNotOpen); place.ready = true;
-    ok("open", run(&me, kOpen) == kDone && out[0] == kMc && out[1] == kRoom && out[2] == kRoomSize && out[3] == kSessionVersion);
+    ok("open", run(&me, kOpen) == kDone && out[0] == kMc && out[1] == kRoom && out[2] == kRoomSize && out[3] == (kSessionVersion | 256ull << 32));
     ok("one at a time", run(&other, kOpen) == kBusy && run(&other, kWrite, 0x5001, 1) == kNotOpen);
     s.leave(&other); ok("somebody else going changes nothing", goes(0x5001, 1));
     ok("closed is closed", run(&me, kClose) == kDone && run(&me, kWrite, 0x5001, 1) == kNotOpen && run(&other, kOpen) == kDone);
@@ -121,6 +121,12 @@ int main() {
     fresh(); run(&me, kOpen);
     { static uint8_t t[8192]; memset(t, 7, sizeof(t)); ok("watermarks", run(&me, kWatermarks, 0, 0, t, 112) == kDone && vram[kWm] == 7 && vram[kWm + 111] == 7 && run(&me, kWatermarks, 0, 0, t, 4100) == kBad && run(&me, kWatermarks, 0, 0, t, 0) == kBad); }
 
+    { const uint64_t lo = phx_display_room[0].lo; memset(&vram[lo], 9, 8192);
+      ok("a dark picture", run(&me, kDark, lo, 5000) == kDone && !vram[lo] && !vram[lo + 4999] && vram[lo + 5000] == 9);
+      ok("only where pictures go", run(&me, kDark, 0, 4096) == kBad && run(&me, kDark, kRoom, 4096) == kBad && run(&me, kDark, lo - 4096, 8192) == kBad && run(&me, kDark, phx_display_room[0].hi - 4096, 8192) == kBad &&
+         run(&me, kDark, lo, 0) == kBad && run(&me, kDark, lo + 2, 4) == kBad && run(&me, kDark, lo, ~0ull - 3) == kBad && run(&me, kDark, ~0ull - 3, 4) == kBad);
+      place.window = 60ull << 20; ok("and the CPU reaches", run(&me, kDark, 59ull << 20, 2ull << 20) == kBad); place.window = 256ull << 20; }
+
     // the table of lit monitors: only when it is true, and macOS' pictures do not move any more
     static struct phx_displays t; memset(&t, 0, sizeof(t)); t.version = PHX_DISPLAYS_VERSION; t.n = 2;
     t.d[0] = {.pipe = 0, .width = 1920, .height = 1080, .pitch = 7680, .khz = 148500, .hfp = 88, .hsync = 44, .htotal = 2200, .vfp = 4, .vsync = 5, .vtotal = 1125, .flags = 3, .a = 0, .b = 0, .edid_len = 0, .reserved = 0, .edid = {}};
@@ -133,6 +139,7 @@ int main() {
         reg[0x5001 + o] = 0x10001; reg[0x4FEA + o] = d.htotal - 1; reg[0x4FEF + o] = d.vtotal - 1; reg[0x3AAA + h] = d.height << 16 | d.width; reg[0x3AC7 + h] = d.pitch / 4 - 1;
         reg[0x3ACA + h] = static_cast<uint32_t>(d.a); reg[0x3ACB + h] = 0x80; }
     ok("a true one", lit(sizeof(t)) && out[0] == 1 && s.lit.n == 2 && !s.notLit); ok("of the right size", !lit(sizeof(t) - 4) && !lit(4096));
+    ok("no more darkness then", run(&me, kDark, phx_display_room[0].lo, 4096) == kRefused);
     ok("the same again", lit(sizeof(t)) && out[0] == 2);
     t.d[1].a += 65536; reg[0x3ACA + 0xDC] += 65536; ok("a moved picture", !lit(sizeof(t)) && s.notLit && strstr(s.notLit, "move") && s.lit.d[1].a != t.d[1].a);
     t.d[1].a -= 65536; reg[0x3ACA + 0xDC] -= 65536; t.n = 1; ok("a monitor less", !lit(sizeof(t)));

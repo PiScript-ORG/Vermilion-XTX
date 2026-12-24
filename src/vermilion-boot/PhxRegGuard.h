@@ -243,6 +243,8 @@ constexpr ClockMax kDalClocks[] = {
     {kClkUclk, kUclkMaxMHz}, {kClkFclk, 2500}, {8 /* DISPCLK */, 1950}, {9 /* DPPCLK */, 2200}, {11 /* DCFCLK */, 1600}, {12 /* DTBCLK */, 1600},
 };
 inline Why dalClock(uint32_t id, uint64_t arg) {
+    if (arg >> 16 == 1)   // SOCCLK: Display Core asks for its levels (b133), nobody sets it
+        return id == 0x0B || id == 0x0C ? kOk : kSmuMessage;
     for (const ClockMax &c : kDalClocks)
         if (arg >> 16 == c.clk)
             return id == 0x0B || id == 0x0C || ((id == 0x09 || id == 0x0A) && (arg & 0xFFFFu) <= c.mhz) ? kOk : kSmuMessage;

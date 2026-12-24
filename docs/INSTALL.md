@@ -807,7 +807,8 @@ The following limitations were observed or documented upstream; this fork's XTX 
   card does not answer after a sleep, and the temperature guard then switches the PC off (7.5).
   Display sleep leaves the display links powered.
 - **No HDMI / DisplayPort audio** from the GPU.
-- **Two monitors at most**: no third or fourth monitor.
+- **Two monitors at most**, and the second only on the reference setup. More, on any socket, is being built:
+  [src/display-core](../src/display-core/README.md).
 - **Board-specific values**: the watermarks, DET sizes, display timings, refresh plans and fallback EDIDs were
   measured on the upstream reference card and its two monitors.
 - **The first login after a translator change is slow.** The SPIR-V cache is keyed by the translator build, so every

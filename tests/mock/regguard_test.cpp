@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     cold(); card->smuUp = 1;
     static const struct { uint32_t msg, arg; } send[] = {{1, 0x1234}, {2, 0}, {3, 0}, {6, 0}, {0xC, 0}, {0xD, 0}, {0xE, 0x80}, {0xF, 0x09000000}, {0x10, 0x80}, {0x11, 0x09100000}, {0x12, 1}, {0x12, 5}, {0x36, 0}, {0x2A, 0}, {0x2A, 0x10000},
         {0x2B, 0}, {0x1B, 2 << 16 | 456}, {0x1B, 2 << 16}, {0x1B, 2 << 16 | 1300}, {0x1F, 2 << 16 | 0xFF}, {0x1F, 3 << 16}, {0x1D, 2 << 16}, {0x10009, 8 << 16 | 0x14B}, {0x10009, 9 << 16 | 0x187}, {0x10011, 0}, {0x10011, 1}, {0x10002, 0},
-        {0x1000B, 2 << 16 | 0xFF}, {0x10009, 2 << 16 | 1300}, {0x10009, 3 << 16 | 2500}, {0x10009, 8 << 16 | 1950}, {0x10009, 9 << 16 | 2200}, {0x10008, 2}, {0x1000E, 1}, {0x1A, 500}, {0x1A, 2350}, {0x1A, 3300}, {0x1A, 0xFFFF}};
+        {0x1000B, 2 << 16 | 0xFF}, {0x1000B, 1 << 16 | 0xFF}, {0x1000C, 1 << 16}, {0x10009, 2 << 16 | 1300}, {0x10009, 3 << 16 | 2500}, {0x10009, 8 << 16 | 1950}, {0x10009, 9 << 16 | 2200}, {0x10008, 2}, {0x1000E, 1}, {0x1A, 500}, {0x1A, 2350}, {0x1A, 3300}, {0x1A, 0xFFFF}};
     for (const auto &m : send) okv("a message the tools use", m.msg, smu(m.msg, m.arg));
     static const struct { uint32_t msg, arg; const char *what; } never[] = {
         {0x32, 500, "SetPptLimit"}, {0x13, 9, "TransferTableDram2Smu"}, {0x13, 0, "TransferTableDram2Smu"}, {0x14, 0, "TransferTableDram2SmuWithAddr"}, {0x38, 0, "SetTemperatureInputSelect"}, {0x3A, 0, "SetThrottlerMask"},
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
         {0x1A, 0 << 16 | 200, "graphics clock limit"}, {0x19, 3 << 16 | 2500, "fabric clock limit"}, {0x1B, 1 << 16 | 1000, "SoC clock limit"}, {0x1D, 0, "graphics clock question"}, {0x0E, 0x81, "table address elsewhere"}, {0x0F, 0x08000000, "table address elsewhere"},
         {0x0F, 0x09200000, "table address elsewhere"}, {0x11, 0x06000000, "table address elsewhere"}, {0x2A, 0x20000, "a third video decoder"}, {0x10008, 1, "power table through the display mailbox"}, {0x10008, 9, "I2C table through the display mailbox"},
         {0x10009, 2 << 16 | 1301, "memory clock"}, {0x10009, 3 << 16 | 2501, "fabric clock"}, {0x10009, 8 << 16 | 1951, "display clock"}, {0x10009, 9 << 16 | 2201, "display clock"}, {0x1000A, 9 << 16 | 0xFFFF, "display clock"}, {0x10009, 11 << 16 | 1601, "display clock"}, {0x10009, 0 << 16 | 2000, "graphics clock"},
-        {0x10009, 4 << 16 | 1000, "video clock"}, {0x1000B, 0, "graphics clock question"}, {0x10014, 1, "SetAlwaysWaitDmcubResp"}, {0x10012, 0, "SetCabForUclkPstate"}, {0x10007, 0, "TransferTableSmu2Dram, display"}, {0x20002, 0, "a third mailbox"},
+        {0x10009, 4 << 16 | 1000, "video clock"}, {0x1000B, 0, "graphics clock question"}, {0x10009, 1 << 16, "SoC clock, display side"}, {0x1000A, 1 << 16 | 500, "SoC clock, display side"}, {0x10014, 1, "SetAlwaysWaitDmcubResp"}, {0x10012, 0, "SetCabForUclkPstate"}, {0x10007, 0, "TransferTableSmu2Dram, display"}, {0x20002, 0, "a third mailbox"},
         {0x10005, 0x81, "display table address elsewhere"}, {0x10006, 0, "display table address elsewhere"}};
     for (const auto &m : never) { const bool g = !smu(m.msg, m.arg); g ? passed++ : failed++; if (!g) printf("FAIL  smu 0x%x 0x%x (%s) was sent\n", m.msg, m.arg, m.what); }
     {   // the graphics core's clock: only its soft maximum, from 500 to 3300 MHz or none; no other message, no other clock

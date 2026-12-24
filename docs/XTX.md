@@ -93,7 +93,7 @@ Behaviour changes:
 |---|---|---|
 | Boot kext | matches PCI `1002:744c` (XT and XTX alike) and already names the XTX (revision `0xc8`) | unchanged |
 | AMD firmware | the non-"kicker" Navi 31 files | unchanged: Linux amdgpu loads the same files for an XTX. Only device `0x744b` rev `0x00` and `0x7551` rev `0xc8` get kicker firmware, and only the 7900 GRE (rev `0xce`) gets `gc_11_0_0_rlc_1.bin` |
-| RADV (Vulkan, under Metal) | one canned device: `navi31_xt` (84 CUs, 320-bit, 20 of 24 GL2 channels) | `patches/mesa/0018`: a `navi31_xtx` entry (96 CUs, 384-bit, 24 channels). Its values match upstream Mesa's own canned Navi 31 entry (`gfx1100`), a dump from a card with PCI revision `0xc8` and 96 CUs, i.e. an XTX. RADV picks it from the GPU's PCI revision in the IORegistry. Any other answer keeps `navi31_xt`, whose CU masks are a subset of the XTX's, so the worst case is an XTX described as an XT: RADV still enables every CU (`spi_cu_en` is all ones unless `AMD_CU_MASK` is set), but it reports 84 CUs and 20 GL2 channels, which makes it treat the L2 as not coherent with the render backends (extra cache flushes) |
+| RADV (Vulkan, under Metal) | one canned device: `navi31_xt` (84 CUs, 320-bit, 20 of 24 GL2 channels) | `patches/mesa/0018`: a `navi31_xtx` entry (96 CUs, 384-bit, 24 channels). Its values match upstream Mesa's own canned Navi 31 entry (`gfx1100`), a dump from a card with PCI revision `0xc8` and 96 CUs, i.e. an XTX. RADV picks it from the GPU's PCI revision in the IORegistry. Any other answer keeps `navi31_xt`, whose CU masks are a subset of the XTX's, so the worst case is an XTX described as an XT: compute shaders still get every CU, pixel shaders only 6 of 8 per array (slower, not harmful), and it reports 84 CUs and 20 GL2 channels, which makes it treat the L2 as not coherent with the render backends (extra cache flushes) |
 | `mesboot` GART setup | the GC system aperture hard-coded from the XT's trace (20 GiB) | computed from the VRAM the GPU reports, like Linux does. On an XT it gives exactly the trace's value. On an XTX it covers all 24 GiB |
 
 ## How it was checked
@@ -108,19 +108,19 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 246/246 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
+  | `run.sh` | 249/249 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
   | `b15test.sh` | 159/159 |
-  | `m7test.sh` | 62/62 |
+  | `m7test.sh` | 66/66 |
   | `dettest.sh` | 11/11 |
   | `wm144_guard_test.sh` | 16/16 |
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
-  | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
+  | Mutation runner: `bootrate` | 53/57, the same 4 misses as upstream (they need a register dump of the target) |
   | New `unsafe_mut.sh` | 43/43 |
   | New `upfail_mut.sh` (a bring-up that fails or refuses, a missing part of the Metal driver, the shader check, the temperature guard) | 35/35 |
   | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 181 steps fails once, plus wrong answers and heat | 332/332 (84 of them mutations) |
   | New `airruntime_test.sh`: the shader reader's installer | 19/19 (7 mutations) |
-  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 112/112 (66 mutations) |
-  | New `tempguard_test.sh`: the temperature guard and its brake | 171/171 (93 mutations; its rules have 90 more checks of their own, among them an hour of full load on six simulated coolers) |
+  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 116/116 (71 mutations) |
+  | New `tempguard_test.sh`: the temperature guard and its brake | 172/172 (94 mutations; its rules have 99 more checks of their own, among them an hour of full load on six simulated coolers) |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
   Linux's `amdgpu_drm.h` structs, and its CU bitmap counts 96.
@@ -140,8 +140,11 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   power-saving steps on its RX 7900 XTX: 62-70 W and a 43-52 °C hotspot at idle, with the fan standing still.
 - **The second monitor.** Upstream lights its second monitor (`phxboot-m7`) with register and DMUB command tables
   captured from Linux for *its* Acer, on *its* HDMI port, at 1080p. The capture tool isn't in the repository. Another
-  monitor, resolution, port or board needs new captures, and nothing in this fork can make them for you.
-  **Plan on one monitor.**
+  monitor, resolution, port or board would need new captures. This fork goes another way:
+  [`src/display-core`](../src/display-core/README.md) runs AMD's own display code from Linux, unchanged, as a program that
+  works out the values for any monitor on any socket, up to four. It lights them on a simulated card; it has not run on a
+  real one, and macOS does not get a desktop on them yet (the accelerator kext still knows only the two old heads).
+  **Until then: plan on one monitor.**
 - **Your monitor's resolution and refresh rate.** The main monitor runs at the mode the GPU's firmware (GOP) picked at
   boot, and stays there. Upstream can only change head 0's refresh rate with tables made for its AOC monitor. A
   monitor up to 1080p fits in every buffer the driver uses (the GPU present slots are 8 MiB, enough

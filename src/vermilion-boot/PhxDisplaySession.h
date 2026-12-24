@@ -11,13 +11,14 @@
 namespace phxdisp {
 
 enum Op : uint32_t {
-    kOpen = 1,      // -> [0] MC address of VRAM [1] VRAM offset of the display processor's room [2] its size [3] this interface's version
+    kOpen = 1,      // -> [0] MC address of VRAM [1] VRAM offset of the display processor's room [2] its size [3] version | how much of VRAM the CPU sees, in MiB, << 32
     kWrite = 2,     // [1] register [2] value
     kCommand64 = 3, // struct in: one 64-byte command -> [0] VRAM offset of its place in the queue (the answer comes there) [1] write pointer
     kMemory = 4,    // [1] offset in the room, struct in: bytes
     kWatermarks = 5,// struct in: the watermark table for the power controller, into its fixed place
     kLit = 6,       // struct in: struct phx_displays -> [0] how often a table was taken
     kClose = 7,
+    kDark = 8,      // [1] VRAM offset [2] bytes: zeroes, only in the room for pictures and only before the first table
 };
 constexpr uint32_t kSessionVersion = 1;
 enum Result : uint32_t { kDone = 0, kRefused, kNotOpen, kBusy, kBad, kFull, kNotReady };
@@ -54,7 +55,7 @@ struct Session {
             owner = who;
             cpu.roomMc = pl.mcBase + pl.roomOff;
             cpu.roomSize = pl.roomSize;
-            out[0] = pl.mcBase; out[1] = pl.roomOff; out[2] = pl.roomSize; out[3] = kSessionVersion;
+            out[0] = pl.mcBase; out[1] = pl.roomOff; out[2] = pl.roomSize; out[3] = kSessionVersion | (pl.window >> 20) << 32;
             return kDone;
         }
         if (owner != who || !who)
@@ -114,6 +115,19 @@ struct Session {
                 return kRefused;
             lit = *t;
             out[0] = ++taken;
+            return kDone;
+        }
+        case kDark: {
+            static const uint32_t zero[256] = {};
+            bool room = false;
+            for (const auto &r : phx_display_room)
+                room |= a >= r.lo && a < r.hi && b <= r.hi - a;
+            if (!room || !b || (a & 3u) || (b & 3u) || a >= pl.window || b > pl.window - a)
+                return kBad;
+            if (taken)                            // macOS draws there
+                return refuse(kState, static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            for (uint64_t at = 0; at < b; at += sizeof(zero))
+                io.put(io.ctx, a + at, zero, static_cast<uint32_t>(b - at < sizeof(zero) ? b - at : sizeof(zero)));
             return kDone;
         }
         case kClose:
