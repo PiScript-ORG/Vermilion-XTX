@@ -9,8 +9,14 @@ Metal compositor uber-shaders (CoreAnimation fixed_frag_lpf_cpf translated to
 SPIR-V) nest ~60 loops, so radv_optimize_nir ran ~64 rounds of every pass
 (25 ms each on a 36k-instruction shader) to unroll one level per round. After
 the first three rounds keep calling the unroller until it stops making
-progress. Same final code (identical RADV_DEBUG=shaders output); a slow
-variant compiles in 1.05 s instead of 2.0 s, fast variants are unchanged.
+progress. A slow variant compiles in 1.05 s instead of 2.0 s, fast variants
+are unchanged.
+
+The code is the same for these shaders, but not always: between two rounds the
+unroller now sees loops that were not cleaned up yet and can decide otherwise.
+Of 900 generated shaders with extreme loop nests 54 came out different; all 54
+compute the same as before (checked on NIR, 2000 random inputs each). All 839
+shaders of the Vulkan CTS' graphicsfuzz set are bit for bit the same.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01J1P3iE35XqZmNgJ7zLHELQ

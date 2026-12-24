@@ -17,6 +17,7 @@
 . "$(dirname "$0")/lib.sh"
 B="$ROOT/scripts/build"
 MESA_REV=f5cb8ee032adabef599ae892ec4e42d796b84da9
+MESA_PATCHED_TREE=${MESA_PATCHED_TREE:-6035dabf309d5a3e77a738af2ee635e94936808e}   # git rev-parse HEAD^{tree} after patches/mesa; new with every change there
 CHECK=0; [ "${1:-}" = --check ] && CHECK=1
 
 say() { printf '\n== %s\n' "$*"; }
@@ -83,11 +84,13 @@ if [ -z "${MESA_DIR:-}" ]; then
 fi
 [ -d "$MESA_DIR/.git" ] || die "MESA_DIR=$MESA_DIR is not a git checkout"
 export MESA_DIR
-# patches/mesa: applied once (git am needs a committer identity: a local one when the checkout has none)
-if grep -q acd_iokit_pci_revision "$MESA_DIR/src/amd/common/darwin/ac_darwin_iokit.c" 2>/dev/null; then
-  echo "Mesa: patches 0001-0018 already applied"
+# patches/mesa: applied once (git am needs a committer identity: a local one when the checkout has none). What gets built is
+# exactly Mesa at $MESA_REV plus those patches: the tree id names the content, whoever applied them and whenever.
+mesa_tree() { git -C "$MESA_DIR" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null || true; }
+if [ "$(mesa_tree)" = "$MESA_PATCHED_TREE" ]; then
+  echo "Mesa: patches/mesa already applied"
 elif [ -e "$MESA_DIR/src/amd/common/darwin/ac_darwin_drm.c" ]; then
-  die "Mesa at $MESA_DIR has an older patch series (no 0018): apply patches/mesa/0018-*.patch there with git am, or remove it"
+  die "Mesa at $MESA_DIR has another patch series than patches/mesa: remove that directory and run again (git -C $MESA_DIR status shows whether something of yours is in it)"
 else
   cur=$(git -C "$MESA_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
   [ -n "$cur" ] || die "Mesa at $MESA_DIR is an incomplete checkout (an interrupted fetch?): remove that directory and run again"
@@ -96,7 +99,9 @@ else
   git -C "$MESA_DIR" config user.email >/dev/null 2>&1 || git -C "$MESA_DIR" config user.email "vermilion-build@localhost"
   say "Mesa: applying patches/mesa"
   sh "$B/radv.sh" apply || die "git am failed: see the message above (git -C $MESA_DIR am --abort to start over)"
+  [ "$(mesa_tree)" = "$MESA_PATCHED_TREE" ] || die "Mesa at $MESA_DIR is not what patches/mesa should make of it ($(mesa_tree))"
 fi
+git -C "$MESA_DIR" diff --quiet HEAD -- || die "Mesa at $MESA_DIR has local changes: git -C $MESA_DIR status"
 
 if [ -z "${VULKAN_HEADERS:-}" ]; then
   if [ -f "$ROOT/deps/Vulkan-Headers/include/vulkan/vulkan.h" ]; then VULKAN_HEADERS="$ROOT/deps/Vulkan-Headers/include"
