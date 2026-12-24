@@ -39,7 +39,7 @@ mut dispovr_after_kill  "dispovr_on"            '  disp_ovr     # rotation rot15
   disp_ovr'
 mut dispovr_flag_ignored "dispovr_off"          'disp_ovr(){ [ -e "$G/phxboot-dispovr" ] || return 0' 'disp_ovr(){ :'
 mut dispovr_abort_on_fail "dispovr_fail"        '[ $rc = 0 ] || echo "dispovr: $DISPOVR exit $rc: some overrides not written, the restart goes on"; return 0; }' '[ $rc = 0 ] || { echo "dispovr: exit $rc"; m2_fail "dispovr"; }; return 0; }'
-mut dispovr_no_kill     "dispovr_hang"          '  if kill -0 $p 2>/dev/null; then kill -9 $p' '  if false; then kill -9 $p'
+mut dispovr_no_kill     "dispovr_hang"          '  if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; sed' '  if false; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; sed'
 mut no_pid_watch        "silent_crash_loop silent_crash_once" 'died=$((died+1));' 'died=$died;'
 mut late_no_corpse_chk  "late_logout"           'if [ "${c:-0}" -gt 0 ]; then silent=' 'if :; then silent='
 mut late_no_pid_watch   "late_silent"           '[ $silent -gt $n ] && n=$silent

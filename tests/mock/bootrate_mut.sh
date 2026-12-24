@@ -69,7 +69,7 @@ mut m7 dal165_as_144 "" 'if dal_min 0x00080187 && dal_min 0x00090187 && W debug.
 mut m7 no_165_to_144 "" 'debug.phxpipe2_mode 165"
   else echo "m7: 165 Hz setup refused (PhxBringup older than b108, or a DAL min refused): the 144 setup"; setup144; fi; }' 'debug.phxpipe2_mode 165"
   else echo "m7: 165 Hz setup refused (PhxBringup older than b108, or a DAL min refused): the 144 setup"; fi; }'
-mut m7 det_not_165 "" 'case "$(S debug.phxpipe2_mode)" in 144|165) det99 ;; esac' 'case "$(S debug.phxpipe2_mode)" in 144) det99 ;; esac'
+mut m7 det_not_165 "" 'case "$(S debug.phxpipe2_mode)" in 144|165) det99 ||' 'case "$(S debug.phxpipe2_mode)" in 144) det99 ||'
 mut m7 last_ignored "" 'RATE=$l; echo "m7: boot rate last' 'RATE=144; echo "m7: boot rate last'
 mut m7 last_any_value "" 'case "$l" in 60|144|165) RATE=$l' 'case "$l" in *[0-9]*) RATE=$l'
 # p0prefetch.sh
