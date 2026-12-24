@@ -15,7 +15,6 @@ fault was pointed out by RedNavi (Helemen7, commit ea84ecf); the code here is ou
 Compiled for syntax only (radv_amdgpu_cs.c with and without HAVE_AMDGPU_DARWIN), not run.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TBha8gDVwTSHBGGRWKxRxc
 ---
  src/amd/vulkan/winsys/amdgpu/radv_amdgpu_cs.c | 26 +++++++++++++++++++
  1 file changed, 26 insertions(+)

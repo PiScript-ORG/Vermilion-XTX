@@ -16,7 +16,6 @@ acd_kext_test: 12 new checks (they fail without the change); its check of the de
 before 0017.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01TBha8gDVwTSHBGGRWKxRxc
 ---
  src/amd/common/darwin/ac_darwin_kext.c     | 46 +++++++++++++++++---
  src/amd/common/darwin/ac_darwin_kext.h     |  4 +-
