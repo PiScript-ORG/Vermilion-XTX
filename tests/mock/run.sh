@@ -436,6 +436,10 @@ boot() {
         PHXBOOT_MB="$MBP" PHXBOOT_ACCEL="$ACCP" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_LS="$BIN/lsacl" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
         PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_SHADER_WAIT="${SHADERWAIT:-30}" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$PCP" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
         bash "$DAEMON" )
+  local rc=$? p i=0   # b15_boot.sh runs on in the background: its line has to be in the log before anybody reads it
+  p=$(sed -n 's/^b15: started (pid \([0-9]*\)).*/\1/p' "$LOGF" 2>/dev/null | tail -1)
+  while [ -n "$p" ] && kill -0 "$p" 2>/dev/null && [ $i -lt 60 ]; do /bin/sleep 0.05; i=$((i + 1)); done
+  return $rc
 }
 # reboot_world: the state a reboot resets (the WindowServer and kernel state), keeping the fake root (prefs, stash, flags)
 reboot_world(){ rm -f "$ST/killed" "$ST/claimed" "$ST/wspid" "$ST/val.resync" "$ST/val.offer" "$ST/val.opens" "$ST/offerlaten" "$ST/sysctl.log" "$ST/stage.log" "$ST/silentn" "$ST/laten" "$ST/crashn" "$ST/corpses" "$ST/model.log" \
