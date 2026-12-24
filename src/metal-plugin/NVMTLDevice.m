@@ -23,6 +23,7 @@
 #include <time.h>
 #include "nvmtl_sample_positions.h"
 #include "nvmtl_log_failure.h"
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #ifndef NVMTL_RELEASE
 #define NVMTL_RELEASE 0
@@ -61,20 +62,21 @@ static int nvmtl_sample_payload_abi(id value) {
     return 1;
 }
 
-#define NVLOG_SITES    256
+#define NVLOG_SITES    2048   /* a power of two, above the number of call sites (about 1300) */
 #define NVLOG_VERBATIM 8
 #define NVLOG_EVERY    4096
+#define NVLOG_FILE_MAX (64ll << 20)   /* the log file grows no further; the unified log goes on */
 static struct { const char *fmt; uint64_t n; } g_nvlog_sites[NVLOG_SITES];
 static pthread_mutex_t g_nvlog_lock = PTHREAD_MUTEX_INITIALIZER;
 static int nvlog_dropped(const char *fmt, uint64_t *rep) {
     *rep = 0;
     pthread_mutex_lock(&g_nvlog_lock);
-    int i = 0;
-    for (; i < NVLOG_SITES; i++) {
-        if (g_nvlog_sites[i].fmt == fmt) break;
-        if (!g_nvlog_sites[i].fmt) { g_nvlog_sites[i].fmt = fmt; break; }
-    }
-    if (i == NVLOG_SITES) { pthread_mutex_unlock(&g_nvlog_lock); return 0; }
+    // Found by the format's address. With 256 places in a row a process that had used them all wrote every further line
+    // without a limit, once per frame or per draw, for days in WindowServer. In a full table a new format now shares a
+    // place, so it stays limited too.
+    unsigned i = (unsigned)(((uintptr_t)fmt >> 3) * 2654435761u >> 7) & (NVLOG_SITES - 1);
+    for (unsigned k = 0; k < NVLOG_SITES && g_nvlog_sites[i].fmt && g_nvlog_sites[i].fmt != fmt; k++) i = (i + 1) & (NVLOG_SITES - 1);
+    if (!g_nvlog_sites[i].fmt) g_nvlog_sites[i].fmt = fmt;
     uint64_t n = ++g_nvlog_sites[i].n;
     pthread_mutex_unlock(&g_nvlog_lock);
     if (n <= NVLOG_VERBATIM) return 0;
@@ -115,7 +117,10 @@ static void nvlog_emit_as(const char *t, int always) {
 #else
     (void)always;
     os_log_with_type(nvmtl_os_log(), OS_LOG_TYPE_DEFAULT, "NVMTL: %{public}s", t);
-    FILE *f = fopen(nvmtl_log_path(), "a"); if (f) { fprintf(f, "pid %d NVMTL: %s\n", getpid(), t); fclose(f); }
+    FILE *f = fopen(nvmtl_log_path(), "a");
+    struct stat st;
+    if (f && !fstat(fileno(f), &st) && st.st_size < NVLOG_FILE_MAX) fprintf(f, "pid %d NVMTL: %s\n", getpid(), t);
+    if (f) fclose(f);
 #endif
 }
 static void nvlog_emit(const char *t) { nvlog_emit_as(t, 0); }
