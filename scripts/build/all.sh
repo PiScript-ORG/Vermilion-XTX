@@ -5,8 +5,9 @@
 #   scripts/build/all.sh           check the prerequisites, fetch what is missing, build
 #   scripts/build/all.sh --check   only check the prerequisites (changes nothing)
 # Needs (checked first, all missing ones listed at once): the Command Line Tools (xcrun clang, codesign,
-# install_name_tool), git, python3 with mako, pyyaml, markupsafe and packaging, Rust (cargo) for x86_64-apple-darwin,
-# meson, ninja and glslangValidator (Homebrew: brew install meson ninja glslang).
+# install_name_tool), git, python3, Rust (cargo) for x86_64-apple-darwin, meson, ninja, glslangValidator, and for Mesa a
+# Python 3.10 or newer with mako, pyyaml, markupsafe and packaging (Apple's python3 is 3.9). docs/BUILD.md,
+# Prerequisites, has the commands (Homebrew no longer installs on Intel Macs).
 # Dependencies it fetches when the variable is unset and the default directory is missing:
 #   MKSDK           deps/MacKernelSDK   (git clone https://github.com/acidanthera/MacKernelSDK)
 #   MESA_DIR        deps/mesa           (Mesa at f5cb8ee0 from gitlab.freedesktop.org, then patches/mesa 0001-0018)
@@ -29,15 +30,21 @@ need xcrun "Command Line Tools (xcode-select --install)"
 need codesign "Command Line Tools (xcode-select --install)"
 need install_name_tool "Command Line Tools (xcode-select --install)"
 need git "Command Line Tools (xcode-select --install)"
-need python3 "Command Line Tools, or brew install python"
+need python3 "Command Line Tools (xcode-select --install)"
 need cargo "Rust: https://rustup.rs (then: rustup target add x86_64-apple-darwin)"
-need meson "brew install meson"
-need ninja "brew install ninja"
-need glslangValidator "brew install glslang"
-if command -v python3 >/dev/null 2>&1 && ! python3 -c 'import mako, yaml, markupsafe, packaging' >/dev/null 2>&1; then
-  miss="$miss
-  python3 modules mako, pyyaml, markupsafe, packaging: python3 -m pip install --user mako pyyaml markupsafe packaging"
-fi
+need meson "python3 -m pip install --user meson (docs/BUILD.md, Prerequisites)"
+need ninja "python3 -m pip install --user ninja (docs/BUILD.md, Prerequisites)"
+need glslangValidator "build glslang (docs/BUILD.md, Prerequisites)"
+# Mesa's meson.build takes the first of these that is 3.10 or newer and has the modules
+mesa_py=""
+for p in python3.16 python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
+  command -v "$p" >/dev/null 2>&1 || continue
+  "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1 || continue
+  "$p" -c 'import mako, yaml, markupsafe, packaging' >/dev/null 2>&1 || continue
+  mesa_py=$p; break
+done
+[ -n "$mesa_py" ] || miss="$miss
+  Python 3.10 or newer with mako, pyyaml, markupsafe and packaging, for Mesa: docs/BUILD.md, Prerequisites"
 if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin; then
   miss="$miss
   Rust target x86_64-apple-darwin: rustup target add x86_64-apple-darwin"

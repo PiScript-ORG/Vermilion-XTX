@@ -30,7 +30,13 @@ check() {   # check <name> <cond...>
   rm -rf "$W"; }
 
 mkworld; ARG=--check run; check check_ok '[ "$(cat $W/rc)" = 0 ] && grep -q "prerequisites: ok" $W/out && [ ! -e $W/calls ]'
-mkworld; rm "$W/bin/meson" "$W/bin/glslangValidator"; ARG=--check run; check check_missing '[ "$(cat $W/rc)" = 1 ] && grep -q "meson: brew install meson" $W/out && grep -q "glslangValidator: brew install glslang" $W/out'
+mkworld; rm "$W/bin/meson" "$W/bin/glslangValidator"; ARG=--check run; check check_missing '[ "$(cat $W/rc)" = 1 ] && grep -q "meson: python3 -m pip install --user meson" $W/out && grep -q "glslangValidator: build glslang" $W/out'
+# Apple's python3 is 3.9, Mesa needs 3.10: the check must say so, and must accept a newer one next to it
+oldpy() { for p in python3.16 python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python; do printf '#!/bin/sh\nexit 1\n' > "$W/bin/$p"; done
+  printf '#!/bin/sh\ncase "$*" in *version_info*) exit 1;; esac\nexit 0\n' > "$W/bin/python3"; chmod +x "$W"/bin/*; }
+mkworld; oldpy; ARG=--check run; check check_old_python '[ "$(cat $W/rc)" = 1 ] && grep -q "Python 3.10 or newer with mako" $W/out'
+mkworld; oldpy; printf '#!/bin/sh\nexit 0\n' > "$W/bin/python3.13"; ARG=--check run; check check_newer_python '[ "$(cat $W/rc)" = 0 ] && grep -q "prerequisites: ok" $W/out'
+mkworld; oldpy; printf '#!/bin/sh\ncase "$*" in *mako*) exit 1;; esac\nexit 0\n' > "$W/bin/python3.13"; ARG=--check run; check check_no_mako '[ "$(cat $W/rc)" = 1 ] && grep -q "Python 3.10 or newer with mako" $W/out'
 mkworld; printf '#!/bin/sh\necho Linux\n' > "$W/bin/uname"; ARG=--check run; check check_not_mac '[ "$(cat $W/rc)" = 1 ] && grep -q "macOS:" $W/out'
 mkworld; run; check full_order '[ "$(cat $W/rc)" = 0 ] && [ "$(grep -c ^STEP $W/calls)" = 7 ] && [ "$(awk "{print \$2}" $W/calls | tr "\n" " ")" = "kext accel tools metaltest translator radv plugin " ] && grep -q "already applied" $W/out'
 mkworld; FAIL_STEP=translator run; check step_fails '[ "$(cat $W/rc)" = 1 ] && grep -q "translator.sh failed" $W/out && ! grep -q "STEP radv" $W/calls && ! grep -q "STEP plugin" $W/calls'

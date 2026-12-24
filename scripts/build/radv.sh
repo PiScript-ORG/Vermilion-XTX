@@ -4,7 +4,7 @@
 #   radv.sh apply   apply patches/mesa (0001..0018, git am) to MESA_DIR, a clean Mesa checkout at f5cb8ee0
 #                   (https://gitlab.freedesktop.org/mesa/mesa, f5cb8ee032adabef599ae892ec4e42d796b84da9)
 #   radv.sh         configure once (meson, x86_64 cross file below) and build
-# Needs meson, ninja, glslangValidator and python3 with mako, pyyaml, markupsafe, packaging.
+# Needs meson, ninja, glslangValidator and a Python 3.10 or newer with mako, pyyaml, markupsafe, packaging.
 . "$(dirname "$0")/lib.sh"
 : "${MESA_DIR:?set MESA_DIR to a Mesa checkout at f5cb8ee0}"
 if [ "${1:-}" = apply ]; then git -C "$MESA_DIR" am "$ROOT"/patches/mesa/*.patch; exit 0; fi
