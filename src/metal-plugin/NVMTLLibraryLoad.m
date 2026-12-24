@@ -9,6 +9,7 @@
 #include <sys/time.h>
 #include <dirent.h>
 #import "NVMTLObjects.h"
+#include "nvmtl_cache_check.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <spawn.h>
@@ -462,11 +463,11 @@ static NSString *nvmtl_spvcache_memo_key_air(NVMTLAirDigest *ad, NSData *tail, N
 }
 /* Cache-file contents kept in memory, by file name. The name is the content digest plus the translator tag, so an entry is the
  * answer for that exact input and translator; it is dropped by NSCache under memory pressure. */
-static BOOL nvmtl_is_spirv(NSData *d) {
-    uint32_t magic = 0;
-    if (d.length < 20 || d.length % 4) return NO;
-    memcpy(&magic, d.bytes, 4);
-    return magic == 0x07230203;
+static BOOL nvmtl_is_spirv(NSData *d) { return nvmtl_spirv_whole(d.bytes, d.length) != 0; }
+// A file of the shader cache that a power cut or a panic left short or full of zeros: said once per kind and process.
+static void nvmtl_cache_damaged(NSString *path, NSUInteger bytes) {
+    static _Atomic unsigned said;
+    if (atomic_fetch_add(&said, 1) < 8) nvlog("shader cache: %s is damaged (%lu bytes) - made again", path.lastPathComponent.UTF8String ?: "?", (unsigned long)bytes);
 }
 static NSCache *nvmtl_memo(void) {
     static NSCache *c; static dispatch_once_t once;
@@ -677,8 +678,12 @@ static NSString *nvmtl_air_in_memory(NSData *air) {
 
 static NSString *nvmtl_air_to_text(NSData *air) {
     NSString *cache = nvmtl_aircache_path(air);
-    NSString *hit = [NSString stringWithContentsOfFile:cache encoding:NSUTF8StringEncoding error:nil];
-    if (hit.length) { gAirHit++; return nvmtl_air_text_made(hit); }
+    NSData *file = [NSData dataWithContentsOfFile:cache];
+    if (file.length) {
+        NSString *hit = nvmtl_ll_whole(file.bytes, file.length) ? [[NSString alloc] initWithData:file encoding:NSUTF8StringEncoding] : nil;
+        if (hit.length) { gAirHit++; return nvmtl_air_text_made(hit); }
+        nvmtl_cache_damaged(cache, file.length);
+    }
     gAirMiss++;
     NSString *memoryIR = nvmtl_air_in_memory(air);
     if (memoryIR.length) {
@@ -899,7 +904,8 @@ NSData *nvmtl_compile_library_entry(NSData *air, NSString *ll, NSString *stage, 
         uint64_t t0 = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         NSString *spvp = nvmtl_spvcache_path(air, stage);
         NSData *spvData = getenv("NVMTL_SPVCACHE_OFF") ? nil : [NSData dataWithContentsOfFile:spvp];
-        int hit = spvData.length >= 20 && *(const uint32_t *)spvData.bytes == 0x07230203u;
+        int hit = nvmtl_is_spirv(spvData);
+        if (spvData.length && !hit) nvmtl_cache_damaged(spvp, spvData.length);
         uint8_t *spv = NULL; size_t spvn = 0; char err[512] = { 0 };
         if (hit) { gSpvHit++; nvmtl_cache_touch(spvp.fileSystemRepresentation); }
         else {
@@ -1328,19 +1334,16 @@ NSData *nvmtl_translate_with_fc_cached(NSString *ll, NSString *stage, NSString *
     NSData *hit = fcCacheOn ? [nvmtl_memo() objectForKey:memoKey] : nil;
     if (hit) { gFcHit++; if (path) nvmtl_cache_touch(path.fileSystemRepresentation); return hit; }   // keep the trimmer's age order
     if (fcCacheOn && path) hit = [NSData dataWithContentsOfFile:path];
-    uint32_t magic = 0;
-    if (hit.length >= 20 && hit.length % 4 == 0) {
-        memcpy(&magic, hit.bytes, 4);
-        if (magic == 0x07230203) {
-            gFcHit++; nvmtl_cache_touch(path.fileSystemRepresentation);
-            [nvmtl_memo() setObject:hit forKey:memoKey cost:hit.length];
-            nvmtl_fc_variant_log("hit", t0, hit.length, json);
-            nvlog("fc cache: HIT %s %lu B %.1f ms [%lu hit, %lu miss, %lu stored]", name.UTF8String,
-                  (unsigned long)hit.length, (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0) / 1e6,
-                  gFcHit, gFcMiss, gFcStored);
-            return hit;
-        }
+    if (nvmtl_is_spirv(hit)) {
+        gFcHit++; nvmtl_cache_touch(path.fileSystemRepresentation);
+        [nvmtl_memo() setObject:hit forKey:memoKey cost:hit.length];
+        nvmtl_fc_variant_log("hit", t0, hit.length, json);
+        nvlog("fc cache: HIT %s %lu B %.1f ms [%lu hit, %lu miss, %lu stored]", name.UTF8String,
+              (unsigned long)hit.length, (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - t0) / 1e6,
+              gFcHit, gFcMiss, gFcStored);
+        return hit;
     }
+    if (hit.length) nvmtl_cache_damaged(path, hit.length);
     // One translation per key at a time. Threads that ask for a variant already being translated wait for it and take
     // its result: VideoToolbox's scaler asked for the same two variants from six threads at once, and all six spent
     // about 4 s translating (the first-use stalls, 2026-10-26). A waiter that finds no result (the translation failed) translates itself.
