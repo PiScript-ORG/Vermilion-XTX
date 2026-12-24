@@ -36,6 +36,8 @@ IOReturn PhxBringup::callPlatformFunction(const OSSymbol *functionName, bool wai
                                           void *param3, void *param4) {
     if (functionName && functionName->isEqualTo("phxDisplays"))   // b133: param1 = struct phx_displays out
         return displayTable(static_cast<struct phx_displays *>(param1)) ? kIOReturnSuccess : kIOReturnNotReady;
+    if (functionName && functionName->isEqualTo(PHX_PLANE_FN))   // b136: param1 = struct phx_plane in/out
+        return planeCall(static_cast<struct phx_plane *>(param1));
     if (functionName && functionName->isEqualTo("phxPipe2SetMode"))
         return phxPipe2SetModeFn(static_cast<phx_pipe2_setmode *>(param1));
     if (functionName && functionName->isEqualTo("phxPipe2SetGamma"))
@@ -125,6 +127,7 @@ IOReturn PhxBringup::newUserClient(task_t owningTask, void *securityID, UInt32 t
         sysctl_register_oid(&sysctl__debug_phxregguard);   // b128
         sysctl_register_oid(&sysctl__debug_phxdisplays);   // b133
         sysctl_register_oid(&sysctl__debug_phxscan);
+        sysctl_register_oid(&sysctl__debug_phxscan_heads);
         if (!gMmIdxLock) gMmIdxLock = IOSimpleLockAlloc();   // b82: before the sysctls that use it
         sysctl_register_oid(&sysctl__debug_phxpipe2);
         sysctl_register_oid(&sysctl__debug_phxpipe2_stat);
@@ -228,6 +231,7 @@ IOReturn IOAccelPhxNativeClient::clientClose() {
     closed = true;
     if (owner && owner->scanHeldBy(this))   // the panel back on the console before this client's BOs go
         owner->scanRelease(this, nullptr);
+    for (unsigned h = 0; owner && h < phxscan::kHeads; h++) owner->headRelease(this, h);   // b136
     if (owner) owner->displayLeave(this);
     // the GPU must be past this client's work before its pages go back to the system: vmidFree waits for that (bounded,
     // ~2 s) and clears the tables (TLB invalidated) before the pages go, never after
@@ -379,6 +383,9 @@ IOReturn IOAccelPhxNativeClient::externalMethod(uint32_t selector, IOExternalMet
         case PHXN_SEL_SCAN_QUERY: case PHXN_SEL_SCAN_ACQUIRE: case PHXN_SEL_SCAN_REGISTER:
         case PHXN_SEL_SCAN_PRESENT: case PHXN_SEL_SCAN_STATUS: case PHXN_SEL_SCAN_RELEASE:
             r = doScan(selector, a); break;
+        case PHXN_SEL_HEAD_ACQUIRE: case PHXN_SEL_HEAD_REGISTER: case PHXN_SEL_HEAD_PRESENT:
+        case PHXN_SEL_HEAD_STATUS: case PHXN_SEL_HEAD_RELEASE:
+            r = doScanHead(selector, a); break;
         default:                 r = kIOReturnBadArgument; break;
         }
     }
@@ -592,6 +599,11 @@ IOReturn IOAccelPhxNativeClient::doBoFree(IOExternalMethodArguments *a) {
     }
     if (!waitGpuPastLast("BO free"))
         return kIOReturnTimeout;   // kept whole (mapped, pages wired): a leak beats the GPU reading freed pages
+    if (b->scanHead) {   // b136: the head's last frame stays up without this BO: the slot is the kext's memory
+        const unsigned head = b->scanHead - 1;
+        owner->headRelease(this, head);
+        headUnbind(head);
+    }
     if (b->scanSlot && owner->scanHeldBy(this)) {   // its slot may be on screen: the console goes back up first
         owner->scanRelease(this, nullptr);
         scanUnbind();

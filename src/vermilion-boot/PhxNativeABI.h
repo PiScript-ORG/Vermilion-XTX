@@ -46,6 +46,14 @@ enum {
     PHXN_SEL_SCAN_PRESENT  = 12,  /* in [0] slot [1] flags (0)   out [0] present id [1] target frame [2] 0 */
     PHXN_SEL_SCAN_STATUS   = 13,  /* struct out: phxn_scan_status (256 B); a call is the keep-alive */
     PHXN_SEL_SCAN_RELEASE  = 14,  /* out [0] console restore verified [1] plane MC after; idempotent */
+    /* b136: the same for every head of the table of lit monitors (PhxDisplays.h), and only with one; 9..14 only without.
+     * [0] is the head's number. RADV passes 22..26 through as they are (patches/mesa/0009). Rules: PhxScanHead.h. */
+    PHXN_SEL_HEAD_ACQUIRE  = 22,  /* in [0] head [1] 0   out [0] MC of the head's own picture [1] frame count [2] the table's generation */
+    PHXN_SEL_HEAD_REGISTER = 23,  /* in [0] head, struct: phxn_scan_reg (32 B)   out [0] slot = head << 4 | 0..2 [1] slot MC */
+    PHXN_SEL_HEAD_PRESENT  = 24,  /* in [0] head [1] slot [2] the frame's IOSurface id   out [0] present id [1] target frame [2] 0 */
+    PHXN_SEL_HEAD_STATUS   = 25,  /* in [0] head   out: phxn_scan_status (256 B; slots 0..2; the keep-alive), [0] width | height << 32
+                                   * [1] bytes per line [2] the table's generation [3] 1 = allowed. Also answers who does not hold the head */
+    PHXN_SEL_HEAD_RELEASE  = 26,  /* in [0] head   the last frame stays up until PhxAccel has copied one; idempotent */
     PHXN_SEL_BOIMPORTHOST = 21,    /* ABI 1.9: in [0] host VA [1] size [2] flags 0 [3] GPU VA 0 -> out [0] handle [1] size [2] 0 [3] bits */
     PHXN_SEL_SURFGPUMARK = 30,     /* kext b95: in [0] IOSurface id [1] plane (NVRM_SS_PLANE_GPU_MARK | pending) -> out [0] NVAccel's
                                       nvSurfVram status (0 taken). WindowServer's composite pending/ready marks, forwarded to PhxAccel

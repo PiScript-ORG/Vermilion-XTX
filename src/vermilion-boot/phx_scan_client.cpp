@@ -5,7 +5,7 @@
 // ---- scanout selectors (9..14), see PhxBringup::scanAcquire ----------------------------------------------------
 void IOAccelPhxNativeClient::scanUnbind() {
     for (uint32_t h = 1; h < PHXN_MAX_BOS; h++) {
-        if (!bos[h].scanSlot) continue;
+        if (!bos[h].scanSlot || bos[h].scanHead) continue;
         for (int i = 0; i < kMaxMaps; i++)
             if (maps[i].used && maps[i].handle == h && vmid)
                 owner->vmMap(vmid, maps[i].va, bos[h].md, maps[i].off, maps[i].size);

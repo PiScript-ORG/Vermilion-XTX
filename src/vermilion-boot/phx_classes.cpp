@@ -68,6 +68,23 @@ public:
     IOReturn scanStatus(const void *who, phxn_scan_status *st);
     IOReturn scanRelease(const void *who, uint64_t out[2]);   // also when `who` closes; idempotent
     bool scanHeldBy(const void *who) const { return scan.owner == who; }
+    // b136: the same for every head of the table of lit monitors (phx_scan_heads.cpp)
+    void headsStart();
+    void headsStop();
+    phxscan::Io headIo() {
+        return phxscan::Io{this, [](void *c, uint32_t r) { return static_cast<PhxBringup *>(c)->rreg(r); },
+                           [](void *c, uint32_t r, uint32_t v) { static_cast<PhxBringup *>(c)->wreg(r, v); }, [](void *, uint32_t us) { IODelay(us); },
+                           [](void *) { uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns; }};
+    }
+    bool slotsFree();
+    bool headHeldBy(const void *who, unsigned head) const;
+    IOReturn headAcquire(const void *who, unsigned head, uint64_t out[3]);
+    IOReturn headSlot(const void *who, unsigned head, const phxn_scan_reg *r, unsigned *slot, uint64_t *mc);
+    IOReturn headPresent(const void *who, unsigned head, uint32_t tag, uint32_t surface, uint64_t out[3]);
+    IOReturn headStatus(const void *who, unsigned head, phxn_scan_status *st, uint64_t geo[4]);
+    void headRelease(const void *who, unsigned head);
+    IOReturn planeCall(struct phx_plane *c);
+    static void headWatchFire(thread_call_param_t p0, thread_call_param_t);
     // b82 (M7 S2, phx_pipe2.cpp): register access for the pipe-1 engine, and one VRAM dword through MM_INDEX/MM_DATA
     uint32_t p2Rd(uint32_t reg) const;
     void p2Wr(uint32_t reg, uint32_t v) const;
@@ -410,6 +427,7 @@ private:
         bool host;
         uint32_t scanSlot{0};     // scanout: slot k + 1 this BO is rebound onto (its GPU maps point at that VRAM), 0 = none
         uint64_t scanVram{0};
+        uint32_t scanHead{0};     // b136: head + 1 whose slot that is, 0 = selectors 9..14
         uint64_t freeSeq{0};      // freed by the client: its maps are cleared once the GPU retires this seqno (b52), its
                                   // pages later (relSeq, K-12); 0 = live
         uint64_t relSeq{0};       // K-12: its maps are cleared; the pages go once the GPU retires this seqno (the client's
@@ -453,6 +471,8 @@ private:
     IOReturn doScan(uint32_t selector, IOExternalMethodArguments *a);
     IOReturn doSurfGpuMark(IOExternalMethodArguments *a);   // b95
     bool scanAllowed() const { return privileged || kauth_getuid() == 88; }   // root, or WindowServer (_windowserver)
+    IOReturn doScanHead(uint32_t selector, IOExternalMethodArguments *a);   // b136, phx_scan_heads.cpp
+    void headUnbind(unsigned head);
     void scanUnbind();   // every rebound BO's maps back on its own pages
     void flushBos();
     Bo *findBo(uint32_t h);

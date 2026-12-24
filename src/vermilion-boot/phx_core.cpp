@@ -42,6 +42,7 @@ bool PhxBringup::start(IOService *provider) {
     // callers could make two locks and guard `scan` with different ones
     scanLock = IOLockAlloc();
     scanWatch = thread_call_allocate(scanWatchFire, this);
+    headsStart();   // b136
     if (!gWaitSleepLock) gWaitSleepLock = IOLockAlloc();
     if (!gDispLock) gDispLock = IOLockAlloc();   // b133
     if (!gPidLock) gPidLock = IOLockAlloc();   // K-06: per-process wired bytes
@@ -111,6 +112,7 @@ void PhxBringup::stop(IOService *provider) {
             scanRestoreLocked();
         IOLockUnlock(scanLock);
     }
+    headsStop();   // b136
     if (scanWatch) {
         while (thread_call_cancel_wait(scanWatch) || thread_call_isactive(scanWatch))
             IOSleep(1);
@@ -177,7 +179,7 @@ void PhxBringup::stop(IOService *provider) {
         sysctl_unregister_oid(&sysctl__debug_phxhotplug); sysctl_unregister_oid(&sysctl__debug_phxhotplug_stat);
         // K-16: registered in newUserClient, never unregistered before
         sysctl_unregister_oid(&sysctl__debug_phxbos_flush_host); sysctl_unregister_oid(&sysctl__debug_phxmtype);
-        sysctl_unregister_oid(&sysctl__debug_phxshot); sysctl_unregister_oid(&sysctl__debug_phxscan);
+        sysctl_unregister_oid(&sysctl__debug_phxshot); sysctl_unregister_oid(&sysctl__debug_phxscan); sysctl_unregister_oid(&sysctl__debug_phxscan_heads);
         sysctl_unregister_oid(&sysctl__debug_phxedid); sysctl_unregister_oid(&sysctl__debug_phxedid_src);
         sysctl_unregister_oid(&sysctl__debug_phxedid_auto); sysctl_unregister_oid(&sysctl__debug_phxedid_auto_src);
         sysctl_unregister_oid(&sysctl__debug_phxedid_other_src); sysctl_unregister_oid(&sysctl__debug_phxedid_other_info);
