@@ -399,9 +399,12 @@ inline int readEdid(const Io &io, unsigned source, uint8_t out[256], unsigned *l
 
 // M7 / M6: the EDID source of the connector the GOP lit on pipe 0 (OTG0). The enabled DIG back end (DIGn_DIG_BE_EN_CNTL
 // bit 0) whose front end takes OTG0 (DIGn_DIG_FE_CNTL DIG_SOURCE_SELECT 2:0 = 0) names the connector: DIG_BE_CNTL
-// DIG_HPD_SELECT (30:28) = HPD n, DIG_MODE (18:16): 0 = DP, 3 = HDMI. K-18: the line is the one of the board table's
-// connector of that kind on HPD n (boardConnectors, one place to fill from another board's VBIOS); only a pin the table
-// does not list falls back to the reference board's rule, DP -> AUX engine n (0x20 + n), HDMI -> DDC1 (0x10). Seen
+// DIG_HPD_SELECT (30:28) = HPD n, DIG_MODE (18:16): 0 = DP, 2 = DVI, 3 = HDMI. K-18: the line is the one of the board
+// table's connector on HPD n (boardConnectors, one place to fill from another board's VBIOS). DP reads it over AUX
+// (0x20 + line); DVI and HDMI read it over DDC (0x10 + line), also on a DP connector: a passive DP -> DVI/HDMI adapter
+// or cable (dual-mode DP) carries TMDS and puts the monitor's DDC on the same pad (on an XTX with a DVI monitor on DP
+// HPD3 the old rule ends at DDC1, the EDID of the monitor on the HDMI port). A pin the table does not list falls back to
+// the reference board's rule, DP -> AUX engine n (0x20 + n), HDMI -> DDC1 (0x10). Seen
 // 10-29: Acer alone = DIG3 BE_CNTL 0x00030800 (HPD0, HDMI); with the AOC on DP the GOP drove OTG0 from DIG1 0x20000200
 // (HPD2, DP). Returns -1 when nothing matches (caller keeps its default source). DIG register stride 0x100 from DIG0
 // (0x554B FE_CNTL, 0x5571 BE_CNTL, 0x5572 BE_EN_CNTL).
@@ -414,10 +417,12 @@ inline int scanoutSource(const Io &io) {
         if (rd(io, kDig0FeCntl + kDigStride * d) & 7u) continue;            // fed by another OTG
         const uint32_t be = rd(io, kDig0BeCntl + kDigStride * d);
         const unsigned hpd = (be >> 28) & 7u, mode = (be >> 16) & 7u;
-        if (mode != 0 && mode != 3) continue;
-        const uint8_t kind = mode == 0 ? kConnDp : kConnHdmi;
-        for (unsigned i = 0; t && i < nt; i++)
-            if (t[i].hpd == hpd && t[i].type == kind) return static_cast<int>(connSource(t[i]));
+        if (mode != 0 && mode != 2 && mode != 3) continue;
+        for (unsigned i = 0; t && i < nt; i++) {
+            if (t[i].hpd != hpd) continue;
+            if (mode != 0) return static_cast<int>(0x10u + t[i].line);   // TMDS: DDC, whatever the connector
+            if (t[i].type == kConnDp) return static_cast<int>(connSource(t[i]));
+        }
         if (mode == 0 && hpd < 5) return static_cast<int>(0x20 + hpd);
         if (mode == 3) return 0x10;
     }
@@ -431,9 +436,11 @@ inline int scanoutSource(const Io &io) {
 //   anything else  = treated as auto, as b80 did (it ignored the in-value).
 constexpr uint32_t kSrcAuto = 0xFFFFFFFFu, kSrcOther = 0xFFFFFFFEu;
 inline bool validSource(uint32_t s) { return (s >= 0x10 && s <= 0x14) || (s >= 0x20 && s <= 0x24); }
-// The connector a source belongs to (nullptr = none on this board).
+// The connector a source belongs to (nullptr = none on this board): its own source, else the DDC line of a DP connector
+// (a dual-mode adapter, see scanoutSource).
 inline const Connector *connectorOf(uint32_t src, const Connector *t, unsigned n) {
     for (unsigned i = 0; t && i < n; i++) if (connSource(t[i]) == src) return &t[i];
+    for (unsigned i = 0; t && i < n; i++) if (t[i].type == kConnDp && 0x10u + t[i].line == src) return &t[i];
     return nullptr;
 }
 // The HPD pin of a source on this board, -1 = no connector uses that source.
