@@ -7,16 +7,16 @@
 // (NVAccel::pipeFramebuffer), plane 0's IOSurface gives the ID. Published read-only as the opaque sysctl
 // debug.phxsurfmap, which the Metal plugin reads in WindowServer before it flips HUBP0 to a surface
 // (src/metal-plugin/nvmtl_headmap.h parses the same layout). Design after Cobalt64's native_m6_pure.h SurfTable
-// (MIT), reduced to two heads and time-based ambiguity.
+// (MIT), reduced to time-based ambiguity.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 namespace phxsurfmap {
 
-constexpr unsigned kHeads = 2;
-constexpr unsigned kMax = 16;                       // 2-3 display surfaces per head and per format (BGRA, l10r), with margin
-constexpr uint64_t kAmbigNs = 1000000000ull;        // seen on both heads within 1 s = ambiguous (refused everywhere)
+constexpr unsigned kHeads = 4;
+constexpr unsigned kMax = 32;                       // 2-3 display surfaces per head and per format (BGRA, l10r), with margin
+constexpr uint64_t kAmbigNs = 1000000000ull;        // seen on two heads within 1 s = ambiguous (refused everywhere)
 constexpr uint32_t kMagic = 0x50534d31u;            // 'PSM1'
 constexpr uint32_t kFlagAmbiguous = 1u;
 constexpr size_t kHdrBytes = 16, kEntBytes = 16;    // header: magic, generation, n, nowMs; entry: id, head, flags, ageMs
@@ -63,9 +63,12 @@ inline int learn(Table &t, uint32_t id, unsigned head, uint64_t nowNs) {
 inline void reset(Table &t) { for (uint32_t i = 0; i < kMax; i++) t.e[i] = Ent{}; t.n = 0; t.gen++; }
 
 inline bool ambiguous(const Ent &x) {
-    if (!x.seenNs[0] || !x.seenNs[1]) return false;
-    const uint64_t d = x.seenNs[0] > x.seenNs[1] ? x.seenNs[0] - x.seenNs[1] : x.seenNs[1] - x.seenNs[0];
-    return d < kAmbigNs;
+    for (unsigned a = 0; a < kHeads; a++) for (unsigned b = a + 1; b < kHeads; b++) {
+        if (!x.seenNs[a] || !x.seenNs[b]) continue;
+        const uint64_t d = x.seenNs[a] > x.seenNs[b] ? x.seenNs[a] - x.seenNs[b] : x.seenNs[b] - x.seenNs[a];
+        if (d < kAmbigNs) return true;
+    }
+    return false;
 }
 
 inline void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }

@@ -12,9 +12,9 @@
 #define NVMTL_HM_MAGIC   0x50534d31u   /* 'PSM1', == phxsurfmap::kMagic */
 #define NVMTL_HM_HDR     16u
 #define NVMTL_HM_ENT     16u
-#define NVMTL_HM_MAX     16u
+#define NVMTL_HM_MAX     32u
 #define NVMTL_HM_AMBIG   1u
-#define NVMTL_HM_HEADS   2u
+#define NVMTL_HM_HEADS   4u
 
 enum { NVMTL_HM_OK = 0, NVMTL_HM_UNKNOWN = 1, NVMTL_HM_OTHER = 2, NVMTL_HM_AMBIGUOUS = 3, NVMTL_HM_NOMAP = 4 };
 
@@ -49,7 +49,7 @@ static inline void nvmtl_hm_drop_older(nvmtl_hm *m, uint64_t proc_age_ms) {
     m->n = k;
 }
 
-/* May HUBP0 (head 0) show surface sid? Only a surface the kernel saw on head 0's pipe, last, and not on both heads
+/* May HUBP0 (head 0) show surface sid? Only a surface the kernel saw on head 0's pipe, last, and not on two heads
    within its ambiguity window. map == NULL (no sysctl: an older PhxAccel, or a read failure) = NVMTL_HM_NOMAP. */
 static inline int nvmtl_hm_verdict(const nvmtl_hm *m, uint32_t sid) {
     if (!m) return NVMTL_HM_NOMAP;
@@ -61,15 +61,30 @@ static inline int nvmtl_hm_verdict(const nvmtl_hm *m, uint32_t sid) {
     return NVMTL_HM_UNKNOWN;
 }
 
-/* The policy. mode 0 = off (today: everything presents), 1 = observe (count, present anyway), 2 = enforce (only OK).
-   NOMAP presents in every mode: with no map the kernel's phxhead::pluginSafe still keeps head 1 under 1920x1080. */
-static inline int nvmtl_hm_may_present(int mode, int verdict) {
+/* The mode that applies: the switch file's, but always enforce with heads from the kernel's table of lit monitors
+   (tableHeads = debug.phxheads, 0 = no table): those are not kept under 1920x1080, so without the gate every monitor's
+   frames would be flipped onto the first one. */
+static inline int nvmtl_hm_effective(int mode, unsigned tableHeads) { return tableHeads > 1 ? 2 : mode; }
+
+/* How many framebuffers the accelerator has: the bits of debug.nvaccel_heads_published; not readable = more than one,
+   because every PhxAccel has it. */
+static inline unsigned nvmtl_hm_heads(int readable, uint32_t published) {
+    unsigned n = 0;
+    if (!readable) return NVMTL_HM_HEADS;
+    for (; published; published &= published - 1) n++;
+    return n;
+}
+
+/* The policy. mode 0 = off (everything presents), 1 = observe (count, present anyway), 2 = enforce (only OK). In enforce
+   mode a missing or unreadable map (NOMAP) presents only while there is one head: with more nobody knows whose frame it is. */
+static inline int nvmtl_hm_may_present(int mode, int verdict, unsigned heads) {
     if (mode != 2) return 1;
-    return verdict == NVMTL_HM_OK || verdict == NVMTL_HM_NOMAP;
+    return verdict == NVMTL_HM_OK || (verdict == NVMTL_HM_NOMAP && heads <= 1);
 }
 
 /* The fail-safe: in enforce mode, this many refused frames in a row with no presented one between them means the map
-   no longer describes head 0 (head 0 would freeze on the last slot): the caller gives the plane back
+   no longer describes head 0 (frames the map gives to another head do not count: a video there next to a still head 0 is
+   no fault) (head 0 would freeze on the last slot): the caller gives the plane back
    (nvmtl_vk_scanout_stop), which returns head 0 to the CPU copy for the life of the process. ~2 s at 60 Hz. */
 #define NVMTL_HM_STALL_REFUSALS 120u
 static inline int nvmtl_hm_stalled(uint32_t refused_in_a_row) { return refused_in_a_row >= NVMTL_HM_STALL_REFUSALS; }
@@ -88,19 +103,21 @@ static inline int nvmtl_hm_mode_parse(int exists, const char *s) {
 }
 
 /* Per-present bookkeeping: count the verdict, apply the policy and the stall fail-safe. Returns 1 present, 0 refuse,
-   -1 refuse and give the plane back (the stall: head 0 goes to the CPU copy for the life of the process). */
+   -1 refuse and give the plane back (the stall: head 0 goes to the CPU copy for the life of the process). heads = how many
+   framebuffers there are. */
 typedef struct { uint64_t verdicts[5], calls, refused, stalls; uint32_t in_a_row; } nvmtl_hm_stats;
-static inline int nvmtl_hm_decide(nvmtl_hm_stats *st, int mode, int verdict) {
+static inline int nvmtl_hm_decide(nvmtl_hm_stats *st, int mode, int verdict, unsigned heads) {
     if (verdict < NVMTL_HM_OK || verdict > NVMTL_HM_NOMAP) verdict = NVMTL_HM_NOMAP;
     st->calls++; st->verdicts[verdict]++;
-    if (nvmtl_hm_may_present(mode, verdict)) { st->in_a_row = 0; return 1; }
+    if (nvmtl_hm_may_present(mode, verdict, heads)) { st->in_a_row = 0; return 1; }
     st->refused++;
+    if (verdict == NVMTL_HM_OTHER) return 0;
     if (nvmtl_hm_stalled(++st->in_a_row)) { st->stalls++; st->in_a_row = 0; return -1; }
     return 0;
 }
 
 /* Whether a CoreDisplay surface may join the CDCOPY display set (nvmtl_ws_note_display): only enforce keeps a surface the
-   kernel puts on the other head, or on both, out of it. UNKNOWN joins (the present gate still refuses it in enforce). */
+   kernel puts on another head, or on two, out of it. UNKNOWN joins (the present gate still refuses it in enforce). */
 static inline int nvmtl_hm_may_join(int mode, int verdict) {
     return mode != 2 || (verdict != NVMTL_HM_OTHER && verdict != NVMTL_HM_AMBIGUOUS);
 }

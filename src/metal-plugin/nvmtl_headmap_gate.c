@@ -5,11 +5,13 @@
    surface, nvmtl_vk_scanout_present asks here whether that surface is head 0's. The pure part (parse, verdict, policy,
    stall) is nvmtl_headmap.h, host-tested.
    Switch file /Library/GPUBundles/nvmtl/ws-headmap, re-read every second: absent = off (no sysctl read, today's
-   behaviour), "observe" = count and trace only, empty or "enforce" = only head 0's surfaces reach HUBP0. */
+   behaviour), "observe" = count and trace only, empty or "enforce" = only head 0's surfaces reach HUBP0. With heads from the
+   kernel's table of lit monitors (debug.phxheads > 1) it is always enforce, whatever the file says. */
 #include "nvmtl_headmap.h"
 #include <libproc.h>
 
 static _Atomic int nvmtl_hm_mode_v;
+static _Atomic unsigned nvmtl_hm_heads_v = NVMTL_HM_HEADS;   /* framebuffers, for a missing map; read with the mode */
 static int nvmtl_hm_mode(void) {
     static _Atomic uint64_t checked;
     const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -17,9 +19,14 @@ static int nvmtl_hm_mode(void) {
         char buf[32] = { 0 }; int exists = 0;
         FILE *f = fopen("/Library/GPUBundles/nvmtl/ws-headmap", "r");
         if (f) { exists = 1; if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); }
-        const int m = nvmtl_hm_mode_parse(exists, buf);
+        int tab = 0; size_t tn = sizeof tab;
+        if (sysctlbyname("debug.phxheads", &tab, &tn, NULL, 0) != 0 || tn != sizeof tab || tab < 0) tab = 0;   /* an older PhxAccel: no table */
+        uint32_t pub = 0; size_t pn = sizeof pub;
+        const int pr = sysctlbyname("debug.nvaccel_heads_published", &pub, &pn, NULL, 0) == 0 && pn == sizeof pub;
+        atomic_store(&nvmtl_hm_heads_v, nvmtl_hm_heads(pr, pub));
+        const int m = nvmtl_hm_effective(nvmtl_hm_mode_parse(exists, buf), (unsigned)tab);
         if (m != atomic_exchange(&nvmtl_hm_mode_v, m))
-            nvlog("ws head map: %s (ws-headmap)", m == 2 ? "ENFORCE - only head 0's surfaces reach HUBP0" : m == 1 ? "observe - counting only" : "off");
+            nvlog("ws head map: %s (ws-headmap, or the table of lit monitors)", m == 2 ? "ENFORCE - only head 0's surfaces reach HUBP0" : m == 1 ? "observe - counting only" : "off");
         atomic_store(&checked, now);
     }
     return atomic_load(&nvmtl_hm_mode_v);
@@ -54,7 +61,7 @@ static int nvmtl_hm_gate_present(uint32_t sid) {
     if (!mode) return 1;
     nvmtl_hm m; const int v = nvmtl_hm_verdict(nvmtl_hm_read(&m), sid);
     nvmtl_hm_stats *s = &nvmtl_hm_present_stats;
-    const int r = nvmtl_hm_decide(s, mode, v);
+    const int r = nvmtl_hm_decide(s, mode, v, atomic_load(&nvmtl_hm_heads_v));
     nvmtl_e0("G sid %u verdict %s mode %d -> %s", sid, nvmtl_hm_names[v], mode, r > 0 ? "present" : r == 0 ? "drop" : "stall");
     if (v != NVMTL_HM_OK) { static unsigned said; if (said++ < 20) nvlog("ws head map: present of surface %u is %s (mode %d)", sid, nvmtl_hm_names[v], mode); }
     if (s->calls % 3000 == 0)
