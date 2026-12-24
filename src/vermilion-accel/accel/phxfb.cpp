@@ -28,6 +28,8 @@
 #include "phxhead.h"                    // M7 S3a: the second head's layout, mode rule, AGDC list, EDID fallback (host-tested)
 #include "phxrotate_k.h"                // rotation S1: rotated modes + the copy's angle (phxrotate_k.cpp, phxrotate.h), off by default
 #include "phxoffer.h"                   // head 0's offer gate: only the lit mode until the daemon's restart (host-tested)
+#include "../../vermilion-boot/PhxPlane.h"
+#include "../../vermilion-boot/PhxScanMap.h"
 #include "phxheads.h"                   // up to four heads from the table of lit monitors (host-tested)
 #include "phxhp0.h"                     // hot-plug hp0: head 0 (the AOC on DP) offline / online on its HPD (host-tested)
 
@@ -85,6 +87,11 @@ static struct phx_displays gTableBuf;
 static const struct phx_displays *volatile gTable;
 // hot-plug hp0 (phxhotplug0.cpp): head 0 reports a monitor (1, as always before hp0) or not (0, debug.phxhead0_online=0 /
 // debug.phxhotplug0=2 on an AOC unplug); gHead0SwBusy = head-0 setDisplayMode calls in flight (the policy holds meanwhile)
+// With the table, a pipe's address is written by PhxBringup alone (PhxScanHead.h): it knows whether the GPU shows its own
+// frames there. gPlaneSvc is set with gTable and stays for the boot.
+static IOService *gPlaneSvc;
+static const OSSymbol *gPlaneFn;
+IOReturn phxFbPlane(struct phx_plane *c) { return gPlaneSvc && gPlaneFn ? gPlaneSvc->callPlatformFunction(gPlaneFn, false, c, nullptr, nullptr, nullptr) : kIOReturnNotReady; }
 static int gHeadOnline[phxhead::kMaxHeads] = {1, 0, 0, 0};
 static volatile SInt32 gHead0SwBusy = 0;
 static SInt64 gHeadVramOff[phxhead::kMaxHeads] = {-1, -1, -1, -1};
@@ -162,7 +169,7 @@ SYSCTL_INT(_debug, OID_AUTO, phxfb1_state, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadSt
            "head 1: 0 not started, 3 starting, 1 up, 2 up but disconnected (debug.phxhead2=0), <0 the start step that failed");
 static int phxfbHeadsSysctl SYSCTL_HANDLER_ARGS;
 SYSCTL_PROC(_debug, OID_AUTO, phxfb_heads, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, phxfbHeadsSysctl, "A",
-            "every head: state (1 up, <0 the start step that failed), pipe, size, rate, scanned (1 = its pipe shows its picture), flips, time-outs, ticks");
+            "every head: state (1 up, <0 the start step that failed), pipe, size, rate, scan (1 = its pipe shows its picture, 2 = the GPU's own frame), flips, time-outs, ticks");
 static int phxheadsFlipSysctl SYSCTL_HANDLER_ARGS;
 SYSCTL_PROC(_debug, OID_AUTO, phxheads_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, phxheadsFlipSysctl, "I",
             "heads from the table: bit i (1 to 3) = head i's frames are flipped at its pipe's vblank (on from its start where it has a back buffer); root");
@@ -557,6 +564,8 @@ class PhxAMDFB : public IOFramebuffer {
         const uint64_t bOff = fFlipOk && fBmc ? fBmc - ((uint64_t)(fb & 0xffffff) << 24) : ~0ull;   // S4a: B counts too
         gHeadScan[fHead] = phxhead::otgRunning(ctl) && (phxhead::scansSurface(hc, lo, hi, fb, (uint64_t)gHeadVramOff[fHead]) ||
                                                   (bOff != ~0ull && phxhead::scansSurface(hc, lo, hi, fb, bOff))) ? 1 : 0;
+        if (fEntry && !gHeadScan[fHead] && phxhead::otgRunning(ctl) &&   // 2 = the GPU's own frames (PhxScanMap.h)
+            phxscan::inOneSlot((((uint64_t)(hi & 0xffff) << 32) | lo) - ((uint64_t)(fb & 0xffffff) << 24), 1)) gHeadScan[fHead] = 2;
         if (!phxhead::otgRunning(ctl) || fVblNext <= now) return;
         const uint64_t frameUs = fFrameNs / 1000;
         uint64_t candNs; absolutetime_to_nanoseconds(fVblNext - now, &candNs);
@@ -580,12 +589,32 @@ class PhxAMDFB : public IOFramebuffer {
     bool fFlipOk = false, fFrontB = false;
 
     volatile uint32_t &R(uint32_t dw) { return ((volatile uint32_t *)fMmio->getVirtualAddress())[dw]; }
-    void flipWrite(uint64_t mc, bool immediate) {
+    bool fAway = false;        // the pipe still shows the GPU's last frame: the next one goes into A and flips there
+    // Before a frame is copied: where the pipe points. false = the GPU shows this head's frames, or nobody can say.
+    bool planeSync() {
+        struct phx_plane c = {};
+        c.op = PHX_PLANE_ASK; c.head = fHead;
+        if (phxFbPlane(&c) != kIOReturnSuccess || c.gpu) return false;
+        fAmc = ((uint64_t)(R(kRegFbBase) & 0xffffff) << 24) + fEntry->a;
+        fAway = c.mc != fAmc && (!fBmc || c.mc != fBmc);
+        fFrontB = c.mc != fAmc;
+        if (fReq != c.mc) fReq = 0;
+        return true;
+    }
+    bool flipWrite(uint64_t mc, bool immediate) {
+        if (fEntry) {
+            struct phx_plane c = {};
+            c.op = immediate ? PHX_PLANE_FLIP_NOW : PHX_PLANE_FLIP; c.head = fHead; c.mc = mc;
+            if (phxFbPlane(&c) != kIOReturnSuccess) return false;
+            fReq = mc;
+            return true;
+        }
         const uint32_t fc = R(fFR.flipCtl);
         R(fFR.flipCtl) = immediate ? (fc | kFlipImmediate) : (fc & ~kFlipImmediate);
         R(fFR.addrHi) = (uint32_t)(mc >> 32) & 0xffff;
         R(fFR.addrLo) = (uint32_t)mc;   // the low half arms the latch
         fReq = mc;
+        return true;
     }
     bool flipPending() {
         if (!fReq) return false;
@@ -605,6 +634,7 @@ class PhxAMDFB : public IOFramebuffer {
         uint64_t limit; nanoseconds_to_absolutetime(3 * fFrameNs, &limit);
         while (flipPending()) {
             if (mach_absolute_time() - t0 > limit) {
+                if (fEntry && !flipWrite(fAmc, true)) return false;   // not late: the GPU took the head meanwhile
                 OSAddAtomic64(1, &gFlipTimeouts[fHead]);
                 PFBLOG("flip: 0x%llx never latched (flip control 0x%x, in use 0x%x_%08x) - back to A, flipping off",
                        fReq, R(fFR.flipCtl), R(fFR.inuseHi), R(fFR.inuseLo));
@@ -637,7 +667,7 @@ class PhxAMDFB : public IOFramebuffer {
             }
         }
         const uint64_t aVram = fBase - barStart, fbMc = (uint64_t)(R(kRegFbBase) & 0xffffff) << 24;
-        fAmc = ((uint64_t)(R(fFR.addrHi) & 0xffff) << 32) | R(fFR.addrLo);
+        fAmc = fEntry ? fbMc + fEntry->a : ((uint64_t)(R(fFR.addrHi) & 0xffff) << 32) | R(fFR.addrLo);
         const phxheads::Back back = phxheads::backBuffer(fEntry ? gTable : nullptr, fHead, aVram, size);
         const uint64_t bVram = back.off;
         const uint32_t pitchPx = (R(fFR.pitch) & 0x3fff) + 1;
@@ -661,7 +691,7 @@ class PhxAMDFB : public IOFramebuffer {
     }
     void flipHomeLocked() {
         if (!fFlipOk || (!fFrontB && (!fReq || fReq == fAmc))) { fFrontB = false; return; }
-        flipWrite(fAmc, true);
+        if (!flipWrite(fAmc, true)) return;   // the GPU has the head: nothing of ours is up
         for (unsigned i = 0; i < 500 && flipPending(); i++) IODelay(100);
         fFrontB = false;
     }
@@ -717,10 +747,14 @@ public:
     }
     // the display pipe's half (nvrm-accel.cpp performTransaction): the buffer to copy the next frame into, then the flip
     IOReturn flipBack(NVRMVramRequest *r) {
-        if (!gFlipOn[fHead] || !fFlipOk || !fFlipLock) return kIOReturnUnsupported;
+        if (!fFlipLock || (!fEntry && (!gFlipOn[fHead] || !fFlipOk))) return kIOReturnUnsupported;
         IOLockLock(fFlipLock);
         IOReturn ret = kIOReturnUnsupported;
-        if (gFlipOn[fHead] && fFlipOk && flipWaitLocked()) {
+        if (fEntry && (!fMmio || !planeSync())) {
+            IOLockUnlock(fFlipLock);
+            return kIOReturnBusy;
+        }
+        if (fAway || (gFlipOn[fHead] && fFlipOk && flipWaitLocked())) {
             r->kva = (void *)(fFrontB ? fSurfMap : fBackMap)->getVirtualAddress();
             r->phys = fBase; r->actualSize = round_page_64((uint64_t)fRowBytes * fHeight);
             r->width = fWidth; r->height = fHeight; r->pitch = fRowBytes;
@@ -734,13 +768,14 @@ public:
         if (!fFlipLock) return kIOReturnUnsupported;
         IOLockLock(fFlipLock);
         IOReturn ret = kIOReturnUnsupported;
-        if (gFlipOn[fHead] && fFlipOk) {
+        if (fAway || (gFlipOn[fHead] && fFlipOk)) {
             const volatile uint32_t *back = (const volatile uint32_t *)(fFrontB ? fSurfMap : fBackMap)->getVirtualAddress();
             (void)back[(uint64_t)fRowBytes / 4 * fHeight - 1];   // the copy's posted writes reach VRAM before the flip
-            flipWrite(fFrontB ? fAmc : fBmc, false);
-            fFrontB = !fFrontB;
-            OSAddAtomic64(1, &gFlipN[fHead]);
-            ret = kIOReturnSuccess;
+            if (flipWrite(fFrontB ? fAmc : fBmc, false)) {
+                fFrontB = !fFrontB; fAway = false;
+                OSAddAtomic64(1, &gFlipN[fHead]);
+                ret = kIOReturnSuccess;
+            } else ret = kIOReturnBusy;   // the GPU took the head while this frame was copied
         }
         IOLockUnlock(fFlipLock);
         return ret;
@@ -751,6 +786,7 @@ public:
     // never seen: true while the programmed address is neither.
     uint64_t fAmcHome = 0;
     bool scanForeign() {
+        if (fEntry) { struct phx_plane c = {}; c.op = PHX_PLANE_ASK; c.head = fHead; return phxFbPlane(&c) == kIOReturnSuccess && c.gpu; }
         if (!fMmio || !fPCI || !fBase) return false;
         if (!fAmcHome) {
             for (uint32_t i = 0; i < fPCI->getDeviceMemoryCount(); i++) {
@@ -1138,7 +1174,7 @@ public:
                                  fn->isEqualTo(NVRM_GPUVA_FN_HANDLES) || fn->isEqualTo(NVRM_GPUVA_FN_ALLOC) ||
                                  fn->isEqualTo(NVRM_GPUVA_FN_MAP) || fn->isEqualTo(NVRM_GPUVA_FN_FREE)))
             return kIOReturnUnsupported;
-        if (fHead != 0 && fn && fn->isEqualTo(PHX_FB_FN_SCAN_FOREIGN)) return kIOReturnNotFound;   // always copied
+        if (fHead != 0 && !fEntry && fn && fn->isEqualTo(PHX_FB_FN_SCAN_FOREIGN)) return kIOReturnNotFound;   // always copied
         if (fn && fn->isEqualTo(PHX_FB_FN_FLIP_BACK)) {
             NVRMVramRequest *r = (NVRMVramRequest *)p1;
             if (!r || r->version != NVRM_VRAM_ABI_VERSION) return kIOReturnBadArgument;
@@ -1588,7 +1624,9 @@ void PhxAMDFB::takeTable(uint64_t consoleOff, uint64_t barLen)
     IOService *b = copyBringup("phx-edid-fn");
     if (!b) return;
     const IOReturn r = b->callPlatformFunction("phxDisplays", false, &gTableBuf, nullptr, nullptr, nullptr);
-    b->release();
+    if (!gPlaneFn) gPlaneFn = OSSymbol::withCStringNoCopy(PHX_PLANE_FN);
+    if (r == kIOReturnSuccess && !gPlaneSvc) gPlaneSvc = b;   // kept
+    else b->release();
     if (r != kIOReturnSuccess) { PFBLOG("no table of lit monitors (0x%x): one head, as the firmware lit it", r); return; }
     if (const char *why = phxheads::unusable(gTableBuf, fWidth, fHeight, fRowBytes, consoleOff, barLen)) {
         PFBLOG("the table of lit monitors is not used: %s", why);

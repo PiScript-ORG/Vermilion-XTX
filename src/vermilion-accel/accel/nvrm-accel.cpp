@@ -95,6 +95,9 @@ static int gNvIgpu = 0;
 static int gPhxHead2 = 0;
 #ifdef PHX_FB
 #include "phxheads.h"   // up to four heads from the table of lit monitors (host-tested)
+#include "phxredo.h"    // a frame the GPU was to show and did not
+#include "../../vermilion-boot/PhxPlane.h"
+IOReturn phxFbPlane(struct phx_plane *c);        // phxfb.cpp: PhxBringup's word on a head's pipe
 unsigned phxFbTableHeads();                      // phxfb.cpp: heads in the table head 0 runs on, 0 = none
 void phxFbTableGrow();                           // phxfb.cpp: asks the boot kext whether monitors were added to it
 int phxFbHeadState(unsigned i, bool reset);      // phxfb.cpp: < 0 = its start failed
@@ -1392,6 +1395,121 @@ static void h1Rec(unsigned head, uint32_t path, IOSurface *s, unsigned w, unsign
         gH1DumpHdr[0] = 0x54485350u; gH1DumpHdr[1] = spr; gH1DumpHdr[2] = h; gH1DumpHdr[3] = fmt;
     }
 }
+#ifdef PHX_FB
+// Heads from the table of lit monitors: the frame macOS handed over last, until it is on the screen (phxredo.h). `copy` is
+// held around every CPU copy of the head (the transaction's and the late one), `lock` around the rest, never the other way.
+struct HeadFrame {
+    IOLock *lock, *copy;
+    thread_call_t call;
+    IOSurface *s;
+    NVDisplayPipe *pipe;
+    IOService *fb;
+    uint64_t behind, frames, seq;  // seq names the frame: macOS uses two or three surfaces in turn
+    bool armed;
+    SInt64 left, late, takes;      // frames left to the GPU, copied late by the CPU, heads taken back
+};
+static HeadFrame gHeadFrame[phxhead::kMaxHeads];
+
+static uint64_t hfNowNs() { uint64_t ns; absolutetime_to_nanoseconds(mach_absolute_time(), &ns); return ns; }
+static void hfArm(HeadFrame &x)    // lock held
+{
+    if (x.armed) return;
+    x.armed = true;
+    uint64_t d; clock_interval_to_deadline(phxredo::kPollMs, kMillisecondScale, &d);
+    thread_call_enter_delayed(x.call, d);
+}
+static uint64_t hfKeep(HeadFrame &x, IOSurface *s, NVDisplayPipe *pipe, IOService *fb)
+{
+    ((OSObject *)s)->retain(); pipe->retain(); fb->retain();
+    IOLockLock(x.lock);
+    IOSurface *os = x.s; NVDisplayPipe *op = x.pipe; IOService *of = x.fb;
+    x.s = s; x.pipe = pipe; x.fb = fb;
+    const uint64_t seq = ++x.seq;
+    IOLockUnlock(x.lock);
+    if (os) ((OSObject *)os)->release();
+    if (op) op->release();
+    if (of) of->release();
+    return seq;
+}
+static void hfLater(HeadFrame &x)
+{
+    IOLockLock(x.lock);
+    if (x.s) hfArm(x);
+    IOLockUnlock(x.lock);
+}
+static void hfDrop(HeadFrame &x, uint64_t seq)    // it is up, or can never be; a newer one stays
+{
+    IOLockLock(x.lock);
+    IOSurface *os = nullptr; NVDisplayPipe *op = nullptr; IOService *of = nullptr;
+    if (x.seq == seq) { os = x.s; op = x.pipe; of = x.fb; x.s = nullptr; x.pipe = nullptr; x.fb = nullptr; x.behind = 0; }
+    IOLockUnlock(x.lock);
+    if (os) ((OSObject *)os)->release();
+    if (op) op->release();
+    if (of) of->release();
+}
+static void hfFire(thread_call_param_t p0, thread_call_param_t)
+{
+    const unsigned head = (unsigned)(uintptr_t)p0;
+    HeadFrame &x = gHeadFrame[head];
+    struct phx_plane c = {};
+    c.op = PHX_PLANE_ASK; c.head = head;
+    const bool gpu = phxFbPlane(&c) == kIOReturnSuccess && c.gpu;
+    IOSurface *s = nullptr; NVDisplayPipe *pipe = nullptr; IOService *fb = nullptr;
+    IOLockLock(x.lock);
+    x.armed = false;
+    const uint32_t id = x.s ? (uint32_t)x.s->getSurfaceID() : 0u;
+    const uint64_t now = hfNowNs(), seq = x.seq;
+    x.behind = gpu ? phxredo::behindSince(x.behind, id, c.surface, c.frames != x.frames, now) : 0;
+    x.frames = c.frames;
+    const phxredo::Step step = phxredo::next(id, gpu, c.surface, x.behind ? now - x.behind : 0);
+    if (step == phxredo::kWait) hfArm(x);
+    else if (step != phxredo::kDrop) { s = x.s; pipe = x.pipe; fb = x.fb; ((OSObject *)s)->retain(); pipe->retain(); fb->retain(); }
+    IOLockUnlock(x.lock);
+    if (!s) return;
+    if (step == phxredo::kTake) {
+        c.op = PHX_PLANE_TAKE; c.head = head;
+        phxFbPlane(&c);
+        x.takes++;
+    }
+    bool up = false;
+    IOLockLock(x.copy);
+    NVAccel *a = NVAccel::gAccel;
+    const IOReturn r = a ? pipe->copyFrame(a, fb, head, s, nullptr, &up) : kIOReturnNotAttached;
+    IOLockUnlock(x.copy);
+    if (up) x.late++;
+    if (up || r != kIOReturnSuccess) hfDrop(x, seq);
+    hfLater(x);   // the GPU came back meanwhile, or the surface was not ready, or a newer frame waits
+    ((OSObject *)s)->release(); pipe->release(); fb->release();
+}
+static HeadFrame *headFrame(unsigned head)    // NULL without the table
+{
+    if (head >= phxFbTableHeads()) return nullptr;
+    HeadFrame &x = gHeadFrame[head];
+    return x.lock && x.copy && x.call ? &x : nullptr;
+}
+static void headFramesStart()    // once, before the first transaction (sysctl registration)
+{
+    for (unsigned h = 0; h < phxhead::kMaxHeads; h++) {
+        HeadFrame &x = gHeadFrame[h];
+        if (!x.lock) x.lock = IOLockAlloc();
+        if (!x.copy) x.copy = IOLockAlloc();
+        if (!x.call) x.call = thread_call_allocate(hfFire, (thread_call_param_t)(uintptr_t)h);
+    }
+}
+static int phxredo_stat_sysctl SYSCTL_HANDLER_ARGS
+{
+    char b[320]; b[0] = 0; size_t n = 0;
+    for (unsigned h = 0; h < phxFbTableHeads(); h++) {
+        const HeadFrame &x = gHeadFrame[h];
+        snprintf(b + n, sizeof b - n, "%u: left=%lld late=%lld takes=%lld waiting=%d\n", h, x.left, x.late, x.takes, x.s != nullptr);
+        n += strlen(b + n);
+    }
+    return SYSCTL_OUT(req, b, n + 1);
+}
+SYSCTL_PROC(_debug, OID_AUTO, phxredo_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0, phxredo_stat_sysctl, "A",
+            "heads of the table of lit monitors: frames left to the GPU, frames the CPU copied late because the GPU's side let go, heads taken back because a frame did not come up");
+#endif
+
 IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
 {
     if (!gNvIop) return (IOReturn)0xe00002c7;
@@ -1408,6 +1526,27 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
     // The Metal plugin presents WindowServer's frames itself (GPU copy into PhxBringup's VRAM slots, flip at vsync), so
     // this copy went into A, off screen: 15% of a core in this thread (spindump, 2026-10-25). Skipped while HUBP0 scans
     // a slot; once the console is back on A the copy resumes. The frame still completes on the next tick.
+#ifdef PHX_FB
+    if (HeadFrame *x = s ? headFrame(head) : nullptr) {   // the same for every head of the table, by who owns the head's pipe
+        const uint64_t seq = hfKeep(*x, s, this, fb);
+        struct phx_plane c = {};
+        c.op = PHX_PLANE_ASK; c.head = head;
+        if (phxFbPlane(&c) == kIOReturnSuccess && c.gpu) {
+            x->left++;
+            hfLater(*x);
+            if (head == 0) { gIopLastAbs = mach_absolute_time(); fIopVblSeq = __atomic_load_n(&gPhxVblSeq, __ATOMIC_ACQUIRE); }
+            OSAddAtomic64(1, &gCntIopSkipForeign); OSAddAtomic64(1, &gCntIopOk); OSAddAtomic64(1, &gCntIopOkHead[head]);
+            return kIOReturnSuccess;
+        }
+        bool up = false;
+        IOLockLock(x->copy);
+        const IOReturn r = copyFrame(a, fb, head, s, ro, &up);
+        IOLockUnlock(x->copy);
+        if (up || r != kIOReturnSuccess) hfDrop(*x, seq);
+        else hfLater(*x);
+        return r;
+    }
+#endif
     if (gIopSkipForeign && s) {
         IOReturn fr = kIOReturnUnsupported;
         if (const OSSymbol *sym = OSSymbol::withCStringNoCopy(PHX_FB_FN_SCAN_FOREIGN)) {
@@ -1421,7 +1560,14 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
             return kIOReturnSuccess;
         }
     }
+    bool up;
+    return copyFrame(a, fb, head, s, ro, &up);
+}
 
+// One frame, by the CPU, onto the head's screen. *up = it is there, or flips there at the next vblank.
+IOReturn NVDisplayPipe::copyFrame(NVAccel *a, IOService *fb, unsigned head, IOSurface *s, OSObject *ro, bool *up)
+{
+    *up = false;
     const volatile unsigned int *src = nullptr; unsigned w = 0, h = 0, pitch = 0; bool fromRes = false, l10r = false;
     NVResource *res = OSDynamicCast(NVResource, ro);
     NVVidMemory *vm = res ? nvres_vidmem(res) : nullptr;
@@ -1448,6 +1594,7 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
     } else if (s && nvAccelIopFlip(fb, head, s, this)) {
         h1Rec(head, 3, s, (unsigned)s->getWidth(), (unsigned)s->getHeight(), (unsigned)s->getBytesPerRow(), s->getPixelFormat(), 1, nullptr);
         OSAddAtomic64(1, &gCntIopSrcSurf); OSAddAtomic64(1, &gCntIopOk); OSAddAtomic64(1, &gCntIopOkHead[head]);
+        *up = true;
         return kIOReturnSuccess;
     } else if (s) {
         // A copied frame must come from the surface's newest pixels. Copying while they were still only in VRAM put a
@@ -1490,6 +1637,7 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
         sym->release();
     }
     if (ret == kIOReturnSuccess) flipping = true;
+    else if (ret == kIOReturnBusy) return kIOReturnSuccess;   // the GPU shows this head's frames now (phxredo.h keeps this one)
     else ret = a->askFramebufferForScanout(&q, fb);
     if (ret != kIOReturnSuccess || !q.kva || q.pitch < 4 || !q.height) NVIOP_FAIL(kIOReturnNotReady, "framebuffer would not describe its scanout (0x%x kva %p pitch %u)", (unsigned)ret, q.kva, q.pitch);
     // rotation S1: a head turned to portrait (PhxAMDFB names the angle in q.flags) takes the portrait frame, rotated below
@@ -1564,9 +1712,17 @@ IOReturn NVDisplayPipe::performTransaction(IOAccelDisplayPipeTransaction2 *txn)
         }
     }
     __asm__ __volatile__("sfence" ::: "memory");   // the frame is in DRAM before the transaction completes
+    *up = !flipping;
+#ifdef PHX_FB
+    if (*up && headFrame(head)) {   // copied into the picture on the screen, unless the GPU took the head meanwhile
+        struct phx_plane c = {};
+        c.op = PHX_PLANE_ASK; c.head = head;
+        *up = phxFbPlane(&c) == kIOReturnSuccess && !c.gpu;
+    }
+#endif
     if (flipping)
         if (const OSSymbol *sym = OSSymbol::withCStringNoCopy(PHX_FB_FN_FLIP_COMMIT)) {
-            fb->callPlatformFunction(sym, false, nullptr, nullptr, nullptr, nullptr);
+            *up = fb->callPlatformFunction(sym, false, nullptr, nullptr, nullptr, nullptr) == kIOReturnSuccess;
             sym->release();
         }
     fIopVblSeq = head == 0 ? __atomic_load_n(&gPhxVblSeq, __ATOMIC_ACQUIRE) : 0;
@@ -1963,6 +2119,8 @@ static void nvaccelInstallSysctl(void)
     sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_us_sum);
 #ifdef PHX_FB
     sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_us_sum_h1); sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_n_h1);
+    headFramesStart();
+    sysctl_register_oid(&sysctl__debug_phxredo_stat);
     sysctl_register_oid(&sysctl__debug_phxheads);
     sysctl_register_oid(&sysctl__debug_phxhead2);   // M7 S3a: the phantom second head, armed at run time only
 #endif

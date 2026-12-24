@@ -154,6 +154,7 @@ public:
     uint64_t fIopVblSeq;   // PhxFB's VBL tick count when the last frame was copied (debug.nvaccel_iop_vsync)
     const void *iopMapSurface(unsigned id, IOMemoryDescriptor *md, unsigned long long need);
     void        iopDropSources();
+    IOReturn    copyFrame(class NVAccel *a, class IOService *fb, unsigned head, class IOSurface *s, class OSObject *ro, bool *up);
 };
 OSDefineMetaClassAndStructors(NVDisplayPipe, IOAccelLegacyDisplayPipe)
 class NVGLContext : public IOAccelGLContext2 {
