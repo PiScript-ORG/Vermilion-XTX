@@ -200,9 +200,11 @@ struct PhxBringup {
     IOLock lock, *smuLock{&lock};
     uint64_t fbMcBase{0x8000000000ull}, fbPhys{0};
     uint64_t fwBufMc{fbMcBase + PHX_VRAM_FWBUF_OFF}, fwBufSize{PHX_VRAM_FWBUF_SIZE};
-    uint64_t tmrOff{PHX_VRAM_TMR_OFF}, tmrMc{fbMcBase + PHX_VRAM_TMR_OFF}, tmrSize{0};
+    uint64_t tmrOff{phxguard::tmrOffset(24560)}, tmrMc{fbMcBase + tmrOff}, tmrSize{0};
     uint64_t ringMc{0};
     bool tmrSetUp{false};
+    bool displaySession() const { return getenv("SIM_DISPLAY") != nullptr; }     // b133, phx_display.cpp
+    bool displayProcessor() const { return getenv("SIM_DISPLAY") != nullptr; }
     bool debugEnabled() const { return !getenv("SIM_NO_DEBUG"); }
     uint64_t vramMcBase() const { return fbMcBase; }
     uint32_t rreg(uint32_t r) const { return cardRead(r); }

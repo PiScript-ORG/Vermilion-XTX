@@ -28,6 +28,14 @@ public:
     IOReturn pspSubmit(uint32_t cmdId, uint64_t out[4]);
     IOReturn fwStage(uint32_t dstOffset, const void *bytes, uint32_t len);
     IOReturn consoleFits();   // b131
+    // b133: the program that lights the monitors (phx_display.cpp)
+    IOReturn display(const void *who, uint32_t op, uint64_t a, uint64_t b, const void *bytes, uint32_t len, uint64_t out[4]);
+    void displayPut(uint64_t off, const void *bytes, uint32_t len);
+    void displayLeave(const void *who);
+    bool displayTable(struct phx_displays *out);
+    bool displaysLit() const;
+    bool displaySession() const;
+    bool displayProcessor() const;   // our firmware runs in it
     IOReturn loadIpFw(uint32_t fwType, uint32_t fwBufOffset, uint32_t size, uint64_t out[4]);
     IOReturn pspCtl(uint32_t op, uint32_t arg, uint64_t out[4]);
     IOReturn pspRaw(uint32_t cmdId, const uint32_t words[6], uint64_t out[4]);
@@ -440,6 +448,7 @@ private:
     IOReturn doDbgSysMem(IOExternalMethodArguments *a);
     IOReturn doDbgAdoptQueue(IOExternalMethodArguments *a);
     IOReturn doDbgClaim(IOExternalMethodArguments *a);
+    IOReturn doDisplay(IOExternalMethodArguments *a);   // b133
     IOReturn doScan(uint32_t selector, IOExternalMethodArguments *a);
     IOReturn doSurfGpuMark(IOExternalMethodArguments *a);   // b95
     bool scanAllowed() const { return privileged || kauth_getuid() == 88; }   // root, or WindowServer (_windowserver)

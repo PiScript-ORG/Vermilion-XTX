@@ -36,10 +36,10 @@ IOReturn PhxBringup::pspRing(uint32_t op, uint64_t carveOffset, uint64_t out[4])
     if (op == 1) {
         if (ringMc) {
             r = kIOReturnExclusiveAccess;   // a ring is already live; destroy it first
-        } else if ((carveOffset & 0xFFF) || carveOffset < PHX_VRAM_RING_MIN || carveOffset > PHX_VRAM_TMR_OFF ||
-                   carveOffset + PHX_PSP_FENCE_REL + 0x1000 > PHX_VRAM_TMR_OFF ||   // (the bound above: no wrap)
+        } else if ((carveOffset & 0xFFF) || carveOffset < PHX_VRAM_RING_MIN || carveOffset > PHX_VRAM_RING_MAX ||
+                   carveOffset + PHX_PSP_FENCE_REL + 0x1000 > PHX_VRAM_RING_MAX ||   // (the bound above: no wrap)
                    PHX_VRAM_FWBUF_OFF + PHX_VRAM_FWBUF_SIZE > fbAperLen) {
-            r = kIOReturnBadArgument;        // ring+cmd+fence must sit below the TMR; fw_buf must fit the aperture
+            r = kIOReturnBadArgument;        // ring+cmd+fence have their place; fw_buf must fit the aperture
         } else {
             volatile uint32_t *ring = reinterpret_cast<volatile uint32_t *>(fbAper->getVirtualAddress() + carveOffset);
             uint32_t nonzero = 0;
@@ -69,7 +69,10 @@ IOReturn PhxBringup::pspRing(uint32_t op, uint64_t carveOffset, uint64_t out[4])
                     cmdMc = fbMcBase + cmdOff;
                     fenceMc = fbMcBase + fenceOff;
                     fenceCounter = 0;
-                    tmrOff = PHX_VRAM_TMR_OFF;
+                    tmrOff = phxguard::tmrOffset(rreg(PHX_NBIO_CONFIG_MEMSIZE));
+                    if (!tmrOff)
+                        tmrOff = PHX_VRAM_TMR_LOW;
+                    setProperty("phx-tmr-off", tmrOff, 64);
                     tmrMc = fbMcBase + tmrOff;
                     tmrSize = 0;
                     tmrSetUp = false;
@@ -213,7 +216,7 @@ IOReturn PhxBringup::loadIpFw(uint32_t fwType, uint32_t fwBufOffset, uint32_t si
         return kIOReturnBadArgument;
     IOLockLock(smuLock);
     IOReturn r;
-    const uint32_t why = gSmuFw.load(fwType);   // b128: the power controller's firmware once per cold start, as Linux
+    const uint32_t why = gSmuFw.load(fwType, displaySession());   // b128: the power controller's firmware once per cold start, as Linux
     if (!ringMc) {
         r = kIOReturnNotReady;
     } else if (why != phxguard::kOk) {
@@ -237,9 +240,11 @@ IOReturn PhxBringup::pspCtl(uint32_t op, uint32_t arg, uint64_t out[4]) {
     if (!ringMc) {
         r = kIOReturnNotReady;
     } else if (op == 1) {
-        uint32_t size = arg ? arg : 0x400000u;
-        if (size > PHX_VRAM_TMR_CAP)
-            size = PHX_VRAM_TMR_CAP;
+        const uint32_t size = arg;
+        if (!size || (size & 0xFFFu) || size > PHX_VRAM_TMR_CAP) {   // b132: refused; a smaller one than the PSP asked for would be wrong
+            IOLockUnlock(smuLock);
+            return kIOReturnBadArgument;
+        }
         tmrSize = size;
         // psp_gfx_cmd_setup_tmr (Linux psp_prep_tmr_cmd_buf): buf_phy_addr = TMR MC address, buf_size,
         // bitfield(virt_phy_addr=1 => 0x2), system_phy_addr = the REAL system-physical address of the TMR
@@ -259,15 +264,15 @@ IOReturn PhxBringup::pspCtl(uint32_t op, uint32_t arg, uint64_t out[4]) {
     return r;
 }
 
-// Selector 107: submit a GPCOM command with six caller-supplied union dwords. b128: only LOAD_TOC and SETUP_TMR, the two
-// the bring-up script sends this way, and only with addresses inside the driver's own layout (PhxRegGuard.h).
+// Selector 107: submit a GPCOM command with six caller-supplied union dwords. b128: only what the bring-up script sends this
+// way, LOAD_TOC (b132: SETUP_TMR goes through selector 106), and only from the driver's own buffer (PhxRegGuard.h).
 IOReturn PhxBringup::pspRaw(uint32_t cmdId, const uint32_t words[6], uint64_t out[4]) {
     if (!mmio || !fbAper)
         return kIOReturnNotReady;
     IOLockLock(smuLock);
     IOReturn r = kIOReturnNotReady;
     if (ringMc) {
-        const uint32_t why = phxguard::pspCommand(cmdId, words, {fwBufMc, fwBufSize, tmrMc, tmrOff, static_cast<uint32_t>(PHX_VRAM_TMR_CAP)});
+        const uint32_t why = phxguard::pspCommand(cmdId, words, {fwBufMc, fwBufSize});
         r = why == phxguard::kOk ? pspRunCmd(cmdId, words, 6, out) : phxGuardRefuse(why, cmdId, words[0]);
     }
     IOLockUnlock(smuLock);

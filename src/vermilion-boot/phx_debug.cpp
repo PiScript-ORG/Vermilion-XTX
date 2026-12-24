@@ -25,6 +25,10 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
         case 0x02: case 0x03: case 0x04:   // versions
         case 0x0D: case 0x0E: case 0x10: case 0x11: case 0x15:   // deep sleep, displays, audio, FCLK switch, status
             break;
+        case 0x14:     // SetAlwaysWaitDmcubResp: b133, only once the display processor runs Linux's own firmware (off or on, as Linux)
+            if (!owner->displayProcessor() || a->scalarInput[1] > 1)
+                return refuse();
+            break;
         // b76: 0x14 SetAlwaysWaitDmcubResp hung the PMFW with the VBIOS DMCUB (on the box); 0x0F, 0x12, 0x13 were never
         // sent by Linux on this card and may involve the DMCUB too: all refused by the default case.
         case 0x05: {   // SetDalDramAddrHigh: only the fixed DAL watermarks slot

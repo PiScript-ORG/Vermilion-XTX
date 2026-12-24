@@ -50,8 +50,8 @@ t_good() {
 t_twice() { fc_world; up || return 1; card > "$W/a"; fc navi31_up.sh; [ $RC = 3 ] && last | grep -q "^refused: warm card" && card | cmp -s - "$W/a" && running && ! grep -q "^shutdown.*now" "$FAKE/log"; }
 t_by_hand() { fc_world; fc bringup_navi31.sh; [ $RC = 0 ] && [ "$(last)" = "gfx up: the card runs at full power, the timer is armed" ] && [ -e "$FAKE/timer" ] && ! grep -q "^killall" "$FAKE/log"; }
 t_zero_file_repaired() { fc_world; echo short > "$W/root/fw/navi31/zero-1m.bin"; up && [ "$(wc -c < "$W/root/fw/navi31/zero-1m.bin" | tr -d ' ')" = 1048576 ]; }
-t_tmr_bigger() { fc_world; export SIM_TMR=0x1400000; up && grep -q "^raw 0x5 0x6000000 0x80 0x1400000 " "$FAKE/log"; }
-t_tmr_unknown() { fc_world; export SIM_TMR=0; up && grep -q "^raw 0x5 0x6000000 0x80 0x1300000 " "$FAKE/log"; }
+t_tmr_bigger() { fc_world; export SIM_TMR=0x1400000; up && grep -q "^raw 0x5 0xfc000000 0x85 0x1400000 0x2 0xfc000000 0x5$" "$FAKE/log"; }
+t_tmr_unknown() { fc_world; export SIM_TMR=0; up && grep -q "^raw 0x5 0xfc000000 0x85 0x1300000 0x2 0xfc000000 0x5$" "$FAKE/log"; }
 t_other_features() { fc_world; export SIM_FEATURES="0x0 0x71000002"; up; }
 t_limits_odd() { fc_world; export SIM_SHUTDOWN=0; up && echo "$OUT" | grep -q "^WARNING: the heat limits"; }
 t_cg_readback() { fc_world; export SIM_REG_STUCK=0xec48; up && echo "$OUT" | grep -q "WARNING: clock gating does not read back"; }

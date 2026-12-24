@@ -76,6 +76,8 @@ enum {
     PHXN_SEL_DBG_VRAM_WRITE = 109, /* in: [0] VRAM byte offset (dword-aligned) [1] dword value; writes via BAR0. */
     PHXN_SEL_DBG_ADOPTQ = 112,     /* in: [0] ring VRAM off [1] ring dwords [2] wb VRAM off (wptr shadow at +16) [3] doorbell byte off [4] wptr [5] fence VRAM off | queue (0 compute, 1 gfx) */
     PHXN_SEL_DBG_CLAIM = 113,      /* in: [0] 1 = mark the GPU driven (nmxgpu-claimed) and re-run matching so PhxAccel starts. */
+    PHXN_SEL_DISPLAY = 114,        /* b133: the program that lights the monitors. in: [0] operation [1] [2] its arguments; struct in
+                                      up to 4096 bytes; out: 4 values. Operations and rules: PhxDisplaySession.h, PhxDisplayGuard.h */
     PHXN_SEL_DBG_SYSMEM = 111,     /* in: [0] op (1 alloc [1] bytes, 2 read [1] off, 3 write [1] off [2] val, 4 free)  out: [0] phys  [1] len/value */
     PHXN_SEL_DBG_DOORBELL = 110,   /* in: [0] doorbell BAR2 byte offset (8-aligned) [1] value lo [2] value hi; writes a 64-bit doorbell. */
 };
@@ -124,11 +126,12 @@ enum {
 /* Fixed VRAM regions for firmware bring-up (absolute byte offsets).
  * TMR (Trusted Memory Region) the PSP copies firmware into; fw_buf where the CPU stages ucode for LOAD_IP_FW.
  * navi31: the GOP console framebuffer sits at the start of VRAM and is up to ~33 MB at 4K, so the first 48 MiB
- * stay untouched; the PSP ring/cmd/fence carve-out goes in [48 MiB, 96 MiB). Everything ends below 160 MiB so the
+ * stay untouched; the PSP ring/cmd/fence carve-out goes in [48 MiB, 96 MiB). What the CPU writes ends below 240 MiB so the
  * layout also works if macOS leaves BAR0 at 256 MiB instead of the 32 GiB Resizable BAR. Linux asks for a
  * 0x1300000-byte TMR on this card (SETUP_TMR in the trace), 1 MiB aligned (PSP_TMR_ALIGNMENT). */
 #define PHX_VRAM_RING_MIN   0x3000000ull   /* 48 MiB: lowest carve-out offset accepted for the PSP ring */
-#define PHX_VRAM_TMR_OFF    0x6000000ull   /* 96 MiB */
+#define PHX_VRAM_RING_MAX   0x6000000ull   /* 96 MiB: and it ends below this */
+#define PHX_VRAM_TMR_LOW    0x6000000ull   /* 96 MiB: the TMR on a card whose memory size does not read right; else phxguard::tmrOffset */
 #define PHX_VRAM_TMR_CAP    0x1400000ull   /* up to 20 MiB (Navi 31 needs 0x1300000) */
 #define PHX_VRAM_FWBUF_OFF  0x8000000ull   /* 128 MiB */
 #define PHX_VRAM_FWBUF_SIZE 0x1000000ull   /* 16 MiB (largest Navi 31 image: VCN, 403,600 B) */
@@ -136,6 +139,7 @@ enum {
 /* HDP flush (NBIF 7.7.0): NBIO base[2]=0xd20 + regBIF_BX0_REMAP_HDP_MEM_FLUSH_CNTL(0x12d) = dword 0xE4D; its value
  * is the BAR5 byte offset of the flush window (0x385c on this card). Writing 0 there drains the host data path. */
 #define PHX_NBIO_REMAP_HDP_MEM_FLUSH_CNTL 0xE4Du
+#define PHX_NBIO_CONFIG_MEMSIZE 0xDE3u   /* RCC_DEV0_EPF0_RCC_CONFIG_MEMSIZE (0xD20 + 0xC3): VRAM in MiB, amdgpu real_vram_size */
 #define PHX_GFX_CTRL_CMD_ID_DESTROY_RINGS 0x00030000u
 #define PHX_MBOX_TOS_MASK  0x8000FFFFu  /* response flag | status */
 #define PHX_MBOX_TOS_READY 0x80000000u  /* response flag set, status 0 */
@@ -164,6 +168,8 @@ enum {
 #define PHX_PPSMC_RunDcBtc             0x36u
 #define PHX_VRAM_SMU_OFF  0x9000000ull   /* 144 MiB: SMU driver table (1 MiB) then tools table (1 MiB) */
 #define PHX_VRAM_SMU_SIZE 0x200000ull
+#define PHX_VRAM_DISP_OFF  0x9200000ull   /* b133: 146 MiB: the display processor's windows (VBIOS copy, queue, trace, state) */
+#define PHX_VRAM_DISP_SIZE 0x200000ull
 #define PHX_VRAM_DALWM_OFF (PHX_VRAM_SMU_OFF + 0xFF000ull)   /* b76: DAL WatermarksExternal_t (112 B) for TABLE_WATERMARKS, last 4 KiB of the driver-table MiB */
 /* navi31: user-VM page tables live in VRAM (a dGPU's walker faults on system-RAM PDEs; Linux keeps them in VRAM
  * too). 64 KiB chunks handed out on demand from [164 MiB, 240 MiB), inside the 256 MiB BAR0 window; 160-164 MiB

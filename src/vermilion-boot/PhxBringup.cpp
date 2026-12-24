@@ -39,6 +39,7 @@
 #include "PhxFaultDef.h"   // b126 GFX hub fault default page (phx_vm.cpp)
 #include "PhxRecover.h"    // b127 automatic recovery of a fault-stalled queue (phx_recover.cpp)
 #include "PhxRegGuard.h"   // b128 which raw register writes and PSP commands the debug selectors pass on
+#include "PhxDisplaySession.h"   // b133 the program that lights the monitors
 #include "phx_regs_dcn32.h"
 #include "PhxDdc.h"
 #include "PhxEdid.h"
@@ -68,10 +69,12 @@ extern struct sysctl_oid sysctl__debug_phxc3, sysctl__debug_phxc3_stat, sysctl__
 extern struct sysctl_oid sysctl__debug_phxdplink, sysctl__debug_phxdplink_stat;   // b116 multiport S2b (phx_dplink.cpp)
 extern struct sysctl_oid sysctl__debug_phxdpstream, sysctl__debug_phxdpstream_stat;   // b117 multiport S2c (phx_dpstream.cpp)
 extern struct sysctl_oid sysctl__debug_phxdpwatch, sysctl__debug_phxdpwatch_stat, sysctl__debug_phxdpwatch_snap;   // b120 / b122 multiport S3 step 0 (phx_dpwatch.cpp)
+extern struct sysctl_oid sysctl__debug_phxdisplays;   // b133 (phx_display.cpp)
+static IOLock *gDispLock;
 static void phxDpWatchStop();   // b120, phx_dpwatch.cpp: called by stop()
 static void phxC3LatchPowerOn(uint32_t gpioA);   // b113, phx_pipe2.cpp: called by start() (debug.phxpoweron, gate G1)
 
-#define PHX_KEXT_BUILD 131u  // bump for every kext build; what each build changed: CHANGELOG.md (newest first)
+#define PHX_KEXT_BUILD 133u  // bump for every kext build; what each build changed: CHANGELOG.md (newest first)
 
 // The kext is ONE translation unit: the files below hold its code by function and are included here, in this
 // order (the order is the original single-file order; moving code between them must keep it). build.sh compiles
@@ -102,3 +105,4 @@ static void phxC3LatchPowerOn(uint32_t gpioA);   // b113, phx_pipe2.cpp: called 
 #include "phx_dplink.cpp"   // b116
 #include "phx_dpstream.cpp"   // b117
 #include "phx_dpwatch.cpp"   // b120
+#include "phx_display.cpp"   // b133

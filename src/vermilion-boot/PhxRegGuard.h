@@ -40,8 +40,8 @@ enum Why : uint32_t {
     kSmnTarget,     // the SMN window with anything but the doorbell routing registers behind it
     kBootloader,    // a bootloader command while the bootloader is not waiting for one (running or unreadable card)
     kBootCommand,   // not one of the four start-up commands, or not our staging buffer
-    kPspCommand,    // a raw PSP command other than LOAD_TOC and SETUP_TMR
-    kPspArgs,       // one of those two with an address or size outside the driver's own layout
+    kPspCommand,    // a raw PSP command other than LOAD_TOC
+    kPspArgs,       // LOAD_TOC with an address or size outside the driver's own buffer
     kFirmware,      // a firmware type the scripts never load
     kSmuFirmware,   // power controller firmware for a card this driver did not start cold, or a second time
     kSmuMessage,    // a power controller message the tools never send, or an argument they never use
@@ -146,14 +146,11 @@ inline Why regWrite(uint32_t reg, uint32_t value, const State &s) {
 }
 
 // psp_gfx_if.h. Everything else is refused, among it LOAD_TA / INVOKE_CMD (code inside the PSP), PROG_REG (registers
-// written by the PSP) and BOOT_CFG (settings the card keeps); the kext sends LOAD_IP_FW and AUTOLOAD_RLC by itself.
-constexpr uint32_t kPspSetupTmr = 0x05, kPspLoadToc = 0x20;
-constexpr uint32_t kTmrFlags = 0x2;   // virt_phy_addr: the address pair at the end is the VRAM offset
+// written by the PSP) and BOOT_CFG (settings the card keeps); the kext sends LOAD_IP_FW, SETUP_TMR and AUTOLOAD_RLC by itself.
+constexpr uint32_t kPspLoadToc = 0x20;
 
 struct Layout {
     uint64_t stageMc, stageSize;   // the driver's firmware buffer
-    uint64_t tmrMc, tmrOff;        // the PSP's own memory region: MC address and VRAM offset
-    uint32_t tmrCap;               // the room the VRAM layout keeps for it
 };
 
 inline Why pspCommand(uint32_t cmd, const uint32_t w[6], const Layout &l) {
@@ -161,11 +158,6 @@ inline Why pspCommand(uint32_t cmd, const uint32_t w[6], const Layout &l) {
     if (cmd == kPspLoadToc) {   // toc_phy_addr, toc_size
         const bool inside = w[2] && mc >= l.stageMc && mc - l.stageMc < l.stageSize && w[2] <= l.stageSize - (mc - l.stageMc);
         return inside && l.stageMc && !w[3] && !w[4] && !w[5] ? kOk : kPspArgs;
-    }
-    if (cmd == kPspSetupTmr) {   // buf_phy_addr, buf_size, flags, system_phy_addr
-        const uint64_t off = (static_cast<uint64_t>(w[5]) << 32) | w[4];
-        return l.tmrMc && mc == l.tmrMc && off == l.tmrOff && w[3] == kTmrFlags && w[2] && !(w[2] & 0xFFFu) && w[2] <= l.tmrCap
-                   ? kOk : kPspArgs;
     }
     return kPspCommand;
 }
@@ -188,10 +180,14 @@ constexpr Range kFwTypes[] = {
 // Linux never loads the power controller's firmware into a running one. The kext may do it once, after it has itself
 // sent the command that starts the secure OS of a cold card.
 constexpr uint32_t kFwSmu = 18;
+// b133: the display controller's (DMCUB), only for the program that lights the monitors, which starts it right after
+constexpr uint32_t kFwDmcub = 51;
 struct SmuFirmware {
     bool allowed;   // the secure OS was started here and no power controller firmware sent since
     void bootCommandSent(uint32_t reg, uint32_t value) { if (reg == kC2pmsg35 && value == kBlLoadSos) allowed = true; }
-    Why load(uint32_t fwType) const {
+    Why load(uint32_t fwType, bool display) const {
+        if (fwType == kFwDmcub)
+            return display ? kOk : kFirmware;
         if (!inAny(kFwTypes, fwType))
             return kFirmware;
         return fwType != kFwSmu || allowed ? kOk : kSmuFirmware;
@@ -203,6 +199,15 @@ struct SmuFirmware {
 // command ring, or the console could write into commands while the PSP reads them. 48 MiB hold 3840x2160 (32), not 5120x2880.
 constexpr Why console(uint64_t rowBytes, uint64_t rows, uint64_t ringOff) {
     return !rowBytes || rows <= ringOff / rowBytes ? kOk : kConsole;
+}
+
+// Where the PSP's own memory (TMR) goes, as a VRAM offset: where Linux has it. amdgpu's memory manager hands out blocks of a
+// power of two from the top down; the TMR of this chip (0x1300000 bytes) gets the highest free 32 MiB one, below what the
+// firmware keeps at the very end. Seen on an RX 7900 XTX (24560 MiB): 0x5fc000000. It matters for the display controller's
+// firmware (DMCUB), which the PSP puts next to the TMR: on an RX 7800 XT it only ran with the TMR up there.
+// memMiB: RCC_CONFIG_MEMSIZE. 0 = not a size such a card has.
+constexpr uint64_t tmrOffset(uint32_t memMiB) {
+    return memMiB >= 8000 && memMiB <= 24576 && !(memMiB & 15u) ? static_cast<uint64_t>(memMiB / 32 - 1) << 25 : 0;
 }
 
 // Arguments of the power controller messages that take a table or a clock (phx_debug.cpp doDbgSmu lists the messages).

@@ -43,6 +43,7 @@ bool PhxBringup::start(IOService *provider) {
     scanLock = IOLockAlloc();
     scanWatch = thread_call_allocate(scanWatchFire, this);
     if (!gWaitSleepLock) gWaitSleepLock = IOLockAlloc();
+    if (!gDispLock) gDispLock = IOLockAlloc();   // b133
     if (!gPidLock) gPidLock = IOLockAlloc();   // K-06: per-process wired bytes
     uint32_t dbg = 0;
     debug = PE_parse_boot_argn("phxdebug", &dbg, sizeof(dbg)) && dbg == 1;
@@ -143,6 +144,7 @@ void PhxBringup::stop(IOService *provider) {
         sysctl_unregister_oid(&sysctl__debug_phxpt_stat);
         sysctl_unregister_oid(&sysctl__debug_phxcalls);
         sysctl_unregister_oid(&sysctl__debug_phxregguard);   // b128
+        sysctl_unregister_oid(&sysctl__debug_phxdisplays);   // b133
         sysctl_unregister_oid(&sysctl__debug_phxpipe2); sysctl_unregister_oid(&sysctl__debug_phxpipe2_stat);   // b82
         sysctl_unregister_oid(&sysctl__debug_phxpipe2_plan); sysctl_unregister_oid(&sysctl__debug_phxdmub_ring);
         sysctl_unregister_oid(&sysctl__debug_phxdmub_dead);

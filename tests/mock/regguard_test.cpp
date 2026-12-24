@@ -189,19 +189,27 @@ int main(int argc, char **argv) {
     }
     cold();
 
-    // 6. raw PSP commands: LOAD_TOC from the staging buffer, SETUP_TMR with the driver's own region
+    // 6. raw PSP commands: only LOAD_TOC, from the staging buffer
     ok("raw without a ring", [] { const uint32_t w[6] = {0x08F00000, 0x80, 0x900, 0, 0, 0}; uint64_t o[4]; snap(); return gKext.pspRaw(0x20, w, o) == kIOReturnNotReady && untouched(); }());
     gKext.ringMc = 1;
     ok("LOAD_TOC", raw(0x20, 0x08F00000, 0x80, 0x900, 0, 0, 0) && raw(0x20, 0x08000000, 0x80, 0x1000000, 0, 0, 0));
     ok("LOAD_TOC from elsewhere", !raw(0x20, 0x06000000, 0x80, 0x900, 0, 0, 0) && !raw(0x20, 0x08F00000, 0, 0x900, 0, 0, 0) && !raw(0x20, 0x07FFFFFF, 0x80, 0x900, 0, 0, 0) &&
         !raw(0x20, 0x09000000, 0x80, 0x900, 0, 0, 0) && !raw(0x20, 0x08F00000, 0x80, 0, 0, 0, 0) && !raw(0x20, 0x08FFFFFF, 0x80, 0x900, 0, 0, 0) &&
         !raw(0x20, 0x08F00000, 0x80, 0x900, 1, 0, 0) && !raw(0x20, 0x08F00000, 0x80, 0x900, 0, 0, 1) && !raw(0x20, 0x08F00000, 0x80, 0xFFFFFFFF, 0, 0, 0));
-    ok("SETUP_TMR", raw(0x5, 0x06000000, 0x80, 0x1300000, 2, 0x06000000, 0) && raw(0x5, 0x06000000, 0x80, 0x1400000, 2, 0x06000000, 0));
-    ok("SETUP_TMR elsewhere or bigger", !raw(0x5, 0x06000000, 0x80, 0x1401000, 2, 0x06000000, 0) && !raw(0x5, 0x06000000, 0x80, 0x1300800, 2, 0x06000000, 0) && !raw(0x5, 0x06000000, 0x80, 0, 2, 0x06000000, 0) &&
-        !raw(0x5, 0x08000000, 0x80, 0x1300000, 2, 0x06000000, 0) && !raw(0x5, 0x06000000, 0x81, 0x1300000, 2, 0x06000000, 0) && !raw(0x5, 0x06000000, 0x80, 0x1300000, 0, 0x06000000, 0) &&
-        !raw(0x5, 0x06000000, 0x80, 0x1300000, 3, 0x06000000, 0) && !raw(0x5, 0x06000000, 0x80, 0x1300000, 2, 0, 0) && !raw(0x5, 0x06000000, 0x80, 0x1300000, 2, 0x06000000, 1));
-    for (uint32_t c = 0; c < 0x200; c++) if (c != 0x5 && c != 0x20) okv("another PSP command", c, !raw(c, 0x08F00000, 0x80, 0x900, 0, 0, 0) && card->why == phxguard::kPspCommand);
-    ok("another PSP command, high bits", !raw(0x80000005u, 0x06000000, 0x80, 0x1300000, 2, 0x06000000, 0) && !raw(0x10020u, 0x08F00000, 0x80, 0x900, 0, 0, 0));
+    ok("SETUP_TMR is not among them", !raw(0x5, 0xFC000000, 0x85, 0x1300000, 2, 0xFC000000, 5) && !raw(0x5, 0x06000000, 0x80, 0x1300000, 2, 0x06000000, 0));
+    {   // the kext sends it by itself: its own place, a whole number of pages, at most the room there is
+        const auto tmr = [](uint32_t size) { uint64_t o[4]; snap(); return gKext.pspCtl(1, size, o) == kIOReturnSuccess; };
+        ok("SETUP_TMR", tmr(0x1300000) && sent() == "raw 0x5 0xfc000000 0x85 0x1300000 0x2 0xfc000000 0x5\n" && tmr(0x1400000) && tmr(0x1000));
+        ok("SETUP_TMR of a wrong size", !tmr(0) && untouched() && !tmr(0x1300800) && untouched() && !tmr(0x1401000) && untouched() && !tmr(~0u) && untouched());
+        // where Linux puts it: the highest whole 32 MiB block with another one above its start
+        ok("TMR where Linux has it", phxguard::tmrOffset(24560) == 0x5FC000000ull && phxguard::tmrOffset(20464) == 0x4FC000000ull && phxguard::tmrOffset(16368) == 0x3FC000000ull);
+        ok("no TMR for a size that cannot be", !phxguard::tmrOffset(0) && !phxguard::tmrOffset(~0u) && !phxguard::tmrOffset(24561) && !phxguard::tmrOffset(256) && !phxguard::tmrOffset(24592));
+        bool inside = true;
+        for (uint32_t m = 8000; m <= 24576; m += 16) { const uint64_t t = phxguard::tmrOffset(m), end = static_cast<uint64_t>(m) << 20; inside &= t && !(t & 0x1FFFFFF) && t + PHX_VRAM_TMR_CAP <= end && t > 512ull << 20; }
+        ok("the TMR ends inside the card's memory", inside);
+    }
+    for (uint32_t c = 0; c < 0x200; c++) if (c != 0x20) okv("another PSP command", c, !raw(c, 0x08F00000, 0x80, 0x900, 0, 0, 0) && card->why == phxguard::kPspCommand);
+    ok("another PSP command, high bits", !raw(0x80000020u, 0x08F00000, 0x80, 0x900, 0, 0, 0) && !raw(0x10020u, 0x08F00000, 0x80, 0x900, 0, 0, 0));
 
     // 7. firmware: the types of the start-up and video scripts; the power controller's once, after we started a cold card
     cold(); gKext.ringMc = 1;
@@ -210,6 +218,11 @@ int main(int argc, char **argv) {
         bool want = false; for (uint32_t x : types) want |= x == t;
         if (t != 18) okv("firmware type", t, loadfw(t) == want);
     }
+    setenv("SIM_DISPLAY", "1", 1);   // the display controller's firmware and one message, only for the program that lights the monitors
+    ok("display firmware, then", loadfw(51) && !loadfw(50) && !loadfw(52) && !loadfw(73));
+    ok("display message 0x14, then", smu(0x10014, 0) && smu(0x10014, 1) && !smu(0x10014, 2) && !smu(0x10012, 0) && !smu(0x10013, 0) && !smu(0x1000F, 0));
+    unsetenv("SIM_DISPLAY");
+    ok("and not otherwise", !loadfw(51) && !smu(0x10014, 0));
     ok("no power table (type 73)", !loadfw(73) && card->why == phxguard::kFirmware);
     ok("smu firmware into a card we did not start", !loadfw(18) && card->why == phxguard::kSmuFirmware);
     ok("the secure OS command", wr(0x16063, 0x00020000u) == 0);

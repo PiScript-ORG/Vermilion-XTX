@@ -25,15 +25,13 @@ PHXCTL=${PHXCTL:-${PHX_SBIN:-/usr/local/sbin}/phxctl}   # root-owned copy, so a 
 P(){ $SUDO "$PHXCTL" "$@"; }
 Q(){ local out; out=$(P "$@" 2>&1) || die "phxctl $*: $(echo "$out" | tail -1)"; }   # a step that is only heard of when it fails
 
-# VRAM layout (PhxNativeABI.h, navi31): FB MC base 0x80_0000_0000; ring carve-out at 48 MiB; TMR at 96 MiB;
-# fw_buf at 128 MiB. The TOC is staged in the last MiB of fw_buf so it never overlaps a LOAD_IP_FW slot.
+# VRAM layout (PhxNativeABI.h, navi31): FB MC base 0x80_0000_0000; ring carve-out at 48 MiB;
+# fw_buf at 128 MiB; the TMR near the end of VRAM, where Linux has it (the kext picks the place, phxguard::tmrOffset). The TOC is staged in the last MiB of fw_buf so it never overlaps a LOAD_IP_FW slot.
 RING_OFF=0x3000000
 TOC_BUF=0xF00000            # fw_buf-relative
 TOC_MC_LO=0x08F00000        # 0x80_0000_0000 + 128 MiB + 15 MiB
-TMR_MC_LO=0x06000000        # 0x80_0000_0000 + 96 MiB
 TMR_SIZE=0x1300000          # Linux SETUP_TMR size on the reference XT; the PSP's LOAD_TOC answer replaces it (toc_tmr)
-TMR_CAP=0x1400000           # the TMR room the VRAM layout keeps at 96 MiB (PhxNativeABI.h PHX_VRAM_TMR_CAP)
-TMR_PA_LO=0x06000000        # system_phy_addr = VRAM offset (MMMC_VM_FB_OFFSET reads 0 on this dGPU)
+TMR_CAP=0x1400000           # the room the VRAM layout keeps for it (PhxNativeABI.h PHX_VRAM_TMR_CAP)
 
 # The offsets and sizes below belong to exactly these files (md5, as in tools/firmware/fw.lock): from another revision of
 # one the card would be sent the wrong piece of it.
@@ -116,8 +114,8 @@ L(){ local out; out=$(P loadfw "$@" 2>&1 | grep loadfw); echo "$out" | tee -a "$
 # struct psp_gfx_resp +16, the response being at +864 of the 1 KiB command buffer) and SETUP_TMR reserves that much
 # (psp_tmr_init; the buffer is page-sized, amdgpu_bo_create_kernel). The kext keeps the command buffer in VRAM at
 # ring + 0x4000 (PHX_PSP_CMD_REL) and clears it only when the next command is written, so it is read right after
-# LOAD_TOC. A size the layout's TMR room holds is used, as Linux would; a bigger one stops the bring-up (it would
-# reach towards fw_buf). An unreadable or zero answer keeps the reference XT's 0x1300000, which is what ran before.
+# LOAD_TOC. A size the layout's TMR room holds is used, as Linux would; a bigger one stops the bring-up.
+# An unreadable or zero answer keeps the reference XT's 0x1300000, which is what ran before.
 # The line also goes to fwaddr.log: on a good bring-up the boot log keeps only the last lines of this script's output.
 tmr_log(){ echo "$1" | tee -a "${PHX_ROOT:-$HOME/gpu}/fwaddr.log"; }
 toc_tmr(){ local out v
@@ -133,7 +131,7 @@ toc_tmr(){ local out v
     tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), not the reference XT's $TMR_SIZE: using the PSP's size, as Linux does"
     TMR_SIZE=$(printf '0x%x' $v)
   else
-    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), more than the $TMR_CAP the VRAM layout keeps for it at 96 MiB"
+    tmr_log "TMR: the PSP asks for $(printf '0x%x' $v) bytes (LOAD_TOC response), more than the $TMR_CAP the VRAM layout keeps for it"
     return 1
   fi; }
 
@@ -158,7 +156,7 @@ toc_tmr || die "the TMR does not fit"
 echo "== load firmware =="
 L "$FW/smu_13_0_0.bin" 256 261632 18 0x000000            # SMC (before SETUP_TMR, as Linux)
 echo "== SETUP_TMR =="
-out=$(P raw 0x5 $TMR_MC_LO 0x80 $TMR_SIZE 0x2 $TMR_PA_LO 0x0 2>&1); echo "$out"; psp_ok "$out" || psp_die SETUP_TMR "$out"
+out=$(P tmr $TMR_SIZE 2>&1); echo "$out"; psp_ok "$out" || psp_die SETUP_TMR "$out"
 L "$FW/sdma_6_0_0.bin" 256 17408 71 0x040000              # SDMA_UCODE_TH0
 L "$FW/sdma_6_0_0.bin" 17664 16896 72 0x050000            # SDMA_UCODE_TH1
 L "$FW/gc_11_0_0_pfp.bin" 256 91488 87 0x060000           # CP_RS64_PFP

@@ -60,6 +60,7 @@ ok mesboot_stops 'grep -A3 "kr == kIOReturnNotPermitted" "$REPO/tools/phxctl/mes
 c_enum() { sed -nE "s/^ *$1 = ([0-9xF]+),.*/\1/p" "$REPO/tools/phxctl/gputemp.h"; }
 ok brake_clocks_agree 'grep -q "kSetSoftMax = 0x1A, kGfxMinMHz = $(c_enum GPU_CLOCK_MIN), kGfxTopMHz = $(c_enum GPU_CLOCK_TOP), kNoLimit = $(c_enum GPU_CLOCK_FREE);" "$SRC/PhxRegGuard.h"'
 ok console_first 'fc_body "IOReturn PhxBringup::fwStage(" "$SRC/phx_psp_smu.cpp" | grep -n "consoleFits()\|volatile uint8_t \*dst" | head -1 | grep -q consoleFits'
+ok tmr_placed 'grep -A3 "tmrOff = phxguard::tmrOffset(rreg(PHX_NBIO_CONFIG_MEMSIZE));" "$SRC/phx_psp_smu.cpp" | grep -q "tmrOff = PHX_VRAM_TMR_LOW;"'
 ok build_129 '[ "$(sed -n "s/^#define PHX_KEXT_BUILD \([0-9]*\)u.*/\1/p" "$SRC/PhxBringup.cpp")" -ge 129 ]'
 
 # --- 4. mutations: up to four at a time, each in its own copy
@@ -111,13 +112,16 @@ mut raw_any_command $G '    return kPspCommand;
 }' '    return kOk;
 }'
 mut raw_not_checked phx_psp_smu.cpp 'r = why == phxguard::kOk ? pspRunCmd(cmdId, words, 6, out)' 'r = true ? pspRunCmd(cmdId, words, 6, out)'
-mut tmr_cap $G ' && w[2] <= l.tmrCap' ''
-mut tmr_place $G 'l.tmrMc && mc == l.tmrMc && ' ''
-mut tmr_offset $G 'off == l.tmrOff && ' ''
-mut tmr_flags $G 'w[3] == kTmrFlags && ' ''
+mut tmr_cap phx_psp_smu.cpp ' || size > PHX_VRAM_TMR_CAP' ''
+mut tmr_pages phx_psp_smu.cpp ' || (size & 0xFFFu)' ''
+mut tmr_low $G '(memMiB / 32 - 1) << 25' '(memMiB / 32 - 2) << 25'
+mut tmr_too_high $G '(memMiB / 32 - 1) << 25' '(memMiB / 32) << 25'
+mut tmr_any_size $G 'memMiB <= 24576 && ' '' 
 mut toc_size $G ' && w[2] <= l.stageSize - (mc - l.stageMc)' ''
 mut toc_place $G 'mc >= l.stageMc && mc - l.stageMc < l.stageSize && ' ''
 mut fw_power_table $G '{71, 72},' '{71, 73},'
+mut display_fw_always $G 'return display ? kOk : kFirmware;' 'return kOk;'
+mut display_message_always phx_debug.cpp '!owner->displayProcessor() || ' ''
 mut fw_any $G 'if (!inAny(kFwTypes, fwType))' 'if (false)'
 mut fw_not_checked phx_psp_smu.cpp '} else if (why != phxguard::kOk) {' '} else if (false) {'
 mut smu_fw_twice $G 'if (fwType == kFwSmu) allowed = false;' '(void)fwType;'

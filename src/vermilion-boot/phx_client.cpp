@@ -34,6 +34,8 @@ struct phx_pipe0_setmode;
 static IOReturn phxPipe0SetModeFn(phx_pipe0_setmode *m);   // b101, phx_pipe0.cpp (PhxSwitchABI.h)
 IOReturn PhxBringup::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction, void *param1, void *param2,
                                           void *param3, void *param4) {
+    if (functionName && functionName->isEqualTo("phxDisplays"))   // b133: param1 = struct phx_displays out
+        return displayTable(static_cast<struct phx_displays *>(param1)) ? kIOReturnSuccess : kIOReturnNotReady;
     if (functionName && functionName->isEqualTo("phxPipe2SetMode"))
         return phxPipe2SetModeFn(static_cast<phx_pipe2_setmode *>(param1));
     if (functionName && functionName->isEqualTo("phxPipe2SetGamma"))
@@ -121,6 +123,7 @@ IOReturn PhxBringup::newUserClient(task_t owningTask, void *securityID, UInt32 t
 #endif
         sysctl_register_oid(&sysctl__debug_phxcalls);
         sysctl_register_oid(&sysctl__debug_phxregguard);   // b128
+        sysctl_register_oid(&sysctl__debug_phxdisplays);   // b133
         sysctl_register_oid(&sysctl__debug_phxscan);
         if (!gMmIdxLock) gMmIdxLock = IOSimpleLockAlloc();   // b82: before the sysctls that use it
         sysctl_register_oid(&sysctl__debug_phxpipe2);
@@ -225,6 +228,7 @@ IOReturn IOAccelPhxNativeClient::clientClose() {
     closed = true;
     if (owner && owner->scanHeldBy(this))   // the panel back on the console before this client's BOs go
         owner->scanRelease(this, nullptr);
+    if (owner) owner->displayLeave(this);
     // the GPU must be past this client's work before its pages go back to the system: vmidFree waits for that (bounded,
     // ~2 s) and clears the tables (TLB invalidated) before the pages go, never after
     bool released = true;
@@ -371,6 +375,7 @@ IOReturn IOAccelPhxNativeClient::externalMethod(uint32_t selector, IOExternalMet
         case PHXN_SEL_DBG_SYSMEM: r = doDbgSysMem(a); break;
         case PHXN_SEL_DBG_ADOPTQ: r = doDbgAdoptQueue(a); break;
         case PHXN_SEL_DBG_CLAIM: r = doDbgClaim(a); break;
+        case PHXN_SEL_DISPLAY: r = doDisplay(a); break;
         case PHXN_SEL_SCAN_QUERY: case PHXN_SEL_SCAN_ACQUIRE: case PHXN_SEL_SCAN_REGISTER:
         case PHXN_SEL_SCAN_PRESENT: case PHXN_SEL_SCAN_STATUS: case PHXN_SEL_SCAN_RELEASE:
             r = doScan(selector, a); break;
