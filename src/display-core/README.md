@@ -38,7 +38,8 @@ A monitor's EDID chip is only ever read. When anything is refused, the program e
 - The boot monitor keeps the timing the PC's firmware gave it.
 - The boot daemon runs it when the flag `phxboot-displays` exists (docs/INSTALL.md 7.3).
 - The accelerator kext makes a framebuffer for every monitor of the table: `sysctl debug.phxheads=1` after head 0 is up and
-  before WindowServer is restarted; `sysctl debug.phxfb_heads` shows them. One mode per monitor, no gamma, frames copied by the CPU.
+  before WindowServer is restarted; `sysctl debug.phxfb_heads` shows them. One mode per monitor, no gamma. The CPU
+  copies the frames, or, with the flag `ws-gpu-present`, the GPU on every monitor (PhxScanHead.h in src/vermilion-boot).
 - Monitors that come and go (`--stay`, which the boot daemon uses): one that was unplugged, switched off or lost its DisplayPort link
   gets its signal again within a few seconds, with amdgpu's own repair of a lost link. Its pipe runs on meanwhile, so macOS does
   not notice and windows stay where they are. Another monitor in its place works when it can show the same mode. One that was not
