@@ -90,5 +90,38 @@ rm -rf "$G" "$S/bus/pci/devices/0000:03:00.1"
 out2=$(XTX_SYS=$S XTX_DMESG=$T/dmesg XTX_NO_LSPCI=1 timeout 30 bash "$HERE/xtx-linux-diag.sh" "$T/out2" 2>&1); rc=$?
 ok none_rc "[ $rc = 0 ]"
 ok none_said "grep -q 'no AMD display device' '$T/out2/errors.txt' && [ -s '$T/out2/summary.txt' ]"
-[ $fail = 0 ] || printf '%s\n--- no-device run:\n%s\n' "$out" "$out2"
+
+# --- xtx-display-record.sh: two monitors on the fake card, tracefs as plain files. The switches are FIFOs with a reader
+# behind each, so that every value written to them is kept, in order.
+S=$T/sys2; G=$S/bus/pci/devices/0000:03:00.0; R=$S/kernel/debug/dri/1; I=$S/kernel/tracing/instances/xtxrec
+w "$G/vendor" 0x1002; w "$G/device" 0x744c; w "$G/revision" 0xc8; w "$G/subsystem_vendor" 0x1da2; mkdir -p "$G/drm/card1" "$G/drm/renderD128"
+w "$S/bus/pci/devices/0000:00:02.0/vendor" 0x8086; w "$S/bus/pci/devices/0000:00:02.0/device" 0x744c
+w "$R/name" "amdgpu dev=0000:03:00.0 unique=0000:03:00.0"; w "$R/state" "crtc[0]: crtc-0"; w "$R/amdgpu_dm_dtn_log" "OTG:  v_bs ..."
+w "$R/amdgpu_firmware_info" "DMCUB feature version: 0, firmware version: 0x07002f00"
+for m in DP-1 HDMI-A-1; do w "$S/class/drm/card1-$m/status" connected; w "$S/class/drm/card1-$m/modes" 1600x900; w "$S/class/drm/card1-$m/edid" SERIALNUMBER
+  mkdir -p "$R/$m"; mkfifo "$R/$m/trigger_hotplug"; ( while :; do sed "s/^/$m /" "$R/$m/trigger_hotplug" >>"$T/switched"; done ) & done
+w "$S/class/drm/card1-DP-2/status" disconnected; mkdir -p "$R/DP-2"
+mkdir -p "$S/kernel/tracing/events/amdgpu_dm/amdgpu_dc_wreg" "$I/events/amdgpu_dm/amdgpu_dc_wreg" "$I/events/amdgpu_dm/amdgpu_dc_rreg" "$I/events/xtxrec/dmub" "$I/per_cpu/cpu0"
+: >"$S/kernel/tracing/kprobe_events"; w "$I/per_cpu/cpu0/stats" "overrun: 7"
+rec(){ : >"$T/switched"; rm -rf "$T/rec" "$T/rec.tar.gz"; XTX_SYS=$S XTX_WAIT=$1 bash "$HERE/xtx-display-record.sh" "$T/rec" >"$T/rec.log" 2>&1 & recpid=$!; }
+rec 0.3; wait $recpid; rc=$?; sleep 0.3
+ok rec_finishes "[ $rc = 0 ] && [ -s '$T/rec.tar.gz' ]"
+ok rec_one_after_the_other "[ \"\$(tr '\n' , <'$T/switched')\" = 'DP-1 0,DP-1 1,HDMI-A-1 0,HDMI-A-1 1,' ]"
+ok rec_events "[ \"\$(cat '$I/events/amdgpu_dm/amdgpu_dc_wreg/enable')\$(cat '$I/events/amdgpu_dm/amdgpu_dc_rreg/enable')\" = 11 ]"
+ok rec_commands "head -1 '$S/kernel/tracing/kprobe_events' | grep -q '^p:xtxrec/dmub dmub_srv_fb_cmd_queue c0=+0(%si):x64 c1=+8(%si):x64 .* c7=+56(%si):x64$'"
+ok rec_cleans_up "[ \"\$(cat '$I/tracing_on')\" = 0 ] && [ \"\$(tail -1 '$S/kernel/tracing/kprobe_events')\" = '-:xtxrec/dmub' ]"
+ok rec_views "[ -s '$T/rec/all-state.txt' ] && [ -s '$T/rec/without-DP-1-dtn.txt' ] && [ -s '$T/rec/again-HDMI-A-1-state.txt' ]"
+ok rec_info "grep -q 'monitor on DP-1: first mode 1600x900' '$T/rec/info.txt' && grep -q '0x07002f00' '$T/rec/info.txt' && grep -q 'events lost: 7' '$T/rec/info.txt'"
+ok rec_no_serials "! grep -rq SERIALNUMBER '$T/rec'"
+for sig in TERM INT; do   # stopped while a monitor is off: it is plugged in again (INT does not reach a background job: then TERM)
+  rec 30; for _ in $(seq 1 100); do grep -q 'DP-1 0' "$T/switched" && break; sleep 0.05; done
+  kill -$sig $recpid; [ $sig = TERM ] || kill -TERM $recpid; pkill -P $recpid sleep; wait $recpid; rc=$?; sleep 0.3
+  ok "rec_stopped_$sig" "[ $rc = 1 ] && [ \"\$(tr '\n' , <'$T/switched')\" = 'DP-1 0,DP-1 1,' ] && [ \"\$(cat '$I/tracing_on')\" = 0 ]"; done
+rm -rf "$S/kernel/tracing/events/amdgpu_dm"; rec 0; wait $recpid; rc=$?
+ok rec_no_tracing "[ $rc = 1 ] && grep -q 'no amdgpu display tracing' '$T/rec.log' && [ ! -s '$T/switched' ]"
+# the readers: each waits in a sed that opens its FIFO, so end the loop first, then let the sed go
+# shellcheck disable=SC2046
+kill $(jobs -p) 2>/dev/null; for m in DP-1 HDMI-A-1; do timeout 1 sh -c ": >'$R/$m/trigger_hotplug'"; done; wait 2>/dev/null
+
+[ $fail = 0 ] || printf '%s\n--- no-device run:\n%s\n--- record:\n%s\n' "$out" "$out2" "$(cat "$T/rec.log")"
 echo "linux-diag test: $pass passed, $fail failed"; [ $fail = 0 ]

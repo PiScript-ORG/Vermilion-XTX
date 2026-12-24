@@ -1,10 +1,15 @@
-# What Linux sees on your card: `xtx-linux-diag.sh`
+# What Linux sees and does on your card
+
+Two scripts for a Linux session on the PC with the Radeon: `xtx-linux-diag.sh` collects what the driver knows (read-only),
+`xtx-display-record.sh` records how it lights your monitors.
+
+## What Linux sees: `xtx-linux-diag.sh`
 
 Some of the open work on this fork needs facts only your own hardware has: which connector your monitor is on and what
 its EDID says, the mode the GPU firmware (GOP) lights, the size of the PSP's trusted memory region (TMR) on an RX 7900
 XTX, the firmware versions the card runs. Linux's `amdgpu` driver knows all of that. This script writes it down.
 
-## Running it
+### Running it
 
 1. Boot a Linux live USB (Ubuntu 24.04 or newer works: it ships `amdgpu`, the AMD firmware, `lspci` and `python3`) on
    the PC with the RX 7900 XTX. Connect the monitors the way you use them.
@@ -19,7 +24,7 @@ XTX, the firmware versions the card runs. Linux's `amdgpu` driver knows all of t
 
 Optional: `sudo apt install edid-decode` before running it adds a decoded copy of each EDID.
 
-## What it does and does not do
+### What it does and does not do
 
 It only reads. Nothing is written to sysfs or debugfs and nothing is loaded. Some `amdgpu` debugfs files *act* when they
 are read (`amdgpu_gpu_recover` resets the GPU, `amdgpu_test_ib` runs a test, `amdgpu_evict_vram` evicts memory), so the
@@ -46,7 +51,24 @@ or other hardware is collected.
 With Secure Boot on, the live kernel runs in lockdown mode and may refuse some debugfs files: `errors.txt` lists what
 could not be read. The rest is still worth sending; turning Secure Boot off for the live session gets the remainder.
 
-## Testing the script
+## How Linux lights your monitors: `xtx-display-record.sh`
 
-`bash tools/linux-diag/test.sh` runs it against a fake sysfs/debugfs tree (no GPU, no root). The files that act when
-read are planted there with a marker that must never reach the output, next to FIFOs that would hang a careless reader.
+Lighting a second monitor on macOS means doing what Linux does, for exactly your monitors on exactly your connectors.
+This script writes that down: every register AMD's driver writes and every command it gives the card's display controller
+while a monitor comes on. It needs a running Linux desktop on the card (installed or live), with all monitors on:
+
+```sh
+sudo bash xtx-display-record.sh
+```
+
+It takes about half a minute. One monitor after the other goes dark for a few seconds and comes back, as if you had pulled
+its cable; windows may move. The result is `xtx-display-<date>.tar.gz`.
+
+It writes nothing to the card. It uses the kernel's own tracing and `trigger_hotplug`, amdgpu's own switch for "this monitor
+was unplugged", and cleans up behind itself, also when you stop it half-way. The archive holds connector names, modes,
+register numbers and values, and amdgpu's display state log. It has no EDID and no serial numbers.
+
+## Testing the scripts
+
+`bash tools/linux-diag/test.sh` runs both against fake sysfs, debugfs and tracing trees (no GPU, no root). The files that act
+when read are planted there with a marker that must never reach the output, next to FIFOs that would hang a careless reader.
