@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 [lib]
 crate-type = ["cdylib"]
+# src/guard.rs turns a panic into a refused shader by unwinding; with panic = "abort" it would end the app again.
+[profile.release]
+panic = "unwind"
+
 [dependencies]
 metal2vulkan = { path = "../translator", features = ["serde"] }
 serde_json = "1"
