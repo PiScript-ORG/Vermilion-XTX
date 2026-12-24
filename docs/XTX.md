@@ -119,7 +119,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   | New `upfail_mut.sh` (a bring-up that fails or refuses, a missing part of the Metal driver, the shader check, the temperature guard) | 35/35 |
   | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 181 steps fails once, plus wrong answers and heat | 332/332 (84 of them mutations) |
   | New `airruntime_test.sh`: the shader reader's installer | 19/19 (7 mutations) |
-  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 116/116 (71 mutations) |
+  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 120/120 (72 mutations) |
   | New `tempguard_test.sh`: the temperature guard and its brake | 172/172 (94 mutations; its rules have 99 more checks of their own, among them an hour of full load on six simulated coolers) |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
