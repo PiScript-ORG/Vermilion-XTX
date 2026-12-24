@@ -23,14 +23,16 @@ mkworld() {   # a copy of the build scripts with every component script replaced
   : > "$W/repo/deps/mesa/include/vulkan/vulkan.h"
   mkdir -p "$W/home/gpu/fw/navi31"; : > "$W/home/gpu/fw/navi31/dcn_3_2_0_dmcub.bin"; : > "$W/home/gpu/fw/navi31/psp_13_0_0_sos.bin"
 }
-run() { (cd "$W/repo" && env -u MKSDK -u MESA_DIR -u VULKAN_HEADERS -u PHX_FW HOME="$W/home" PATH="$W/bin:/usr/bin:/bin" sh scripts/build/all.sh ${ARG:-} > "$W/out" 2>&1); echo $? > "$W/rc"; }
+run() { (cd "$W/repo" && env -u MKSDK -u MESA_DIR -u VULKAN_HEADERS -u PHX_FW HOME="$W/home" PATH="$W/bin:${SYS:-/usr/bin:/bin}" sh scripts/build/all.sh ${ARG:-} > "$W/out" 2>&1); echo $? > "$W/rc"; }
 check() {   # check <name> <cond...>
   local n=$1; shift
   if eval "$*"; then pass=$((pass+1)); echo "PASS $n"; else fail=$((fail+1)); echo "FAIL $n: $*"; sed 's/^/    /' "$W/out" | tail -8; fi
   rm -rf "$W"; }
 
 mkworld; ARG=--check run; check check_ok '[ "$(cat $W/rc)" = 0 ] && grep -q "prerequisites: ok" $W/out && [ ! -e $W/calls ]'
-mkworld; rm "$W/bin/meson" "$W/bin/glslangValidator"; ARG=--check run; check check_missing '[ "$(cat $W/rc)" = 1 ] && grep -q "meson: python3 -m pip install --user meson" $W/out && grep -q "glslangValidator: build glslang" $W/out'
+# the machine this runs on may have them itself: a copy of its tools without the two
+mkworld; rm "$W/bin/meson" "$W/bin/glslangValidator"; mkdir "$W/sys"; ln -s /usr/bin/* /bin/* "$W/sys/" 2>/dev/null; rm -f "$W/sys/meson" "$W/sys/glslangValidator"
+SYS=$W/sys ARG=--check run; check check_missing '[ "$(cat $W/rc)" = 1 ] && grep -q "meson: python3 -m pip install --user meson" $W/out && grep -q "glslangValidator: build glslang" $W/out'
 # Apple's python3 is 3.9, Mesa needs 3.10: the check must say so, and must accept a newer one next to it
 oldpy() { for p in python3.16 python3.15 python3.14 python3.13 python3.12 python3.11 python3.10 python; do printf '#!/bin/sh\nexit 1\n' > "$W/bin/$p"; done
   printf '#!/bin/sh\ncase "$*" in *version_info*) exit 1;; esac\nexit 0\n' > "$W/bin/python3"; chmod +x "$W"/bin/*; }
