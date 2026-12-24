@@ -102,30 +102,44 @@ constexpr bool otgRunning(uint32_t ctl) { return (ctl & 1u) && (ctl & (1u << 16)
 constexpr uint64_t usToVblank(uint32_t v, uint32_t vbs, uint32_t vt, uint64_t frameUs) {
     return (!vt || v >= vt || vbs >= vt) ? 200 : (uint64_t)((vbs + vt - v) % vt) * frameUs / vt;
 }
-// The refresh from whole frames over ns, snapped to a standard rate within 0.05 % (the measurement's own error, below);
-// 0 = out of range (phxfb.cpp measureRefresh's arithmetic, shared by both heads).
-inline uint32_t refreshMilliHz(uint32_t frames, uint64_t ns) {
-    if (!ns || frames < 4) return 0;
-    uint32_t mhz = (uint32_t)(((uint64_t)frames * 1000000000000ull) / ns);
+// The refresh from whole frames over ns of a raster of px pixels (hTotal x vTotal); 0 = out of range. The measurement is
+// good to about 0.005 %, so its last digits differ from boot to boot, while CoreDisplay finds a saved display set by the
+// exact rate (phxoffer.h): report the rate of the pixel clock it stands for instead. Those are multiples of 0.25 MHz, or
+// such a multiple / 1.001 (59.94 Hz); the plain multiple wins when both fit. Else a standard rate, else what was measured.
+inline uint32_t refreshMilliHz(uint32_t frames, uint64_t ns, uint64_t px) {
+    if (!ns || frames < 4 || !px) return 0;
+    const uint32_t mhz = (uint32_t)(((uint64_t)frames * 1000000000000ull) / ns);
+    if (mhz < 24000 || mhz > 360000) return 0;
+    const uint64_t hz = px * mhz / 1000, tol = hz / 100000 * 15;   // 0.015 %
+    const auto near = [&](uint64_t c) { return c && c + tol >= hz && c <= hz + tol; };
+    const uint64_t whole = (hz + 125000) / 250000 * 250000;
+    if (near(whole)) return (uint32_t)((whole * 1000 + px / 2) / px);
+    const uint64_t frac = (hz * 1001 / 1000 + 125000) / 250000 * 250000 * 1000 / 1001;
+    if (near(frac)) return (uint32_t)((frac * 1000 + px / 2) / px);
     static const uint32_t kStd[] = { 48000, 50000, 60000, 75000, 90000, 100000, 120000, 144000, 165000, 240000 };
-    for (uint32_t k : kStd) if (mhz > k - k / 2000 && mhz < k + k / 2000) { mhz = k; break; }
-    return (mhz < 24000 || mhz > 360000) ? 0 : mhz;
+    for (uint32_t k : kStd) if (mhz > k - k / 2000 && mhz < k + k / 2000) return k;
+    return mhz;
 }
 // Whole frames of a running OTG and the time they took, from one step of its frame counter to a later one. A count over a
 // fixed 200 ms (before) was off by up to one frame plus the sleep's overshoot: +-8 % at 60 Hz, which the VBL tick then ran
-// at. Bounded: two waits of at most kEdgeWaitNs for a step, around one sleep. False when the counter does not step.
+// at. Bounded: a step is waited for at most kEdgeWaitNs, and one seen late (the thread was held up, more than kEdgeLateNs
+// since the poll before) is given up for the next one, up to three times. False when the counter does not step.
 // frame() = the 24-bit counter, now() = ns, delay(us) busy-waits, sleep(ms).
 constexpr uint64_t kEdgeWaitNs = 50000000ull;   // longer than a frame at 24 Hz, the lowest rate accepted
+constexpr uint64_t kEdgeLateNs = 30000ull;
 template <class F, class N, class D, class S>
 inline bool measureFrames(F frame, N now, D delay, S sleep, uint32_t *frames, uint64_t *ns) {
     const auto step = [&](uint32_t *c, uint64_t *t) {
-        const uint32_t was = frame() & 0xffffff;
-        const uint64_t from = now();
-        for (;;) {
+        uint32_t was = frame() & 0xffffff;
+        uint64_t from = now(), last = from;
+        for (unsigned late = 0;;) {
             *c = frame() & 0xffffff; *t = now();
-            if (*c != was) return true;
-            if (*t - from > kEdgeWaitNs) return false;
-            delay(20);
+            if (*c != was) {
+                if (*t - last <= kEdgeLateNs || late++ == 3) return true;
+                was = *c; from = *t;
+            } else if (*t - from > kEdgeWaitNs) return false;
+            last = *t;
+            delay(5);
         }
     };
     uint32_t c0, c1; uint64_t t0, t1;

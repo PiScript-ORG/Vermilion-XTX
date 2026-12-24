@@ -512,7 +512,7 @@ class PhxAMDFB : public IOFramebuffer {
             [](unsigned us) { IODelay(us); }, [](unsigned ms) { IOSleep(ms); }, &frames, &ns);
         mm->release();
         if (!ran || !ns || frames < 4 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG%u not running (ctl 0x%x, %u frames), 60 Hz assumed", fHead, ctl, frames); return; }
-        const uint32_t mhz = phxhead::refreshMilliHz(frames, ns);
+        const uint32_t mhz = phxhead::refreshMilliHz(frames, ns, (uint64_t)ht * vt);
         if (!mhz) { PFBLOG("refresh: OTG%u %u frames in %llu us, out of range - 60 Hz assumed", fHead, frames, ns / 1000); return; }
         fRefreshMilliHz = mhz; fHTotal = ht; fVTotal = vt;
         fFrameNs = 1000000000000ull / mhz;
@@ -884,16 +884,23 @@ public:
         OSSafeReleaseNULL(b);
         return armed;
     }
+    // Head 0's one mode, when the EDID names it: report that timing's own rate, the same at every boot, unless the
+    // measurement says the panel runs at another one.
+    void head0SingleRate() {
+        if (!fSingleOk || !fSingle.milliHz) return;
+        const uint32_t d = fSingle.milliHz > fRefreshMilliHz ? fSingle.milliHz - fRefreshMilliHz : fRefreshMilliHz - fSingle.milliHz;
+        if (d > fSingle.milliHz / 200) return;   // 0.5 %
+        fRefreshMilliHz = fSingle.milliHz; fFrameNs = 1000000000000ull / fRefreshMilliHz;
+    }
     bool edidFromOtg() {       // reads OTG0 only; fEdid keeps the built-in EDID on false
         IOMemoryMap *mm = fPCI ? fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5) : nullptr;
         if (!mm || mm->getLength() < 0x5100u * 4) { OSSafeReleaseNULL(mm); return false; }
         volatile uint32_t *r = (volatile uint32_t *)mm->getVirtualAddress();
         const phxhead::OtgRegs R = phxhead::otgRegs(0);
-        const bool lit = r[phxhead::pipeRegs(0).otgControl] & 1;
         const phxedid::OtgTiming t = { r[R.r[0]], r[R.r[1]], r[R.r[2]], r[R.r[3]], r[R.r[4]], r[R.r[5]], r[R.r[6]], r[R.r[7]] };
         mm->release();
-        if (!lit) return false;
         measureRefresh();      // ~200 ms; start() measures again after IOFramebuffer::start, as before
+        if (!fHTotal) return false;   // OTG0 off or not measured: the 60 Hz it leaves is a guess
         if (!phxedid::fromOtg(t, fRefreshMilliHz, fEdid)) return false;
         fEdidLen = phxedid::kGenLen;
         return true;
@@ -1410,6 +1417,7 @@ bool PhxAMDFB::start(IOService *provider)
     head0ModeRate();   // with a mode list: the lit mode's exact period
     if (!fNModes && fHTotal)   // rot12: no mode list -> the GOP mode may still rotate (the Acer alone on pipe 0)
         fSingleOk = phxrot::singleMode(fEdid, fEdidLen, fWidth, fHeight, fHTotal, fVTotal, &fSingle, &fSingleT);
+    head0SingleRate();
     PFBLOG("head 0 single mode: %s (%ux%u totals %ux%u)", fSingleOk ? "rotatable" : "none", fWidth, fHeight, fHTotal, fVTotal);
     gHead0Refresh = (int)fRefreshMilliHz;
     setProperty("PhxFBRefreshMilliHz", fRefreshMilliHz, 32);
