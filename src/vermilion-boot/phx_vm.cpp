@@ -479,7 +479,13 @@ int PhxBringup::faultDefCtl(int v) {
 void PhxBringup::faultDefQuiesce() {
     if (!mmio || !gpuLock)
         return;
-    IOLockLock(gpuLock);
+    // b130: at most 1 s for the lock, which a hung card can keep busy. On a PC macOS waits 30 s for us and then goes down
+    // without the rest of leaveMemory (xnu, IOShutdownNotificationsTimedOut): the card would never be cut off.
+    for (int ms = 0; !IOLockTryLock(gpuLock); ms++) {
+        if (ms >= 1000)
+            return;
+        IOSleep(1);
+    }
     if (gFdOn) {
         PhxFdEnv e{this, &PhxBringup::rreg, &PhxBringup::wreg};
         uint32_t us = 0;

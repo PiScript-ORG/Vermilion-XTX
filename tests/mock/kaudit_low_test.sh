@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# kaudit_low_test.sh (audit K-15, K-16, K-17, K-19 and the other low kernel findings): source checks of the fixes, in order where
-# order matters, each failing on the code before its fix. NO hardware, no compiler.
+# kaudit_low_test.sh (audit K-15, K-16, K-17, K-19 and the other low kernel findings; the cut-off at a restart, kext b130):
+# source checks of the fixes, in order where order matters, each failing on the code before its fix. NO hardware, no compiler.
 #   bash tests/mock/kaudit_low_test.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=${KLOW_SRC:-$HERE/../../src/vermilion-boot}; PASSN=0; FAILN=0
@@ -31,4 +31,13 @@ ok k16_all_unregistered '[ -n "$(oids register)" ] && [ -z "$(comm -23 <(oids re
 SP=$(body "void PhxBringup::stop(" "$SRC/phx_core.cpp")
 ok k16_gphx_always 'printf "%s\n" "$SP" | grep -q "^    gPhx = nullptr;"'
 ok k16_watch_stopped 'order "$SP" "if (scan.acquired)" "scanRestoreLocked();" "while (thread_call_cancel_wait(scanWatch) || thread_call_isactive(scanWatch))" "if (thread_call_free(scanWatch))"'
+# b130: at a restart or power-off the card loses its access to system memory, whatever came before. The handler is there from
+# start() on and gone before stop() takes anything down; nothing in it waits without a limit (after 30 s macOS
+# goes down without it)
+CO=$SRC/phx_core.cpp; LM=$(body "void PhxBringup::leaveMemory(" "$CO"); FQ=$(body "void PhxBringup::faultDefQuiesce(" "$SRC/phx_vm.cpp")
+ok b130_registered 'order "$(body "bool PhxBringup::start(" "$CO")" "gPhx = this;" "gPowerNotifier = registerPrioritySleepWakeInterest(phxPowerHandler, this);" "registerService();"'
+ok b130_both_ways 'body "static IOReturn phxPowerHandler(" "$SY" | tr -d "\n" | grep -q "if ((type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) && gPhx) *gPhx->leaveMemory();"'
+ok b130_cut_off_last 'order "$LM" "ihDisable();" "faultDefQuiesce();" "if (pci)" "pci->setBusMasterEnable(false);" && ! printf "%s\n" "$LM" | grep -q "return"'
+ok b130_stop_first '[ "$(printf "%s\n" "$SP" | grep -v "^ *//" | sed -n 2p)" = "    if (gPowerNotifier) { gPowerNotifier->remove(); gPowerNotifier = nullptr; }" ]'
+ok b130_no_endless_wait '! printf "%s\n" "$FQ" | grep -q "IOLockLock(" && order "$FQ" "!IOLockTryLock(gpuLock)" "if (ms >= 1000)" "return;" "IOSleep(1);" "phxfd::disable("'
 echo "RESULT: $PASSN passed, $FAILN failed"; [ $FAILN = 0 ]
