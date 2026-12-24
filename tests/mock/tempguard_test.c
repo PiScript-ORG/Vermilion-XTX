@@ -93,18 +93,18 @@ static int braked(int from, int hot, int mem, int busy, int clock)
 }
 
 // An hour of full load on a card with a cooler: the chip sits `paste` K/W above the heat sink, which sits `air` K/W above the
-// room. 390 W at 2450 MHz, less with a lower clock. Rough, but a healthy card comes out as measured (88 C). What the guard
+// room. 390 W at its own clock (`own`, MHz), less with a lower one. Rough, but a healthy card comes out as measured (88 C). What the guard
 // would see goes through the guard's own two rules, with its own pauses.
 struct hour { double peak, last; int clock, swing; bool off; };
-static struct hour cooler(double paste, double air, double room, int fan, bool with_brake)
+static struct hour cooler(int own, double paste, double air, double room, int fan, bool with_brake)
 {
    struct gpu_guard g = {.max = 105};
    struct gpu_brake b = {0};
    struct hour h = {.swing = 0};
-   double sink = room + 15, hot = room + 20, seen = 2450, next = 0;
+   double sink = room + 15, hot = room + 20, seen = own, next = 0;
    int lo = 9999, hi = 0;
    for (double t = 1; t < 3600 && !h.off; t += 0.05) {
-      const double clock = b.mhz && b.mhz < 2450 ? b.mhz : 2450, watts = 70 + 320 * pow(clock / 2450, 2.5);
+      const double clock = b.mhz && b.mhz < own ? b.mhz : own, watts = 70 + 320 * pow(clock / own, 2.5);
       sink += 0.05 * (watts - (sink - room) / air) / 900;
       hot += 0.05 / 0.8 * (sink + paste * (watts - 60) - hot);
       seen += 0.05 / 0.7 * (clock - seen);
@@ -248,15 +248,15 @@ int main(void)
 
    // the brake, one change at a time
    ok("brake: begins at 90 C", braked(GPU_CLOCK_FREE, 89, 60, 100, 2400) == GPU_CLOCK_FREE && braked(GPU_CLOCK_FREE, 90, 60, 100, 2400) == 2350);
-   ok("brake: and at a memory of 95 C", braked(GPU_CLOCK_FREE, 60, 94, 100, 2400) == GPU_CLOCK_FREE && braked(GPU_CLOCK_FREE, 60, 95, 100, 2400) == 2350);
-   ok("brake: harder when it is hotter", braked(GPU_CLOCK_FREE, 100, 60, 100, 2400) == 2100 && braked(2000, 60, 105, 100, 2400) == 1700);
+   ok("brake: and at a memory of 100 C, not at the 95 C the fan aims at", braked(GPU_CLOCK_FREE, 60, 99, 100, 2400) == GPU_CLOCK_FREE && braked(GPU_CLOCK_FREE, 60, 100, 100, 2400) == 2350);
+   ok("brake: harder when it is hotter", braked(GPU_CLOCK_FREE, 100, 60, 100, 2400) == 2100 && braked(2000, 60, 104, 100, 2400) == 1850);
    ok("brake: from the clock it runs at, or the last limit", braked(2300, 90, 60, 100, 1800) == 1750 && braked(1800, 90, 60, 100, 2300) == 1750);
-   ok("brake: an idle card's clock says nothing", braked(GPU_CLOCK_FREE, 90, 60, 15, 31) == 2450 && braked(1800, 90, 60, 15, 31) == 1750 && braked(1800, 90, 60, 16, 1000) == 950);
-   ok("brake: a card that was faster than we thought", braked(GPU_CLOCK_FREE, 90, 60, 100, 2900) == 2450);
+   ok("brake: an idle card's clock says nothing", braked(GPU_CLOCK_FREE, 90, 60, 15, 31) == 3250 && braked(1800, 90, 60, 15, 31) == 1750 && braked(1800, 90, 60, 16, 1000) == 950);
+   ok("brake: a fast card from its own clock too, or from the top", braked(GPU_CLOCK_FREE, 90, 60, 100, 3100) == 3050 && braked(GPU_CLOCK_FREE, 90, 60, 100, 3400) == 3250);
    ok("brake: not below the lowest level", braked(520, 90, 60, 100, 520) == 500 && braked(500, 104, 60, 100, 500) == 500 && braked(GPU_CLOCK_FREE, 90, 60, 100, 0) == 500);
    ok("brake: stays a little below 90 C", braked(1800, 89, 60, 100, 1800) == 1800 && braked(1800, 88, 60, 100, 1800) == 1800);
-   ok("brake: lets go slowly from 87 C on", braked(1800, 87, 60, 100, 1800) == 1825 && braked(1800, 80, 60, 100, 1800) == 1895 && braked(1800, 40, 92, 100, 1800) == 1825);
-   ok("brake: and is off at the top", braked(2474, 87, 60, 100, 2400) == 2499 && braked(2475, 87, 60, 100, 2400) == GPU_CLOCK_FREE && braked(GPU_CLOCK_FREE, 40, 40, 0, 31) == GPU_CLOCK_FREE);
+   ok("brake: lets go slowly from 87 C on", braked(1800, 87, 60, 100, 1800) == 1825 && braked(1800, 80, 60, 100, 1800) == 1895 && braked(1800, 40, 97, 100, 1800) == 1825);
+   ok("brake: and is off at the top", braked(3274, 87, 60, 100, 2400) == 3299 && braked(3275, 87, 60, 100, 2400) == GPU_CLOCK_FREE && braked(GPU_CLOCK_FREE, 40, 40, 0, 31) == GPU_CLOCK_FREE);
    ok("brake: what an earlier guard left is taken back", braked(0, 50, 50, 0, 31) == GPU_CLOCK_FREE && braked(0, 90, 60, 100, 1500) == 1450);
    {
       struct gpu_brake b = {.mhz = 2000, .since = 5000};
@@ -273,12 +273,12 @@ int main(void)
    }
    {  // whatever it reads: a limit the kext lets through, never a higher one on a warm card, always a lower one until the end
       bool legal = true, lower = true;
-      for (int from = 500; from <= 2500; from += 7)
+      for (int from = 500; from <= 3300; from += 7)
          for (int t = 1; t <= 150; t++)
             for (int clock = 0; clock <= 3500; clock += 500) {
                const int hot = braked(from, t, 40, 100, clock), mem = braked(from, 40, t, 100, clock);
-               legal &= (gpu_between(hot, 500, 2500) || hot == GPU_CLOCK_FREE) && (gpu_between(mem, 500, 2500) || mem == GPU_CLOCK_FREE);
-               lower &= (t < 90 || hot < from || hot == 500) && (t < 95 || mem < from || mem == 500);
+               legal &= (gpu_between(hot, 500, 3300) || hot == GPU_CLOCK_FREE) && (gpu_between(mem, 500, 3300) || mem == GPU_CLOCK_FREE);
+               lower &= (t < 90 || hot < from || hot == 500) && (t < 100 || mem < from || mem == 500);
             }
       ok("brake: only limits that exist", legal);
       ok("brake: warm is always slower", lower);
@@ -286,21 +286,32 @@ int main(void)
 
    // and an hour of it
    {
-      struct hour h = cooler(0.10, 0.075, 25, 50, true), n;
+      struct hour h = cooler(2450, 0.10, 0.075, 25, 50, true), n;
       ok("a healthy card keeps its full speed", !h.off && h.peak < 90 && h.peak > 85 && h.clock == 2450 && !h.swing);
       static const struct { const char *what; double paste, air, room, peak; int least; } bad[] = {
          {"a room of 35 C", 0.10, 0.075, 35, 92, 2200}, {"a dusty cooler", 0.10, 0.15, 25, 92, 2000}, {"paste that dried out", 0.20, 0.075, 25, 101, 1950},
          {"dust and dry paste in summer", 0.20, 0.15, 32, 103, 1600}, {"a fan that hardly turns", 0.10, 0.45, 25, 92, 1100},
       };
       for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
-         h = cooler(bad[i].paste, bad[i].air, bad[i].room, 50, true);
-         n = cooler(bad[i].paste, bad[i].air, bad[i].room, 50, false);
+         h = cooler(2450, bad[i].paste, bad[i].air, bad[i].room, 50, true);
+         n = cooler(2450, bad[i].paste, bad[i].air, bad[i].room, 50, false);
          if (h.off || h.peak > bad[i].peak || h.last < 85 || h.last > 91 || h.clock < bad[i].least || h.swing > 150)
             printf("      %s: peak %.1f C, then %.1f C at %d MHz, swing %d, off %d\n", bad[i].what, h.peak, h.last, h.clock, h.swing, h.off);
          ok(bad[i].what, !h.off && h.peak <= bad[i].peak && h.last > 85 && h.last < 91 && h.clock >= bad[i].least && h.swing <= 150);
          ok("which would have been hotter without the brake", i == 0 ? n.peak > 95 : n.off);
       }
-      h = cooler(0.10, 1.2, 25, 0, true);
+      // whatever clock the card has by itself: where the brake is only just needed, it settles, and does not let go again
+      for (int own = 2450; own <= 3250; own += 100) {
+         struct hour worst = {0};
+         for (int room = 26; room <= 34; room++) {
+            h = cooler(own, 0.10, 0.075, room, 50, true);
+            worst.swing = h.swing > worst.swing ? h.swing : worst.swing, worst.peak = h.peak > worst.peak ? h.peak : worst.peak;
+         }
+         if (worst.peak > 92 || worst.swing > 60)
+            printf("      a card of %d MHz: peak %.1f C, swing %d\n", own, worst.peak, worst.swing);
+         ok("a fast card settles too", worst.peak <= 92 && worst.swing <= 60);
+      }
+      h = cooler(2450, 0.10, 1.2, 25, 0, true);
       ok("a fan that stands still: the PC goes off, brake or not", h.off && because("fan") && h.peak < 95);
    }
    printf("RESULT: %d passed, %d failed\n", passed, failed);

@@ -133,7 +133,7 @@ mut smu_refusal_silent phx_debug.cpp 'const auto refuse = [a](uint32_t why = phx
 mut uclk_ceiling $G 'clk == kClkUclk && mhz <= kUclkMaxMHz ? kOk' 'clk == kClkUclk ? kOk'
 mut uclk_max $G 'kUclkMaxMHz = 1300;' 'kUclkMaxMHz = 1301;'
 mut brake_too_low $G 'kGfxMinMHz = 500,' 'kGfxMinMHz = 0,'
-mut brake_too_high $G 'kGfxTopMHz = 2500,' 'kGfxTopMHz = 2501,'
+mut brake_too_high $G 'kGfxTopMHz = 3300,' 'kGfxTopMHz = 3301,'
 mut brake_any $G 'mhz <= kGfxTopMHz) ||' 'mhz <= 0xFFFFu) ||'
 mut brake_not_off $G ' || mhz == kNoLimit) ? kOk' ') ? kOk'
 mut brake_minimum $G 'return msg == kSetSoftMax && ' 'return '

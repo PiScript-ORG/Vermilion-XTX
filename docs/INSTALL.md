@@ -588,11 +588,12 @@ the card's temperatures once a second. The card's own protection stays in charge
 clocks at its limits (110 °C hotspot, 108 °C memory) and trips at 118 °C. The guard is a second line below that, for the
 case that this driver, which is not AMD's, brings the card into a state its firmware cannot cool. It does two things.
 
-**It brakes.** From 90 °C at the hotspot (95 °C at the memory) it lowers the highest clock the graphics core may use, a
-little every second and more the hotter the card is, down to 500 MHz, and gives it back from 87 °C on. A healthy card stays
-below that under full load, so it never notices. One with a dusty cooler or a hot room settles just under 90 °C and gets a
-little slower instead of running into its limit of 110 °C. It is the message Linux sends for a lower clock level; it can
-make the card slower, never faster. `brake: core clock at most ... MHz` and `brake off after ... s` in the log say when.
+**It brakes.** From 90 °C at the hotspot (100 °C at the memory, whose own fan target is 95 °C) it lowers the highest
+clock the graphics core may use, a little every second and more the hotter the card is, down to 500 MHz, and gives it
+back from 87 °C on. A healthy card stays below that under full load, so it never notices. One with a dusty cooler or a
+hot room settles just under 90 °C and gets a little slower instead of running into its limit of 110 °C. It is the
+message Linux sends for a lower clock level; it can make the card slower, never faster. `brake: core clock at most ...
+MHz` and `brake off after ... s` in the log say when.
 
 **It switches the PC off** when
 
@@ -652,7 +653,7 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
    ```
 
    Each boot starts with a `== <date> <time> phxboot(navi31, ...)` header; look at the last one. This boot should show
-   `== bring-up + claim ==`, `brake: ok`, `idle: ok`, `guard: on, the card slows down from 90 C (memory 95 C), the PC goes off at 105 C`, `navi31 up: compute + gfx queues ready, power saving and
+   `== bring-up + claim ==`, `brake: ok`, `idle: ok`, `guard: on, the card slows down from 90 C (memory 100 C), the PC goes off at 105 C`, `navi31 up: compute + gfx queues ready, power saving and
    temperature guard on`, `NMXAccel up`, `no desktop arm: GOP + Metal for apps` and `done <time>`. If `/var/log/phxboot.log` does not exist, the daemon never ran: the GPU stays unaccelerated
    until sections 6 and 7 are done. `phx-stage` = `E3` does not mean the bring-up happened.
 

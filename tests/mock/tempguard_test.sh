@@ -85,14 +85,14 @@ checks() {
   ok guard_brake_steps '[ "$(glog | grep -c "brake: core clock at most")" -ge 6 ] && glog | tail -1 | grep -q "brake: core clock at most 500 MHz"'
   fc_ctl guard stop; ok guard_stays_slow 'glog | tail -1 | grep -q "told to stop; the core clock stays at 500 MHz at most" && ! limits | grep -q "0xffff$"'
   fc_ctl guard; until_ 'limits | grep -q "0xffff$"'; ok guard_after_a_slow_one 'limits | grep -q "0x1f5 0xffff$"'; fc_end
-  started; SIM_MEM=95 fc_ctl guard; until_ '[ "$(limits | wc -w)" -ge 3 ]'; ok guard_brakes_for_memory '[ "$(limits | cut -d" " -f1)" = 0x92f ] && [ "$(limits | wc -w)" -ge 3 ]'; fc_end
+  started; SIM_MEM=100 fc_ctl guard; until_ '[ "$(limits | wc -w)" -ge 3 ]'; ok guard_brakes_for_memory '[ "$(limits | cut -d" " -f1)" = 0x92f ] && [ "$(limits | wc -w)" -ge 3 ]'; fc_end
   started; SIM_TEMPS="50 92" SIM_SMU_NO="smu 0x1a" fc_ctl guard; until_ '[ $(count "^smu 0x1a") -ge 4 ]'
   ok guard_brake_broken '[ "$(glog | grep -c "the brake does NOT work")" = 1 ] && [ $(count "^smu 0x1a") -ge 4 ] && ! grep -q "^shutdown" "$FAKE/log"'; fc_end
   started; fc_ctl guard 95 slow; ok guard_slow '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the card slows down at once, the PC goes off at 95 C" && until_ "[ \$(readings) -ge 12 ]" && [ "$(limits)" = 0x1f5 ]'
   fc_ctl guard; ok guard_slow_no_more 'until_ "[ \"\$(limits)\" = \"0x1f5 0xffff\" ]"'; fc_end
 
   # the guard: a process of its own
-  started; fc_ctl guard; ok guard_on '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the card slows down from 90 C (memory 95 C), the PC goes off at 105 C. Now: hotspot 45 C"'
+  started; fc_ctl guard; ok guard_on '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the card slows down from 90 C (memory 100 C), the PC goes off at 105 C. Now: hotspot 45 C"'
   fc_ctl guard status; p=$(echo "$OUT" | sed -n "s/^guard: running, pid //p"); ok guard_status '[ $RC = 0 ] && alive "$p"'
   ok guard_keeps_reading 'until_ "[ \$(readings) -ge 20 ]" && ! grep -q "^shutdown" "$FAKE/log"'
   fc_ctl guard 95; ok guard_replaced '[ $RC = 0 ] && echo "$OUT" | grep -q "at 95 C" && ! alive "$p" && glog | grep -q "told to stop"'
@@ -196,13 +196,14 @@ mut near_memory $G ' || r->mem >= g->max - GPU_NEAR_C ?' ' ?'
 mut limit_above_the_cards $G 'GPU_MAX_C = 105,' 'GPU_MAX_C = 108,'
 mut clock_of_the_other_kind $G '54 : 56' '56 : 54'
 mut brake_later $G 'GPU_BRAKE_C = 15,' 'GPU_BRAKE_C = 14,'
-mut brake_memory_later $G 'GPU_BRAKE_MEM_C = 10,' 'GPU_BRAKE_MEM_C = 9,'
+mut brake_memory_later $G 'GPU_BRAKE_MEM_C = 5,' 'GPU_BRAKE_MEM_C = 4,'
+mut brake_fights_the_fan $G 'GPU_BRAKE_MEM_C = 5,' 'GPU_BRAKE_MEM_C = 10,'
 mut brake_memory_forgotten $G 'over = hot > mem ? hot : mem;' 'over = mem < hot || hot >= mem ? hot : hot;'
 mut brake_no_slack $G 'GPU_BRAKE_SLACK_C = 3,' 'GPU_BRAKE_SLACK_C = 1,'
 mut brake_restless $G 'GPU_BRAKE_MS = 1000,' 'GPU_BRAKE_MS = 990,'
 mut brake_always $G 'if (b->since && now - b->since < GPU_BRAKE_MS)' 'if (0)'
 mut brake_lowest $G 'GPU_CLOCK_MIN = 500,' 'GPU_CLOCK_MIN = 450,'
-mut brake_top $G 'GPU_CLOCK_TOP = 2500,' 'GPU_CLOCK_TOP = 2600,'
+mut brake_top $G 'GPU_CLOCK_TOP = 3300,' 'GPU_CLOCK_TOP = 3400,'
 mut brake_no_floor $G 'return mhz < GPU_CLOCK_MIN ? GPU_CLOCK_MIN : mhz;' 'return mhz;'
 mut brake_faster $G 'mhz -= 50 + 25 * over;' 'mhz += 50 + 25 * over;'
 mut brake_gently_only $G 'mhz -= 50 + 25 * over;' 'mhz -= 50;'

@@ -148,11 +148,13 @@ static inline enum gpu_next gpu_guard_step(struct gpu_guard *g, const struct gpu
 // (smu_v13_0_set_soft_freq_limited_range: SetSoftMaxByFreq): it can make the card slower, never faster than it is by itself.
 enum {
    GPU_BRAKE_C = 15,         // the brake begins this far below the limit: hotspot, 90 C with the limit of 105
-   GPU_BRAKE_MEM_C = 10,     //   memory, 95 C: it is hotter by nature. A healthy card under full load stays below both
+   GPU_BRAKE_MEM_C = 5,      //   memory, 100 C. It is hotter by nature, and the card's own fan control aims at 95 C for it:
+                             //   a brake that begins there would fight the fan. A healthy card stays below both
    GPU_BRAKE_SLACK_C = 3,    // and lets go from this far below that. In between the clock stays, or it would go up and down
    GPU_BRAKE_MS = 1000,      // one change a second: the readings are averages over about as long
    GPU_CLOCK_MIN = 500,      // MHz, the lowest level Linux has for this chip
-   GPU_CLOCK_TOP = 2500,     // MHz, where the brake starts, about what these cards reach under load
+   GPU_CLOCK_TOP = 3300,     // MHz, where the brake starts and ends: above what these cards reach by themselves (3.1 GHz
+                             //   measured), or letting go would be a jump, and the clock would go up and down for hours
    GPU_CLOCK_FREE = 0xFFFF,  // no limit from us: the card's own maximum
 };
 
