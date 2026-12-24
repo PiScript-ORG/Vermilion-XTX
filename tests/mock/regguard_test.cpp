@@ -267,6 +267,13 @@ int main(int argc, char **argv) {
         okv("a message id outside the list", extra, !extra);
     }
     ok("messages need root and phxdebug", !smuPriv(2, 0, false) && [] { setenv("SIM_NO_DEBUG", "1", 1); const bool r = !smu(2, 0); unsetenv("SIM_NO_DEBUG"); return r; }());
+    {   // the boot picture: every usual size fits below the PSP ring, 5120x2880 does not
+        static constexpr uint64_t ring = 48ull << 20;
+        const auto fits = [](uint64_t row, uint64_t h) { return phxguard::console(row, h, ring) == phxguard::kOk; };
+        ok("boot pictures that fit", fits(0, 0) && fits(0, 1080) && fits(7680, 1080) && fits(13824, 1440) && fits(15360, 2160) && fits(20480, 1440) && fits(20480, 2160));
+        ok("boot pictures that do not", !fits(20480, 2880) && !fits(30720, 4320) && !fits(~0ull, ~0ull) && !fits(1ull << 40, 1ull << 40));
+        ok("to the byte", fits(4096, 12288) && !fits(4096, 12289) && !fits(4097, 12288));
+    }
     ok("message arguments above 32 bits", !smu(1, 0x100000000ull) && !smu(0x100000002ull, 0));
 
     printf("RESULT: %d passed, %d failed\n", passed, failed);

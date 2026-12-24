@@ -46,6 +46,7 @@ enum Why : uint32_t {
     kSmuFirmware,   // power controller firmware for a card this driver did not start cold, or a second time
     kSmuMessage,    // a power controller message the tools never send, or an argument they never use
     kSmuNoAddress,  // a table from the power controller before this driver told it where to put one
+    kConsole,       // the firmware's picture is so large that it reaches the PSP's command ring
     kWhyCount
 };
 constexpr const char *kWhyText[kWhyCount] = {
@@ -61,6 +62,7 @@ constexpr const char *kWhyText[kWhyCount] = {
     "power controller firmware into a card not started cold by this driver, or a second time",
     "a power controller message or argument the tools never use",
     "the power controller has no address for a table yet: the card was not started in this boot",
+    "the boot picture is too large (5120x2880?): it reaches the memory the start-up needs. Start with a smaller resolution",
 };
 constexpr const char *whyText(uint32_t w) { return w < kWhyCount ? kWhyText[w] : "?"; }
 
@@ -196,6 +198,12 @@ struct SmuFirmware {
     }
     void sent(uint32_t fwType) { if (fwType == kFwSmu) allowed = false; }   // whatever the PSP answered
 };
+
+// The boot picture starts at VRAM 0, and macOS writes its text console into it at any time: it must end before the PSP's
+// command ring, or the console could write into commands while the PSP reads them. 48 MiB hold 3840x2160 (32), not 5120x2880.
+constexpr Why console(uint64_t rowBytes, uint64_t rows, uint64_t ringOff) {
+    return !rowBytes || rows <= ringOff / rowBytes ? kOk : kConsole;
+}
 
 // Arguments of the power controller messages that take a table or a clock (phx_debug.cpp doDbgSmu lists the messages).
 // 0x12 TransferTableSmu2Dram: the tables below 9 of smu13_driver_if_v13_0_0.h; 9 is the I2C command table. The controller

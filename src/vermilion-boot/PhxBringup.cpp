@@ -12,6 +12,7 @@
 //
 
 #include <IOKit/IOService.h>
+#include <IOKit/IOPlatformExpert.h>   // the boot console (consoleFits)
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOLib.h>

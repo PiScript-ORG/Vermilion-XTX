@@ -330,6 +330,7 @@ kern_return_t IOConnectCallMethod(io_connect_t, uint32_t sel, const uint64_t *in
     }
     case PHXN_SEL_DBG_FW_STAGE:
         if (in[0] + sinsz > PHX_VRAM_FWBUF_SIZE) return kIOReturnBadArgument;
+        if (getenv("SIM_BIG_PICTURE")) return kIOReturnNotPermitted;        // PhxBringup::consoleFits
         if (static bool first = true; first) {                              // a phxctl process stages one piece
             uint32_t v;
             memcpy(&v, sin, 4);

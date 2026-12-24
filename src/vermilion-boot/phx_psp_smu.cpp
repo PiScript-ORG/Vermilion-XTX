@@ -12,6 +12,18 @@ bool PhxBringup::pspWaitTos(uint32_t timeoutMs) const {
     return false;
 }
 
+// b131: does the boot picture (the console macOS writes into) end below the driver's own memory? Asked with the first piece
+// of a start-up, before anything reaches the card.
+IOReturn PhxBringup::consoleFits() {
+    PE_Video v;
+    bzero(&v, sizeof(v));
+    IOPlatformExpert *pe = getPlatform();
+    if (!pe || pe->getConsoleInfo(&v) != kIOReturnSuccess)
+        return kIOReturnSuccess;   // no console, nobody writes
+    const uint32_t why = phxguard::console(v.v_rowBytes, v.v_height, PHX_VRAM_RING_MIN);
+    return why ? phxGuardRefuse(why, static_cast<uint32_t>(v.v_rowBytes), static_cast<uint32_t>(v.v_height)) : kIOReturnSuccess;
+}
+
 // Debug selector 101: create / destroy the PSP 13.0.4 KM ring the way Linux psp_v13_0_ring_create / _stop and
 // Cobalt64 psp_v14_0.cpp do. The ring lives in VRAM at carveOffset; the CPU writes it through the BAR0
 // framebuffer aperture, which is MMIO above system RAM — so the PSP sees the bytes and the macOS heap is never
@@ -172,6 +184,8 @@ IOReturn PhxBringup::fwStage(uint32_t dstOffset, const void *bytes, uint32_t len
         return kIOReturnNotReady;
     if ((dstOffset & 3) || static_cast<uint64_t>(dstOffset) + len > fwBufSize)
         return kIOReturnBadArgument;
+    if (const IOReturn r = consoleFits())
+        return r;
     IOLockLock(smuLock);
     volatile uint8_t *dst = reinterpret_cast<volatile uint8_t *>(fbAper->getVirtualAddress() + fwBufOff + dstOffset);
     const uint8_t *s = static_cast<const uint8_t *>(bytes);

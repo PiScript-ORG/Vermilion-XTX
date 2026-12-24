@@ -99,6 +99,12 @@ timer(){ for _ in $(seq 1 25); do pgrep -x shutdown >/dev/null 2>&1 && return 0;
 if ! { timer && sleep 1 && timer; }; then   # twice: one that ends with an error is seen for a moment too
   $SUDO /usr/bin/killall shutdown 2>/dev/null; no "the timer did not start"; fi
 
+# The first word to the kext's firmware buffer, still nothing for the card: it takes none when macOS' console, in the
+# firmware's picture at VRAM 0, reaches the memory the start-up works in (5120x2880 does, 3840x2160 does not).
+if ! out=$(P stage "$ZERO" 0 4 0 2>&1); then
+  case "$out" in *0xe00002e2*) $SUDO /usr/bin/killall shutdown 2>/dev/null; no "the boot picture is too large (5120x2880?); boot with a smaller resolution";; esac
+  die "the kext took no firmware ($(echo "$out" | tail -1))"; fi
+
 # Audit fix: a PSP command that IOKit refused or whose fence never came back (status 0xffffffff, after the kext's 5 s)
 # stops the bring-up there, as Linux's psp_cmd_submit_buf fails on a timeout. Before, every later command went to the hung
 # PSP (5 s each) until the timer ended it mid-sequence. A nonzero PSP status alone is only logged, as Linux does.

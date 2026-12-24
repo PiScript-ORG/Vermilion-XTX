@@ -99,6 +99,7 @@ t_bl_busy() { fc_world; export SIM_BL=0; refused "bootloader does not wait for u
 t_bl_error() { fc_world; export SIM_BL=0x80000001; refused "bootloader does not wait for us"; }
 t_planned() { fc_world; : > "$FAKE/timer"; refused "a shutdown is already planned" && [ -e "$FAKE/timer" ]; }   # and it is still planned
 t_no_timer() { fc_world; export SIM_NO_SHUTDOWN=1; refused "the timer did not start" "^(shutdown -h [+]3|killall shutdown)$"; }
+t_big_picture() { fc_world; export SIM_BIG_PICTURE=1; refused "boot picture is too large" "^(shutdown -h [+]3|killall shutdown)$" && [ ! -e "$FAKE/timer" ]; }
 
 # --- 3. and 4. it stops
 stopped() {   # stopped <its reason, ERE>: said so, the timer runs, and once the power controller works, the guard too, which keeps the card slow
@@ -240,6 +241,8 @@ mut bl_step_unchecked $B bl_dies 'bl_wait || die "the PSP bootloader' 'true || d
 mut planned_ignored $B planned 'pgrep -x shutdown >/dev/null 2>&1 && no' 'false && no'
 mut timer_restarts $B good '/sbin/shutdown -h +3' '/sbin/shutdown -r +3'
 mut timer_longer $B good '/sbin/shutdown -h +3' '/sbin/shutdown -h +30'
+mut big_picture_goes_on $B big_picture 'if ! out=$(P stage "$ZERO" 0 4 0 2>&1); then' 'if false; then'
+mut big_picture_timer_runs $B big_picture '*0xe00002e2*) $SUDO /usr/bin/killall shutdown 2>/dev/null;' '*0xe00002e2*)'
 mut timer_assumed $B no_timer 'if ! { timer && sleep 1 && timer; }; then' 'if false; then'
 mut spl_table $B good 'bl_load SPL     259344   5888' 'bl_load SPL     265232    672'
 mut spl_left_out $B good 'bl_load SPL     259344   5888 0x10000000

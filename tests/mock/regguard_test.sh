@@ -59,6 +59,7 @@ ok mesboot_stops 'grep -A3 "kr == kIOReturnNotPermitted" "$REPO/tools/phxctl/mes
 # the guard asks for no clock that the kext refuses, and the other way round nothing is open that it does not use
 c_enum() { sed -nE "s/^ *$1 = ([0-9xF]+),.*/\1/p" "$REPO/tools/phxctl/gputemp.h"; }
 ok brake_clocks_agree 'grep -q "kSetSoftMax = 0x1A, kGfxMinMHz = $(c_enum GPU_CLOCK_MIN), kGfxTopMHz = $(c_enum GPU_CLOCK_TOP), kNoLimit = $(c_enum GPU_CLOCK_FREE);" "$SRC/PhxRegGuard.h"'
+ok console_first 'fc_body "IOReturn PhxBringup::fwStage(" "$SRC/phx_psp_smu.cpp" | grep -n "consoleFits()\|volatile uint8_t \*dst" | head -1 | grep -q consoleFits'
 ok build_129 '[ "$(sed -n "s/^#define PHX_KEXT_BUILD \([0-9]*\)u.*/\1/p" "$SRC/PhxBringup.cpp")" -ge 129 ]'
 
 # --- 4. mutations: up to four at a time, each in its own copy
@@ -132,6 +133,8 @@ mut smu_table_failed phx_debug.cpp 'if (r == kIOReturnSuccess && resp == 1)' 'if
 mut smu_refusal_silent phx_debug.cpp 'const auto refuse = [a](uint32_t why = phxguard::kSmuMessage) {' 'const auto refuse = [a](uint32_t why = phxguard::kSmuMessage) { if (why) return kIOReturnNotPermitted;'
 mut uclk_ceiling $G 'clk == kClkUclk && mhz <= kUclkMaxMHz ? kOk' 'clk == kClkUclk ? kOk'
 mut uclk_max $G 'kUclkMaxMHz = 1300;' 'kUclkMaxMHz = 1301;'
+mut console_any_size $G 'rows <= ringOff / rowBytes' 'true'
+mut console_rounded $G 'rows <= ringOff / rowBytes' 'rows <= ringOff / rowBytes + 1'
 mut brake_too_low $G 'kGfxMinMHz = 500,' 'kGfxMinMHz = 0,'
 mut brake_too_high $G 'kGfxTopMHz = 3300,' 'kGfxTopMHz = 3301,'
 mut brake_any $G 'mhz <= kGfxTopMHz) ||' 'mhz <= 0xFFFFu) ||'
