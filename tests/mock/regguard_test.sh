@@ -141,6 +141,7 @@ mut brake_other_clock $G 'if (clk == kClkGfx)' 'if (clk <= 1)'
 mut clock_any $G 'msg <= 0x1C && clk == kClkUclk && ' 'msg <= 0x1C && '
 mut clock_unchecked phx_debug.cpp 'if (phxguard::smuClock(a->scalarInput[0], a->scalarInput[1]) != phxguard::kOk)' 'if (false)'
 mut dal_ceiling $G '(arg & 0xFFFFu) <= c.mhz' 'true'
+mut dispclk_ceiling $G '{8 /* DISPCLK */, 1950}' '{8 /* DISPCLK */, 2200}'
 mut dal_unchecked phx_debug.cpp 'if (phxguard::dalClock(id, a->scalarInput[1]) != phxguard::kOk)' 'if (false)'
 mut dal_power_table phx_debug.cpp 'if (a->scalarInput[1] != 2)' 'if (a->scalarInput[1] > 2)'
 mut smu_power_limit phx_debug.cpp '    case PHX_PPSMC_RunDcBtc:

@@ -223,10 +223,11 @@ inline Why smuClock(uint64_t msg, uint64_t arg) {
     return msg >= 0x19 && msg <= 0x1C && clk == kClkUclk && mhz <= kUclkMaxMHz ? kOk : kSmuMessage;
 }
 // The display mailbox (dalsmc.h): 0x09 / 0x0A set a hard limit, 0x0B / 0x0C ask, for the clocks the display side owns, up
-// to the top values Linux plans with on this chip (dcn32_fpu.c dcn3_2_soc), rounded up a little.
+// to the top values Linux plans with on this chip (dcn32_fpu.c dcn3_2_soc), rounded up a little. DISPCLK: the limit Linux
+// has for every DCN 3.2 ("HW recommends limit of 1950 MHz", dcn32_clk_mgr.c dcn32_init_clocks).
 struct ClockMax { uint32_t clk, mhz; };
 constexpr ClockMax kDalClocks[] = {
-    {kClkUclk, kUclkMaxMHz}, {kClkFclk, 2500}, {8 /* DISPCLK */, 2200}, {9 /* DPPCLK */, 2200}, {11 /* DCFCLK */, 1600}, {12 /* DTBCLK */, 1600},
+    {kClkUclk, kUclkMaxMHz}, {kClkFclk, 2500}, {8 /* DISPCLK */, 1950}, {9 /* DPPCLK */, 2200}, {11 /* DCFCLK */, 1600}, {12 /* DTBCLK */, 1600},
 };
 inline Why dalClock(uint32_t id, uint64_t arg) {
     for (const ClockMax &c : kDalClocks)
