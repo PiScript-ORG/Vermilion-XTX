@@ -78,6 +78,13 @@ constexpr PipeRegs pipeRegs(unsigned n) {
     return { 0x5001 + 0x80 * n, 0x4fea + 0x80 * n, 0x4fef + 0x80 * n, 0x4ff6 + 0x80 * n, 0x500a + 0x80 * n,
              0x500c + 0x80 * n, 0x3ab3 + 0xdc * n, 0x3aca + 0xdc * n, 0x3acb + 0xdc * n };
 }
+// OTG n's timing registers in phxedid::OtgTiming's order (H_TOTAL, H_BLANK_START_END, H_SYNC_A, H_SYNC_A_CNTL, V_TOTAL,
+// V_BLANK_START_END, V_SYNC_A, V_SYNC_A_CNTL): the addresses PhxPipe0.h and PhxDpStream.h use.
+struct OtgRegs { uint32_t r[8]; };
+constexpr OtgRegs otgRegs(unsigned n) {
+    return {{ 0x4fea + 0x80 * n, 0x4feb + 0x80 * n, 0x4fec + 0x80 * n, 0x4fed + 0x80 * n, 0x4fef + 0x80 * n,
+              0x4ff6 + 0x80 * n, 0x4ff7 + 0x80 * n, 0x4ff8 + 0x80 * n }};
+}
 constexpr uint32_t kRegFbLocationBase = 0x3935;
 // S4a: the double buffer's HUBPREQ n registers (phxfb.cpp flip*: head 0's were its fixed kReg* constants) and the VRAM
 // window its back buffer B may take: head 0 16-48 MiB (below PhxBringup's PHX_VRAM_RING_MIN, as before), head 1 the
@@ -95,14 +102,38 @@ constexpr bool otgRunning(uint32_t ctl) { return (ctl & 1u) && (ctl & (1u << 16)
 constexpr uint64_t usToVblank(uint32_t v, uint32_t vbs, uint32_t vt, uint64_t frameUs) {
     return (!vt || v >= vt || vbs >= vt) ? 200 : (uint64_t)((vbs + vt - v) % vt) * frameUs / vt;
 }
-// The refresh from a frame count over ns, snapped to a standard rate within 2 %; 0 = out of range (phxfb.cpp
-// measureRefresh's arithmetic, now shared by both heads).
+// The refresh from whole frames over ns, snapped to a standard rate within 0.05 % (the measurement's own error, below);
+// 0 = out of range (phxfb.cpp measureRefresh's arithmetic, shared by both heads).
 inline uint32_t refreshMilliHz(uint32_t frames, uint64_t ns) {
     if (!ns || frames < 4) return 0;
     uint32_t mhz = (uint32_t)(((uint64_t)frames * 1000000000000ull) / ns);
     static const uint32_t kStd[] = { 48000, 50000, 60000, 75000, 90000, 100000, 120000, 144000, 165000, 240000 };
-    for (uint32_t k : kStd) if (mhz > k * 49 / 50 && mhz < k * 51 / 50) { mhz = k; break; }
+    for (uint32_t k : kStd) if (mhz > k - k / 2000 && mhz < k + k / 2000) { mhz = k; break; }
     return (mhz < 24000 || mhz > 360000) ? 0 : mhz;
+}
+// Whole frames of a running OTG and the time they took, from one step of its frame counter to a later one. A count over a
+// fixed 200 ms (before) was off by up to one frame plus the sleep's overshoot: +-8 % at 60 Hz, which the VBL tick then ran
+// at. Bounded: two waits of at most kEdgeWaitNs for a step, around one sleep. False when the counter does not step.
+// frame() = the 24-bit counter, now() = ns, delay(us) busy-waits, sleep(ms).
+constexpr uint64_t kEdgeWaitNs = 50000000ull;   // longer than a frame at 24 Hz, the lowest rate accepted
+template <class F, class N, class D, class S>
+inline bool measureFrames(F frame, N now, D delay, S sleep, uint32_t *frames, uint64_t *ns) {
+    const auto step = [&](uint32_t *c, uint64_t *t) {
+        const uint32_t was = frame() & 0xffffff;
+        const uint64_t from = now();
+        for (;;) {
+            *c = frame() & 0xffffff; *t = now();
+            if (*c != was) return true;
+            if (*t - from > kEdgeWaitNs) return false;
+            delay(20);
+        }
+    };
+    uint32_t c0, c1; uint64_t t0, t1;
+    if (!step(&c0, &t0)) return false;
+    sleep(200);
+    if (!step(&c1, &t1)) return false;
+    *frames = (c1 - c0) & 0xffffff; *ns = t1 - t0;
+    return true;
 }
 // The phase lock of a head's VBL tick: the free-running deadline is candUs from now (one period after the last), the
 // pipe's next vblank start is posUs from now. Take the pipe's when it is within a quarter frame of the candidate, so a

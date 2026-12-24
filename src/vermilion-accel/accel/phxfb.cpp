@@ -499,20 +499,19 @@ class PhxAMDFB : public IOFramebuffer {
     // The firmware lit the panel at its native refresh, which the VBL timer and the mode must report: they said 60 Hz while
     // the panel scanned at 120 (OTG frame counter: 392 frames in 3.28 s), and WindowServer composited at 60 fps (2026-10-20).
     // Read-only: OTG0's H/V totals (DCN 3.1.4: segment 2 base 0x34c0 + 0x1b2a / 0x1b2f) and its frame counter (+0x1b4c)
-    // over ~200 ms, snapped to a standard rate when within 2 %.
+    // over ~200 ms, from one frame step to another (phxhead::measureFrames).
     void measureRefresh() {
         const phxhead::PipeRegs P = phxhead::pipeRegs(fHead);   // M7 S3b: head n measures OTG n (head 0: OTG0 as before)
         IOMemoryMap *mm = fPCI ? fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5) : nullptr;
         if (!mm || mm->getLength() < 0x5100u * 4) { OSSafeReleaseNULL(mm); PFBLOG("refresh: no MMIO view, 60 Hz assumed"); return; }
         volatile uint32_t *r = (volatile uint32_t *)mm->getVirtualAddress();
         const uint32_t ctl = r[P.otgControl], ht = r[P.hTotal] + 1, vt = r[P.vTotal] + 1;
-        const uint32_t c0 = r[P.frame] & 0xffffff; const uint64_t t0 = mach_absolute_time();
-        IOSleep(200);
-        const uint32_t c1 = r[P.frame] & 0xffffff; const uint64_t t1 = mach_absolute_time();
+        uint32_t frames = 0; uint64_t ns = 0;
+        const bool ran = (ctl & 1) && phxhead::measureFrames([&] { return (uint32_t)r[P.frame]; },
+            [] { uint64_t t; absolutetime_to_nanoseconds(mach_absolute_time(), &t); return t; },
+            [](unsigned us) { IODelay(us); }, [](unsigned ms) { IOSleep(ms); }, &frames, &ns);
         mm->release();
-        uint64_t ns; absolutetime_to_nanoseconds(t1 - t0, &ns);
-        const uint32_t frames = (c1 - c0) & 0xffffff;
-        if (!(ctl & 1) || !ns || frames < 4 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG%u not running (ctl 0x%x, %u frames), 60 Hz assumed", fHead, ctl, frames); return; }
+        if (!ran || !ns || frames < 4 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG%u not running (ctl 0x%x, %u frames), 60 Hz assumed", fHead, ctl, frames); return; }
         const uint32_t mhz = phxhead::refreshMilliHz(frames, ns);
         if (!mhz) { PFBLOG("refresh: OTG%u %u frames in %llu us, out of range - 60 Hz assumed", fHead, frames, ns / 1000); return; }
         fRefreshMilliHz = mhz; fHTotal = ht; fVTotal = vt;
@@ -877,6 +876,28 @@ public:
     // its source names (phxhead::fallbackFor: DDC1 = kPhxEDID, AUX = the AOC capture). An older kext would read pipe 0's
     // monitor for head 1, so head 1 does not ask it (why kWhyNoProvider, the AOC fallback). Head 0 falls back by its
     // source too (phxhead::fallbackForHead; it kept kPhxEDID, the Acer's, even for the AOC on pipe 0).
+    // Both built-in EDIDs name upstream's monitors. Head 0 without upstream's mode list therefore serves one made from the
+    // timing OTG0 scans out (edidFromOtg, phx-edid-made) when it can; -phxedidstatic still means the built-in ones.
+    bool pipe0ModesArmed() {   // debug.phxpipe0's list: its 144 Hz modes are looked up in the AOC's EDID
+        IOService *b = copyBringup("phx-pipe0-mode-fn");
+        const bool armed = b && b->getProperty("phx-pipe0-modes") == kOSBooleanTrue;
+        OSSafeReleaseNULL(b);
+        return armed;
+    }
+    bool edidFromOtg() {       // reads OTG0 only; fEdid keeps the built-in EDID on false
+        IOMemoryMap *mm = fPCI ? fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5) : nullptr;
+        if (!mm || mm->getLength() < 0x5100u * 4) { OSSafeReleaseNULL(mm); return false; }
+        volatile uint32_t *r = (volatile uint32_t *)mm->getVirtualAddress();
+        const phxhead::OtgRegs R = phxhead::otgRegs(0);
+        const bool lit = r[phxhead::pipeRegs(0).otgControl] & 1;
+        const phxedid::OtgTiming t = { r[R.r[0]], r[R.r[1]], r[R.r[2]], r[R.r[3]], r[R.r[4]], r[R.r[5]], r[R.r[6]], r[R.r[7]] };
+        mm->release();
+        if (!lit) return false;
+        measureRefresh();      // ~200 ms; start() measures again after IOFramebuffer::start, as before
+        if (!phxedid::fromOtg(t, fRefreshMilliHz, fEdid)) return false;
+        fEdidLen = phxedid::kGenLen;
+        return true;
+    }
     void loadEdid() {
         const bool second = fHead != 0;
         uint8_t live[256] = {};
@@ -900,14 +921,16 @@ public:
         const bool aoc = phxhead::fallbackForHead(fHead, phxddc::validSource(src), src) == phxhead::kFallbackAoc;
         const uint8_t *fallback = aoc ? phxhead::kAocEdid : kPhxEDID;
         fEdidLen = (uint32_t)phxedid::choose(why, live, len, fallback, aoc ? sizeof phxhead::kAocEdid : sizeof kPhxEDID, fEdid, &why);
+        const bool gen = why != phxedid::kLive && why != phxedid::kWhyDisabled && !second && !pipe0ModesArmed() && edidFromOtg();
         if (second) { gHead1EdidSrc = phxddc::validSource(src) ? (int)src : -1; gHead1EdidWhy = why; }
         if (OSData *d = OSData::withBytes(fEdid, fEdidLen)) { setProperty("phx-edid", d); d->release(); }
         setProperty("phx-edid-live", why == phxedid::kLive ? kOSBooleanTrue : kOSBooleanFalse);
+        setProperty("phx-edid-made", gen ? kOSBooleanTrue : kOSBooleanFalse);
         setProperty("phx-edid-why", (unsigned long long)why, 32);
         setProperty("phx-edid-rc", (unsigned long long)(uint32_t)rc, 32);
         setProperty("phx-edid-src", src, 32);
         PFBLOG("EDID: %s (why %d, rc %d, src 0x%x, read %u bytes), serving %u bytes, mfg %02x%02x product %02x%02x%s",
-               why == phxedid::kLive ? "live" : "static kPhxEDID", why, (int)rc, src, len, fEdidLen, fEdid[8], fEdid[9],
+               why == phxedid::kLive ? "live" : gen ? "made from the lit timing" : "static kPhxEDID", why, (int)rc, src, len, fEdidLen, fEdid[8], fEdid[9],
                fEdid[11], fEdid[10], fEdidLen == sizeof kPhxEDID && !memcmp(fEdid, kPhxEDID, fEdidLen) ? ", = kPhxEDID" : "");
     }
     IOReturn getDDCBlock(IOIndex connectIndex, UInt32 blockNumber, IOSelect /*blockType*/,
