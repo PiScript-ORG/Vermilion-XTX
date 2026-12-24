@@ -28,10 +28,24 @@ SYSCTL_INT(_debug, OID_AUTO, phxscan, CTLFLAG_RW | CTLFLAG_LOCKED, &gScanOn, 0,
            "1 = scanout selectors 9..14 (GPU-written VRAM slots flipped on HUBP0) allowed, 0 = refused and any held plane restored");
 static volatile UInt32 gSysctlUp;
 // b82: the BIF indirect window (BAR5 dwords 0 MM_INDEX, 1 MM_DATA, 6 MM_INDEX_HI) is one shared index pair: every
-// access to those dwords (phx_pipe2.cpp mmIdxRead/Write, ReadRegs, WriteReg) holds this lock with interrupts off.
+// access to those dwords (phx_pipe2.cpp mmIdxRead/Write, ReadRegs) holds this lock with interrupts off; b128: so does
+// WriteReg for its index pair, the SMN window (it no longer writes the BIF one, PhxRegGuard.h).
 // Allocated with the sysctls (newUserClient); until then the indirect path refuses.
 static IOSimpleLock *gMmIdxLock;
 static inline bool phxMmIdxDword(uint64_t first, uint64_t count) { return first <= 6 && count; }
+// b128: the card guard (PhxRegGuard.h). gSmnIndex: the last SMN index it let through (under gMmIdxLock). gSmuFw: whether
+// the power controller's firmware may be loaded. The rest is telemetry: `sysctl debug.phxregguard` (refusals so far, and
+// the last one: why, register or command, value or first argument).
+static uint32_t gSmnIndex;
+static phxguard::SmuFirmware gSmuFw;
+static volatile SInt32 gGuardRefused;
+static volatile uint32_t gGuardWhy, gGuardWhat, gGuardValue;
+static IOReturn phxGuardRefuse(uint32_t why, uint32_t what, uint32_t value) {
+    gGuardWhy = why; gGuardWhat = what; gGuardValue = value;
+    OSIncrementAtomic(&gGuardRefused);
+    IOLog("PhxBringup: refused (0x%x, 0x%x): %s\n", what, value, phxguard::whyText(why));
+    return kIOReturnNotPermitted;
+}
 // GPU VM telemetry, read with `sysctl debug.phxvm` (this kext's IOLog output never shows in the unified log)
 static volatile SInt32 gVmMapFails, gVmUnmapTimeouts, gVmCtxCloses, gVmCtxRetired, gVmPoolFull, gVmCtxCap, gVmInvTimeouts, gVmInvRefused, gSubmitWaitBusy;
 static constexpr int kSubmitWaitMs = 2000;   // K-08: how long a submission waits for ring space and a VMID (lock dropped)

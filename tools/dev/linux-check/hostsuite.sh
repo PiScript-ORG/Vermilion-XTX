@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # hostsuite.sh [repo]: run a tests/mock suite that builds host C++ with `xcrun clang++` (and ASan/UBSan) on Linux.
-#   SUITE=recover_test.sh (default) | faultdef_test.sh
+#   SUITE=recover_test.sh (default) | faultdef_test.sh | regguard_test.sh | ...
 # xcrun becomes a pass-through in a scratch dir. clang++ needs the sanitizer runtimes (Ubuntu 24.04:
 # sudo apt-get install -y libclang-rt-18-dev). These suites write only into their own mktemp dir under PHX_MOCK_TMP.
 set -u

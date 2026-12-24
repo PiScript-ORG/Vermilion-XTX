@@ -120,6 +120,7 @@ IOReturn PhxBringup::newUserClient(task_t owningTask, void *securityID, UInt32 t
         sysctl_register_oid(&sysctl__debug_phxkey);
 #endif
         sysctl_register_oid(&sysctl__debug_phxcalls);
+        sysctl_register_oid(&sysctl__debug_phxregguard);   // b128
         sysctl_register_oid(&sysctl__debug_phxscan);
         if (!gMmIdxLock) gMmIdxLock = IOSimpleLockAlloc();   // b82: before the sysctls that use it
         sysctl_register_oid(&sysctl__debug_phxpipe2);

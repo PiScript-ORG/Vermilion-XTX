@@ -199,11 +199,15 @@ IOReturn PhxBringup::loadIpFw(uint32_t fwType, uint32_t fwBufOffset, uint32_t si
         return kIOReturnBadArgument;
     IOLockLock(smuLock);
     IOReturn r;
+    const uint32_t why = gSmuFw.load(fwType);   // b128: the power controller's firmware once per cold start, as Linux
     if (!ringMc) {
         r = kIOReturnNotReady;
+    } else if (why != phxguard::kOk) {
+        r = phxGuardRefuse(why, PHX_PSP_GFX_CMD_LOAD_IP_FW, fwType);
     } else {
         uint64_t mc = fwBufMc + fwBufOffset;
         uint32_t u[4] = {static_cast<uint32_t>(mc), static_cast<uint32_t>(mc >> 32), size, fwType};
+        gSmuFw.sent(fwType);
         r = pspRunCmd(PHX_PSP_GFX_CMD_LOAD_IP_FW, u, 4, out);
     }
     IOLockUnlock(smuLock);
@@ -241,13 +245,17 @@ IOReturn PhxBringup::pspCtl(uint32_t op, uint32_t arg, uint64_t out[4]) {
     return r;
 }
 
-// Selector 107: submit an arbitrary GPCOM command with six caller-supplied union dwords. For bring-up
-// experiments (SETUP_TMR / LOAD_TOC parameter sweeps) without rebuilding the kext.
+// Selector 107: submit a GPCOM command with six caller-supplied union dwords. b128: only LOAD_TOC and SETUP_TMR, the two
+// the bring-up script sends this way, and only with addresses inside the driver's own layout (PhxRegGuard.h).
 IOReturn PhxBringup::pspRaw(uint32_t cmdId, const uint32_t words[6], uint64_t out[4]) {
     if (!mmio || !fbAper)
         return kIOReturnNotReady;
     IOLockLock(smuLock);
-    IOReturn r = ringMc ? pspRunCmd(cmdId, words, 6, out) : kIOReturnNotReady;
+    IOReturn r = kIOReturnNotReady;
+    if (ringMc) {
+        const uint32_t why = phxguard::pspCommand(cmdId, words, {fwBufMc, fwBufSize, tmrMc, tmrOff, static_cast<uint32_t>(PHX_VRAM_TMR_CAP)});
+        r = why == phxguard::kOk ? pspRunCmd(cmdId, words, 6, out) : phxGuardRefuse(why, cmdId, words[0]);
+    }
     IOLockUnlock(smuLock);
     return r;
 }

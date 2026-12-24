@@ -42,7 +42,11 @@ static uint32_t rd(uint32_t reg)
 static uint32_t wr(uint32_t reg, uint32_t val)
 {
    uint64_t in[2] = {reg, val}, out[1] = {0}; uint32_t n = 1;
-   IOConnectCallScalarMethod(conn, SEL_DBG_WRITE_REG, in, 2, out, &n);
+   kern_return_t kr = IOConnectCallScalarMethod(conn, SEL_DBG_WRITE_REG, in, 2, out, &n);
+   if (kr == kIOReturnNotPermitted) {   // the kext's card guard (PhxRegGuard.h): the steps after it would build on a write that never happened
+      fprintf(stderr, "register 0x%x = 0x%x refused by the kext's card guard (sysctl debug.phxregguard): stopping here\n", reg, val);
+      exit(4);
+   }
    return (uint32_t)out[0];
 }
 static void hdp_flush(void);

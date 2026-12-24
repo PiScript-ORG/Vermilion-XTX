@@ -5,7 +5,8 @@
 // smu_v13_0_0_ppsmc.h; Linux sent PowerUpVcn arg 0 then 0x10000 on this card (a Linux register trace) (WP6 M1)
 static constexpr uint64_t kPpsmcPowerUpVcn = 0x2Au, kPpsmcPowerDownVcn = 0x2Bu;
 // b71: memory/fabric clock DPM limits (smu_v13_0_0_ppsmc.h SetSoftMinByFreq 0x19 .. GetDpmFreqByIndex 0x1F; argument =
-// PPCLK << 16 | MHz or level index), limited to PPCLK_UCLK 2 and PPCLK_FCLK 3 (UCLK switches underflow the display)
+// PPCLK << 16 | MHz or level index), limited to PPCLK_UCLK 2 and PPCLK_FCLK 3 (UCLK switches underflow the display);
+// b128: limits are set for UCLK only and up to 1300 MHz (PhxRegGuard.h smuClock)
 
 IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
     if (!owner->debugEnabled())
@@ -14,8 +15,12 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
         return kIOReturnNotPrivileged;
     if (!shape(a, 2, 2, 0, 0) || a->scalarInput[1] > 0xFFFFFFFFull)
         return kIOReturnBadArgument;
+    // b128: whatever the tools do not send ends in refuse(), with a line for `sysctl debug.phxregguard`
+    const auto refuse = [a] {
+        return phxGuardRefuse(phxguard::kSmuMessage, static_cast<uint32_t>(a->scalarInput[0]), static_cast<uint32_t>(a->scalarInput[1]));
+    };
     if (a->scalarInput[0] & 0x10000u) {   // b75: DAL mailbox, DALSMC id in the low byte
-        const uint32_t id = static_cast<uint32_t>(a->scalarInput[0] & 0xFFFFu), clk = static_cast<uint32_t>(a->scalarInput[1] >> 16);
+        const uint32_t id = static_cast<uint32_t>(a->scalarInput[0] & 0xFFFFu);
         switch (id) {
         case 0x02: case 0x03: case 0x04:   // versions
         case 0x0D: case 0x0E: case 0x10: case 0x11: case 0x15:   // deep sleep, displays, audio, FCLK switch, status
@@ -25,25 +30,25 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
         case 0x05: {   // SetDalDramAddrHigh: only the fixed DAL watermarks slot
             const uint64_t slot = owner->vramMcBase() + PHX_VRAM_DALWM_OFF;
             if (!owner->vramMcBase() || a->scalarInput[1] != (slot >> 32))
-                return kIOReturnNotPermitted;
+                return refuse();
             break;
         }
         case 0x06: {   // SetDalDramAddrLow
             const uint64_t slot = owner->vramMcBase() + PHX_VRAM_DALWM_OFF;
             if (!owner->vramMcBase() || a->scalarInput[1] != (slot & 0xFFFFFFFFull))
-                return kIOReturnNotPermitted;
+                return refuse();
             break;
         }
         case 0x08:     // TransferTableDram2Smu: TABLE_WATERMARKS (2) only
             if (a->scalarInput[1] != 2)
-                return kIOReturnNotPermitted;
+                return refuse();
             break;
         case 0x09: case 0x0A: case 0x0B: case 0x0C:   // Set/HardMin/Max, GetDpmFreqByIndex, GetDcModeMax
-            if (clk != 2 && clk != 3 && clk != 8 && clk != 9 && clk != 11 && clk != 12)
-                return kIOReturnNotPermitted;
+            if (phxguard::dalClock(id, a->scalarInput[1]) != phxguard::kOk)   // b128: with a MHz ceiling
+                return refuse();
             break;
         default:
-            return kIOReturnNotPermitted;
+            return refuse();
         }
         uint32_t resp = 0, after = 0;
         IOReturn r = owner->dalMessage(id, static_cast<uint32_t>(a->scalarInput[1]), &resp, &after);
@@ -57,28 +62,27 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
     case PHX_PPSMC_GetDriverIfVersion:
     case PHX_PPSMC_GetRunningSmuFeaturesLow:
     case PHX_PPSMC_GetRunningSmuFeaturesHigh:
-    case PHX_PPSMC_AllowGfxOff:
-    case PHX_PPSMC_DisallowGfxOff:
     case PHX_PPSMC_EnableAllSmuFeatures:
-    case PHX_PPSMC_TransferTableSmu2Dram:
     case PHX_PPSMC_RunDcBtc:
         break;
-    case 0x19u: case 0x1Au: case 0x1Bu: case 0x1Cu: case 0x1Du: case 0x1Eu: case 0x1Fu: {   // b71 clock limits
-        const uint64_t clk = a->scalarInput[1] >> 16;
-        if (clk != 2 && clk != 3)
-            return kIOReturnNotPermitted;
+    case PHX_PPSMC_TransferTableSmu2Dram:   // b128: the arguments, as the clock limits below: PhxRegGuard.h
+        if (phxguard::smuTable(a->scalarInput[1]) != phxguard::kOk)
+            return refuse();
         break;
-    }
+    case 0x19u: case 0x1Au: case 0x1Bu: case 0x1Cu: case 0x1Du: case 0x1Eu: case 0x1Fu:   // b71 clock limits
+        if (phxguard::smuClock(a->scalarInput[0], a->scalarInput[1]) != phxguard::kOk)
+            return refuse();
+        break;
     case kPpsmcPowerUpVcn:     // smu_v13_0_set_vcn_enable: argument = instance << 16 (WP6 M1)
     case kPpsmcPowerDownVcn:
         if (a->scalarInput[1] != 0 && a->scalarInput[1] != 0x10000u)
-            return kIOReturnNotPermitted;
+            return refuse();
         break;
     case PHX_PPSMC_SetDriverDramAddrHigh:
     case PHX_PPSMC_SetToolsDramAddrHigh: {
         uint64_t lo = owner->vramMcBase() + PHX_VRAM_SMU_OFF;
         if (a->scalarInput[1] != (lo >> 32))
-            return kIOReturnNotPermitted;
+            return refuse();
         break;
     }
     case PHX_PPSMC_SetDriverDramAddrLow:
@@ -86,11 +90,11 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
         uint64_t lo = owner->vramMcBase() + PHX_VRAM_SMU_OFF, hi = lo + PHX_VRAM_SMU_SIZE;
         uint64_t want = (lo & 0xFFFFFFFF00000000ull) | a->scalarInput[1];
         if (!owner->vramMcBase() || want < lo || want >= hi)
-            return kIOReturnNotPermitted;
+            return refuse();
         break;
     }
     default:
-        return kIOReturnNotPermitted;
+        return refuse();
     }
     uint32_t resp = 0, after = 0;
     IOReturn r = owner->smuMessage(static_cast<uint32_t>(a->scalarInput[0]), static_cast<uint32_t>(a->scalarInput[1]),

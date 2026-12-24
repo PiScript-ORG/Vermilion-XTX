@@ -431,6 +431,19 @@ static int phxcalls_sysctl SYSCTL_HANDLER_ARGS {
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxcalls, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxcalls_sysctl, "A",
             "user-client calls: count, client-lock wait and hold time per selector");
+// b128: what the card guard refused (PhxRegGuard.h); reading it is the way to see why a wreg / raw / loadfw failed
+static int phxregguard_sysctl SYSCTL_HANDLER_ARGS {
+    (void)oidp; (void)arg1; (void)arg2;
+    char buf[200];
+    const SInt32 n = gGuardRefused;
+    if (n)
+        snprintf(buf, sizeof(buf), "refused %d, last (0x%x, 0x%x): %s", n, gGuardWhat, gGuardValue, phxguard::whyText(gGuardWhy));
+    else
+        snprintf(buf, sizeof(buf), "refused 0");
+    return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_debug, OID_AUTO, phxregguard, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxregguard_sysctl, "A",
+            "raw register writes, PSP commands and firmware loads the card guard refused, and the last one");
 static int phxvm_sysctl SYSCTL_HANDLER_ARGS {
     (void)oidp; (void)arg1; (void)arg2;
     char *buf = static_cast<char *>(IOMalloc(4096));

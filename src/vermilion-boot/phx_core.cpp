@@ -127,6 +127,7 @@ void PhxBringup::stop(IOService *provider) {
         sysctl_unregister_oid(&sysctl__debug_phxpt_keep);
         sysctl_unregister_oid(&sysctl__debug_phxpt_stat);
         sysctl_unregister_oid(&sysctl__debug_phxcalls);
+        sysctl_unregister_oid(&sysctl__debug_phxregguard);   // b128
         sysctl_unregister_oid(&sysctl__debug_phxpipe2); sysctl_unregister_oid(&sysctl__debug_phxpipe2_stat);   // b82
         sysctl_unregister_oid(&sysctl__debug_phxpipe2_plan); sysctl_unregister_oid(&sysctl__debug_phxdmub_ring);
         sysctl_unregister_oid(&sysctl__debug_phxdmub_dead);
@@ -285,18 +286,42 @@ IOReturn PhxBringup::vramRead(uint32_t byteOff, uint32_t count, uint32_t *out) {
     return kIOReturnSuccess;
 }
 
-// Write one MMIO dword (bring-up experimentation; root + phxdebug only). Returns the readback.
+// Write one MMIO dword (bring-up experimentation; root + phxdebug only). Returns the readback. b128: only what
+// PhxRegGuard.h lets through; a refused write touches nothing.
 IOReturn PhxBringup::writeReg(uint32_t reg, uint32_t value, uint32_t *readback) {
     if (!mmio)
         return kIOReturnNotReady;
     if ((static_cast<uint64_t>(reg) + 1) * 4 > mmio->getLength())
         return kIOReturnBadArgument;
-    IOSimpleLock *l = phxMmIdxDword(reg, 1) ? gMmIdxLock : nullptr;   // b82: see gMmIdxLock
-    const IOInterruptState s = l ? IOSimpleLockLockDisableInterrupt(l) : 0;
-    wreg(reg, value);
-    __asm__ __volatile__("mfence" ::: "memory");
-    *readback = rreg(reg);
-    if (l) IOSimpleLockUnlockEnableInterrupt(l, s);
+    phxguard::State g{};
+    g.stageBuf1M = static_cast<uint32_t>(fwBufMc >> 20);
+    if (phxguard::mayBeHdpFlush(reg))
+        g.hdpRemap = rreg(PHX_NBIO_REMAP_HDP_MEM_FLUSH_CNTL);
+    if (phxguard::isBootMailbox(reg)) {
+        g.sosAlive = rreg(PHX_PSP_C2PMSG_81);
+        g.bootMailbox = rreg(phxguard::kC2pmsg35);
+    }
+    const bool window = phxguard::isSmnWindow(reg);
+    if (window && !gMmIdxLock)
+        return kIOReturnNotReady;
+    const IOInterruptState s = window ? IOSimpleLockLockDisableInterrupt(gMmIdxLock) : 0;
+    if (window)
+        g.smnIndex = gSmnIndex;
+    const uint32_t why = phxguard::regWrite(reg, value, g);
+    if (reg == phxguard::kSmnIndexReg)
+        gSmnIndex = why == phxguard::kOk ? value : 0;   // after a refused index the data is refused too
+    if (why == phxguard::kOk) {
+        if (reg == phxguard::kSmnDataReg)
+            wreg(phxguard::kSmnIndexReg, gSmnIndex);   // the data goes where the checked index points, whatever moved it since
+        wreg(reg, value);
+        __asm__ __volatile__("mfence" ::: "memory");
+        *readback = rreg(reg);
+    }
+    if (window)
+        IOSimpleLockUnlockEnableInterrupt(gMmIdxLock, s);
+    if (why != phxguard::kOk)
+        return phxGuardRefuse(why, reg, value);
+    gSmuFw.bootCommandSent(reg, value);
     return kIOReturnSuccess;
 }
 

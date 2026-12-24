@@ -66,11 +66,13 @@ enum {
     PHXN_SEL_DBG_PSP_CTL = 106,    /* in: [0] op (1 SETUP_TMR, 2 AUTOLOAD_RLC) [1] arg (TMR size for op 1)
                                       out: [0] resp.status [1] fence us [2] resp dword@+8 [3] resp dword@+12 */
     PHXN_SEL_DBG_PSP_RAW = 107,    /* in: [0] cmd_id [1..6] six command-union dwords (at +28); submits it verbatim.
+                                      b128: LOAD_TOC and SETUP_TMR with the driver's own addresses only (PhxRegGuard.h).
                                       out: [0] resp.status [1] fence us [2] resp dword@+8 [3] resp dword@+12
                                       For experimenting with SETUP_TMR / LOAD_TOC params. Addresses are built in
                                       userspace from phx-fb-mc-base and phx-fb-phys. */
     PHXN_SEL_DBG_WRITE_REG = 108,  /* in: [0] absolute dword register [1] value; writes MMIO. out[0] = readback.
-                                      Ring/engine bring-up experimentation (root + phxdebug). */
+                                      Ring/engine bring-up experimentation (root + phxdebug). b128: only the registers
+                                      PhxRegGuard.h lists; anything else is kIOReturnNotPermitted and not written. */
     PHXN_SEL_DBG_VRAM_WRITE = 109, /* in: [0] VRAM byte offset (dword-aligned) [1] dword value; writes via BAR0. */
     PHXN_SEL_DBG_ADOPTQ = 112,     /* in: [0] ring VRAM off [1] ring dwords [2] wb VRAM off (wptr shadow at +16) [3] doorbell byte off [4] wptr [5] fence VRAM off | queue (0 compute, 1 gfx) */
     PHXN_SEL_DBG_CLAIM = 113,      /* in: [0] 1 = mark the GPU driven (nmxgpu-claimed) and re-run matching so PhxAccel starts. */
@@ -150,8 +152,6 @@ enum {
 #define PHX_PPSMC_GetDriverIfVersion   0x03u
 #define PHX_PPSMC_GetRunningSmuFeaturesLow  0x0Cu
 #define PHX_PPSMC_GetRunningSmuFeaturesHigh 0x0Du
-#define PHX_PPSMC_AllowGfxOff          0x28u
-#define PHX_PPSMC_DisallowGfxOff       0x29u
 /* SMU 13.0.0 init, in the order Linux sent it on this card (+745 ms in the trace). On a dGPU the SMU — not an IMU
  * message — powers GFX up during EnableAllSmuFeatures; RLC autoload only completes after it. The DRAM address
  * messages make the SMU DMA its tables, so the kext only accepts addresses inside PHX_VRAM_SMU_* below. */
