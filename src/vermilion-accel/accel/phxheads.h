@@ -26,6 +26,20 @@ inline const char *unusable(const struct phx_displays &t, uint32_t w, uint32_t h
     return nullptr;
 }
 
+// The table has got longer (a monitor was plugged in after the start): takes over the new entries. The ones there are never
+// change, heads already use them. The entries come before the count: whoever reads n finds them complete.
+// barLen as for unusable(). Returns whether there are new ones.
+inline bool grow(struct phx_displays &t, const struct phx_displays &now, uint64_t barLen) {
+    if (now.n <= t.n || phx_displays_wrong(&now, barLen)) return false;
+    for (uint32_t i = 0; i < t.n; i++) {
+        const struct phx_display &x = t.d[i], &y = now.d[i];
+        if (x.pipe != y.pipe || x.width != y.width || x.height != y.height || x.pitch != y.pitch || x.a != y.a || x.b != y.b) return false;
+    }
+    for (uint32_t i = t.n; i < now.n; i++) t.d[i] = now.d[i];
+    __atomic_store_n(&t.n, now.n, __ATOMIC_RELEASE);
+    return true;
+}
+
 // A head's one mode (id 1) and its timing
 inline phxhead::HeadMode modeOf(const struct phx_display &d) {
     return {1, d.width, d.height, phx_display_mhz(&d), (d.khz + 5) / 10, d.htotal, d.vtotal};

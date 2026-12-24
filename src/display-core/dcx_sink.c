@@ -25,6 +25,8 @@ struct sink {
 	uint8_t *dpcd;			/* 1 MiB */
 	uint8_t edid[256], scdc[256];
 	unsigned edid_len, i2c_off, scdc_off;
+	bool gone, deaf, mute;		/* deaf: never locks to the signal; mute: does not answer on AUX / DDC */
+	bool tmds;			/* HDMI, DVI: the output was switched on since it was plugged in */
 };
 static struct sink sinks[DCX_MAX_DISP];
 static unsigned nsinks;
@@ -32,7 +34,7 @@ static unsigned nsinks;
 static struct sink *on_line(unsigned line)
 {
 	for (unsigned i = 0; i < nsinks; i++)
-		if (sinks[i].c->ddc == line)
+		if (sinks[i].c->ddc == line && !sinks[i].gone && !sinks[i].mute)
 			return &sinks[i];
 	return NULL;
 }
@@ -40,7 +42,7 @@ struct dcx_display *dcx_sink_on_ddc(unsigned line) { struct sink *s = on_line(li
 struct dcx_display *dcx_sink_on_hpd(unsigned hpd)
 {
 	for (unsigned i = 0; i < nsinks; i++)
-		if (sinks[i].c->hpd == hpd)
+		if (sinks[i].c->hpd == hpd && !sinks[i].gone)
 			return sinks[i].d;
 	return NULL;
 }
@@ -148,12 +150,63 @@ void dcx_sink_attach(struct dcx_display *ds, unsigned n)
 	}
 }
 
+/* ---- what happens to a monitor while the program watches ---- */
+static void no_link(struct sink *s)
+{
+	if (s->dpcd) {
+		s->dpcd[DP_LANE0_1_STATUS] = s->dpcd[DP_LANE2_3_STATUS] = 0;
+		s->dpcd[DP_LANE_ALIGN_STATUS_UPDATED] = 0x80;
+	}
+}
+bool dcx_sink_event(int phy, enum dcx_event e)
+{
+	static struct dcx_display small = {.t = {.pclk_khz = 74250, .ha = 1280, .hss = 1390, .hse = 1430, .ht = 1650, .va = 720, .vss = 725, .vse = 730, .vt = 750, .hpos = true, .vpos = true}};
+
+	for (unsigned i = 0; i < nsinks; i++) {
+		struct sink *s = &sinks[i];
+		if (s->d->phy != phy)
+			continue;
+		switch (e) {
+		case DCX_GONE: s->gone = true; break;
+		case DCX_BACK: s->gone = false; break;
+		case DCX_LOSS: break;
+		case DCX_TWIN: s->edid[10] ^= 0x55; sum(s->edid); s->gone = false; break;	/* another product number */
+		case DCX_SMALL: small.sig = s->d->sig; s->edid_len = dcx_edid_build(&small, s->edid); s->gone = false; break;
+		case DCX_DEAF: s->deaf = true; break;
+		case DCX_MUTE: s->mute = !s->mute; return true;
+		}
+		no_link(s);
+		s->tmds = false;
+		if (s->dpcd) s->dpcd[DP_SET_POWER] = 1;
+		memset(s->scdc, 0, sizeof(s->scdc)); s->scdc[1] = 1;
+		return true;
+	}
+	return false;
+}
+void dcx_sink_tmds(int phy, bool on)
+{
+	for (unsigned i = 0; i < nsinks; i++)
+		if (sinks[i].d->phy == phy)
+			sinks[i].tmds = on;
+}
+int dcx_sink_happy(unsigned i, char *name)
+{
+	*name = 0;
+	if (i >= nsinks)
+		return -1;
+	const struct sink *s = &sinks[i];
+	*name = (char)('A' + s->d->phy);
+	if (s->gone)
+		return -1;
+	return s->d->sig == DCX_DP ? (s->dpcd[DP_LANE_ALIGN_STATUS_UPDATED] & 1) && s->dpcd[DP_LANE0_1_STATUS] && !(s->dpcd[DP_TRAINING_PATTERN_SET] & 0xf) : s->tmds;
+}
+
 /* ---- DPCD ------------------------------------------------------------------------------------------------------------------ */
 static void training(struct sink *s)
 {
 	uint8_t *p = s->dpcd;
 	const unsigned lanes = p[DP_LANE_COUNT_SET] & 0x1f, pat = p[DP_TRAINING_PATTERN_SET] & 0xf;
-	bool ok = true;
+	bool ok = !s->deaf;
 
 	for (unsigned i = 0; i < lanes && i < 4; i++)
 		if ((p[DP_TRAINING_LANE0_SET + i] & 3) < s->d->train_vs || (p[DP_TRAINING_LANE0_SET + i] >> 3 & 3) < s->d->train_pe)

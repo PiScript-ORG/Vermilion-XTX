@@ -139,10 +139,28 @@ int main() {
         reg[0x5001 + o] = 0x10001; reg[0x4FEA + o] = d.htotal - 1; reg[0x4FEF + o] = d.vtotal - 1; reg[0x3AAA + h] = d.height << 16 | d.width; reg[0x3AC7 + h] = d.pitch / 4 - 1;
         reg[0x3ACA + h] = static_cast<uint32_t>(d.a); reg[0x3ACB + h] = 0x80; }
     ok("a true one", lit(sizeof(t)) && out[0] == 1 && s.lit.n == 2 && !s.notLit); ok("of the right size", !lit(sizeof(t) - 4) && !lit(4096));
-    ok("no more darkness then", run(&me, kDark, phx_display_room[0].lo, 4096) == kRefused);
+    { const struct phx_display &d = t.d[1]; const uint64_t n = phx_display_bytes(&d), end = d.b + phx_display_round(n);
+      ok("no darkness where macOS draws", run(&me, kDark, d.a, 4096) == kRefused && run(&me, kDark, d.b, 4096) == kRefused && run(&me, kDark, d.a + n - 4, 4) == kRefused && run(&me, kDark, d.b + n - 4, 8) == kRefused &&
+         run(&me, kDark, d.a - 4, 8) != kDone);
+      ok("but next to it", run(&me, kDark, end, 4096) == kDone); }
     ok("the same again", lit(sizeof(t)) && out[0] == 2);
     t.d[1].a += 65536; reg[0x3ACA + 0xDC] += 65536; ok("a moved picture", !lit(sizeof(t)) && s.notLit && strstr(s.notLit, "move") && s.lit.d[1].a != t.d[1].a);
     t.d[1].a -= 65536; reg[0x3ACA + 0xDC] -= 65536; t.n = 1; ok("a monitor less", !lit(sizeof(t)));
+    t.n = 2; t.d[1].pipe = 2; ok("another pipe", !lit(sizeof(t)) && strstr(s.notLit, "move")); t.d[1].pipe = 1;
+    reg[0x3ACA] = 0x01000000; ok("macOS has flipped", lit(sizeof(t)));
+    { const unsigned n = stores; ok("and Display Core does not flip back", run(&me, kWrite, 0x3ACA, 0) == kDone && run(&me, kWrite, 0x3ACB, 0x81) == kDone && run(&me, kWrite, 0x3BA6, 0) == kDone && run(&me, kWrite, 0x3BA7, 0x81) == kDone && reg[0x3ACA] == 0x01000000 && reg[0x3ACB] == 0x80 && reg[0x3BA7] == 0x80 && reg[0x3BA6] == static_cast<uint32_t>(t.d[1].a) && stores == n); }
+    ok("the address of a pipe macOS does not have", run(&me, kWrite, 0x3C82, 0x1234) == kDone && reg[0x3C82] == 0x1234 && run(&me, kWrite, 0x3AC7, t.d[0].pitch / 4 - 1) == kDone);
+    t.n = 3; t.d[2] = t.d[1]; t.d[2].pipe = 2; t.d[2].a = phx_display_find(&t, 2, phx_display_bytes(&t.d[1]), 256ull << 20); t.d[2].b = 0;
+    ok("a new monitor that is dark", !lit(sizeof(t)) && s.lit.n == 2);
+    { const struct phx_display &d = t.d[2]; reg[0x5101] = 0x10001; reg[0x50EA] = d.htotal - 1; reg[0x50EF] = d.vtotal - 1; reg[0x3AAA + 0x1B8] = d.height << 16 | d.width; reg[0x3AC7 + 0x1B8] = d.pitch / 4 - 1;
+      reg[0x3ACA + 0x1B8] = static_cast<uint32_t>(d.a) + 65536; reg[0x3ACB + 0x1B8] = 0x80; ok("with a picture of something else", !lit(sizeof(t)) && s.lit.n == 2); reg[0x3ACA + 0x1B8] -= 65536; }
+    ok("a new monitor", lit(sizeof(t)) && s.lit.n == 3); ok("its picture is macOS' now", run(&me, kDark, t.d[2].a, 4) == kRefused);
+    // switched off: metadata packets, only 0
+    fresh(); run(&me, kOpen);
+    unsigned zero = 0; for (uint32_t r = 0x5000; r < 0x6000; r++) zero += zeroOnly(r) && !listed(r);
+    ok("eleven registers only take 0", zero == 11);
+    for (uint32_t r : {0x5549u, 0x5553u, 0x561Bu, 0x5849u, 0x5853u, 0x5949u, 0x5953u, 0x5A1Bu, 0x5649u, 0x5653u, 0x571Bu}) ok("a metadata register", goes(r, 0) && refused(r, 1, kRegister));
+    ok("not of an output that is not there", refused(0x5749, 0, kRegister) && refused(0x5753, 0, kRegister) && refused(0x581B, 0, kRegister) && refused(0x591B, 0, kRegister) && refused(0x5B1B, 0, kRegister) && refused(0x5A49, 0, kRegister) && refused(0x551B, 0, kRegister));
     ok("an unknown operation", run(&me, 0) == kBad && run(&me, 99) == kBad);
     printf("RESULT: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;

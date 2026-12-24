@@ -4,15 +4,21 @@
  * starts it, and tells the boot kext what is lit (src/vermilion-boot/PhxDisplays.h). Runs once, as root, after the card's
  * start-up (navi31_up.sh) and before macOS' accelerator takes the card.
  *
- *   phxdisplay --firmware dcn_3_2_0_dmcub.bin [--vbios FILE] [--only-boot-monitor] [--log FILE] [-v]
+ *   phxdisplay --firmware dcn_3_2_0_dmcub.bin [--vbios FILE] [--only-boot-monitor] [--stay] [--log FILE] [-v]
  *
  * Without --vbios the card's video BIOS comes from the ACPI table VFCT (vbios.h).
  *
  * The monitor with the boot picture keeps exactly the timing the firmware gave it, and its picture stays where it is. Every other
  * one gets the mode it prefers, as far as output, cable and all monitors together allow it; one that cannot be lit is left dark.
+ * --stay: goes on running after "monitors lit" and looks at the connectors twice a second. A monitor that went and comes back (cable,
+ * power switch, a lost DisplayPort link) gets its signal again, the way amdgpu repairs a lost link; its pipe runs on all the
+ * time, so macOS does not notice. A monitor that is new gets lit too and is added to the table. SIGTERM ends it, the monitors stay lit.
  * Exit 0: lit, and the kext agrees. 3: nothing was changed. 1: the card was changed, and the monitors are not as they should be.
  */
+#include <signal.h>
 #include "dcx_core.h"
+#include "dm_helpers.h"
+#include "link.h"
 #include "card.h"
 #include "monitor.h"
 #include "vbios.h"
@@ -152,21 +158,65 @@ static bool lower(struct want *w)
 	return choose(w);
 }
 
+static struct phx_display entry(const struct want *w, unsigned pipe)
+{
+	const struct dcx_timing *m = &w->d.t;
+	const struct dc_edid *e = &w->sink->dc_edid;
+	struct phx_display d = {.pipe = pipe, .width = m->ha, .height = m->va, .pitch = w->d.s.pitch_bytes, .khz = m->pclk_khz, .hfp = m->hss - m->ha,
+					  .hsync = m->hse - m->hss, .htotal = m->ht, .vfp = m->vss - m->va, .vsync = m->vse - m->vss, .vtotal = m->vt,
+					  .flags = (m->hpos ? PHX_DISPLAY_HPOS : 0) | (m->vpos ? PHX_DISPLAY_VPOS : 0), .edid_len = min_t(uint32_t, e->length, PHX_DISPLAY_EDID_MAX)};
+
+	memcpy(d.edid, e->raw_edid, d.edid_len);
+	return d;
+}
 static void make_table(struct phx_displays *t, const struct want *w, unsigned n)
 {
 	memset(t, 0, sizeof(*t));
 	t->version = PHX_DISPLAYS_VERSION;
 	t->n = n;
-	for (unsigned i = 0; i < n; i++) {
-		const struct dcx_timing *m = &w[i].d.t;
-		struct phx_display *d = &t->d[i];
-		const struct dc_edid *e = &w[i].sink->dc_edid;
+	for (unsigned i = 0; i < n; i++)
+		t->d[i] = entry(&w[i], i);
+}
+/* the monitor on connector i: what it is and what it can show */
+static bool look(struct want *x, unsigned i, bool boot)
+{
+	struct dc_link *link = dcx_conns[i].link;
+	const int phy = (int)link->link_enc->transmitter;
 
-		*d = (struct phx_display){.pipe = i, .width = m->ha, .height = m->va, .pitch = w[i].d.s.pitch_bytes, .khz = m->pclk_khz, .hfp = m->hss - m->ha,
-					  .hsync = m->hse - m->hss, .htotal = m->ht, .vfp = m->vss - m->va, .vsync = m->vse - m->vss, .vtotal = m->vt,
-					  .flags = (m->hpos ? PHX_DISPLAY_HPOS : 0) | (m->vpos ? PHX_DISPLAY_VPOS : 0), .edid_len = min_t(uint32_t, e->length, PHX_DISPLAY_EDID_MAX)};
-		memcpy(d->edid, e->raw_edid, d->edid_len);
+	*x = (struct want){.sink = link->local_sink, .conn = i, .boot = boot};
+	snprintf(x->d.name, sizeof(x->d.name), "output %c", 'A' + phy);
+	x->d.phy = phy;
+	x->d.bpc = 8;
+	x->d.sig = x->sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT ? DCX_DP : x->sink->sink_signal == SIGNAL_TYPE_HDMI_TYPE_A ? DCX_HDMI : DCX_DVI;
+	return mon_parse(x->sink->dc_edid.raw_edid, x->sink->dc_edid.length, &x->m);
+}
+/* its best mode, when it is not the boot monitor */
+static bool first_mode(struct want *x, bool edid)
+{
+	if (!edid) { printf("%s: a monitor that does not say what it can show: left dark\n", x->d.name); return false; }
+	x->l.max_khz = x->d.sig == DCX_DVI ? 165000 : x->d.sig == DCX_HDMI ? (x->m.scdc ? 600000 : 340000) : 0;
+	if (!choose(x)) { printf("%s: no mode that fits: left dark\n", x->d.name); return false; }
+	return true;
+}
+static const char *sig_name(const struct want *w) { return w->d.sig == DCX_DP ? "DisplayPort" : w->d.sig == DCX_HDMI ? "HDMI" : "DVI"; }
+static void say_lit(const struct want *w, const struct phx_display *d, bool boot)
+{
+	const uint32_t mhz = phx_display_mhz(d);
+
+	printf("lit: %s, %s, pipe %u: %ux%u at %u.%02u Hz%s\n", w->d.name, sig_name(w), d->pipe, d->width, d->height, mhz / 1000, mhz % 1000 / 10,
+	       boot ? ", boot picture" : d->b ? ", double buffer" : ", single buffer");
+}
+/* the one pipe that shows stream i, -1 = none or more */
+static int pipe_of(const struct dc *dc, unsigned i)
+{
+	int pipe = -1;
+
+	for (int p = 0; p < dc->res_pool->pipe_count; p++) {
+		const struct pipe_ctx *x = &dc->current_state->res_ctx.pipe_ctx[p];
+		if (x->stream == dcx_streams[i] && x->plane_state)
+			pipe = pipe < 0 && x->stream_res.tg && x->stream_res.tg->inst == p ? p : 99;
 	}
+	return pipe > 3 ? -1 : pipe;
 }
 
 static void one_pipe_each(struct dc *dc)
@@ -177,6 +227,186 @@ static void one_pipe_each(struct dc *dc)
 	dc->debug.force_disable_subvp = true;
 }
 
+/* ---- --stay ---------------------------------------------------------------------------------------------------------------------- */
+static volatile sig_atomic_t leave;
+static void on_signal(int s) { (void)s; leave = 1; }
+
+#define TICK 500000000ull
+#define SECOND 1000000000ull
+struct spot {			/* one connector */
+	int lit;		/* its place in the table, -1 = none */
+	bool here, back;	/* a monitor is plugged in; it came back since its signal was last made */
+	bool done;		/* nothing more to do for the one that is there */
+	unsigned tries, bad;
+	uint64_t next;		/* not before */
+};
+static bool plugged(const struct dc_link *l)
+{
+	return card->read(RI(HPD, DC_HPD_INT_STATUS, l->link_enc->hpd_source)) & HPD0_DC_HPD_INT_STATUS__DC_HPD_SENSE_DELAYED_MASK;
+}
+/* a DisplayPort monitor that says it does not get the signal */
+static bool lost(struct dc *dc, struct dc_link *l)
+{
+	union hpd_irq_data irq = {0};
+
+	return dc->link_srv->dp_read_hpd_rx_irq_data(l, &irq) == DC_OK && dc->link_srv->dp_parse_link_loss_status(l, &irq);
+}
+/* 1: the monitor there now can show what its pipe sends; 0: it cannot; -1: it does not answer yet */
+static int fits(struct dc *dc, struct dc_link *l, const struct want *w)
+{
+	const struct dc_edid *old = &w->sink->dc_edid;
+	const struct dcx_timing *t = &w->d.t;
+	struct dc_sink *probe = kzalloc(sizeof(*probe), GFP_KERNEL);
+	static struct monitor m;
+	int r;
+
+	if (!probe)
+		return -1;
+	probe->ctx = dc->ctx;
+	probe->link = l;
+	probe->sink_signal = w->sink->sink_signal;
+	const enum dc_edid_status st = dm_helpers_read_local_edid(dc->ctx, l, probe);
+	r = st == EDID_OK || st == EDID_THE_SAME ? 0 : -1;
+	if (!r && probe->dc_edid.length == old->length && !memcmp(probe->dc_edid.raw_edid, old->raw_edid, old->length))
+		r = 1;
+	if (!r && mon_parse(probe->dc_edid.raw_edid, probe->dc_edid.length, &m))
+		for (unsigned i = 0; i < m.n; i++)
+			if (m.t[i].hact == t->ha && m.t[i].vact == t->va && m.t[i].htotal == t->ht && m.t[i].vtotal == t->vt &&
+			    abs((int)m.t[i].khz - (int)t->pclk_khz) <= (int)(t->pclk_khz / 200))
+				r = 1;
+	kfree(probe);
+	return r;
+}
+/* a monitor that is new: the others keep mode, pipe and place; it takes what is left. false = stays dark, nothing was changed */
+static bool add(struct dc *dc, struct want *w, unsigned *count, struct phx_displays *table, uint64_t mc, uint64_t window, unsigned conn)
+{
+	struct dc_link *l = dcx_conns[conn].link;
+	const unsigned n = *count;
+	struct want *x = &w[n];
+	struct phx_displays t = *table;
+	int e;
+
+	if (!dc_link_detect(l, DETECT_REASON_HPD) || !l->local_sink || !l->local_sink->dc_edid.length)
+		return false;
+	if (!first_mode(x, look(x, conn, false)))
+		return false;
+	dcx_conns[conn].disp = &x->d;
+	for (;;) {
+		t.n = n + 1;
+		t.d[n] = entry(x, n);
+		if ((t.d[n].a = phx_display_find(&t, n, phx_display_bytes(&t.d[n]), window))) {
+			t.d[n].b = phx_display_find(&t, n + 1, phx_display_bytes(&t.d[n]), window);
+			x->d.s.mc_addr = mc + t.d[n].a;
+			dcx_streams[n] = dcx_make_stream(dc, &x->d);
+			dcx_planes[n] = dcx_make_plane(dc, &x->d);
+			const enum dc_status st = dcx_check(dc, dcx_streams, dcx_planes, n + 1, (1u << (n + 1)) - 1);
+			if (st == DC_OK)
+				break;
+			dc_plane_state_release(dcx_planes[n]);
+			dc_stream_release(dcx_streams[n]);
+			printf("%u monitors like this: %s\n", n + 1, dc_status_to_str(st));
+		} else
+			printf("%s: %ux%u: no room in video memory\n", x->d.name, t.d[n].width, t.d[n].height);
+		if (!lower(x)) {
+			printf("%s: left dark\n", x->d.name);
+			dcx_conns[conn].disp = NULL;
+			return false;
+		}
+	}
+	if ((e = card->dark(t.d[n].a, phx_display_bytes(&t.d[n]))) || (t.d[n].b && (e = card->dark(t.d[n].b, phx_display_bytes(&t.d[n])))))
+		stop("the memory for a picture cannot be cleared (%s)", card->error(e));
+	dcx_commit(dc, n + 1, (1u << n) - 1, (1u << (n + 1)) - 1, true);
+	dcx_time_advance(100000000);
+	for (unsigned i = 0; i <= n; i++) {
+		const int pipe = pipe_of(dc, i);
+		if (pipe < 0 || (i < n && (uint32_t)pipe != t.d[i].pipe)) stop("%s is not on the pipe it should have", w[i].d.name);
+		t.d[i].pipe = (uint32_t)pipe;
+	}
+	if (card_backend_failed()) stop("the kext or the card did not take everything Display Core sent");
+	if ((e = card->lit(&t, sizeof(t)))) stop("the card does not do what it was told (%s; sysctl debug.phxdisplays)", card->error(e));
+	*table = t;
+	*count = n + 1;
+	say_lit(x, &t.d[n], false);
+	if (card->heads)
+		printf("%s: macOS has %d screens; it uses a new one after a log-out\n", x->d.name, card->heads());
+	return true;
+}
+static void watch(struct dc *dc, struct want *w, unsigned n, struct phx_displays *table, uint64_t mc, uint64_t window, uint32_t mib, bool only_boot)
+{
+	struct spot s[DCX_CONNS] = {0};
+
+	signal(SIGTERM, on_signal);
+	signal(SIGINT, on_signal);
+	for (unsigned i = 0; i < dc->link_count; i++) {
+		s[i].lit = -1;
+		for (unsigned k = 0; k < n; k++)
+			if (w[k].conn == i)
+				s[i].lit = (int)k;
+		s[i].here = dcx_conns[i].link && plugged(dcx_conns[i].link);
+		s[i].done = s[i].here && s[i].lit < 0;	/* it was looked at a moment ago */
+	}
+	while (!leave) {
+		dcx_time_advance(TICK);
+		if (leave)
+			break;
+		if (card->read(MEMSIZE) != mib) stop("the card does not answer any more");
+		const uint64_t now = dcx_time_ns();
+		for (unsigned i = 0; i < dc->link_count; i++) {
+			struct dc_link *l = dcx_conns[i].link;
+			struct spot *p = &s[i];
+			if (!l)
+				continue;
+			const char out = (char)('A' + l->link_enc->transmitter);
+			const bool here = plugged(l);
+			if (here != p->here) {
+				*p = (struct spot){.lit = p->lit, .here = here, .back = here, .next = now + SECOND};
+				printf("output %c: the monitor is %s\n", out, here ? "plugged in" : "gone");
+				continue;
+			}
+			if (!here || p->done || now < p->next)
+				continue;
+			if (p->lit < 0) {
+				p->done = true;
+				if (!only_boot && n < DCX_MAX_DISP && add(dc, w, &n, table, mc, window, i)) {
+					p->lit = (int)n - 1;
+					p->done = p->back = false;
+				}
+				p->next = dcx_time_ns() + 2 * SECOND;
+				continue;
+			}
+			const struct want *x = &w[p->lit];
+			if (!p->back) {		/* it was not unplugged: does it still get its signal? Two bad answers in a row count */
+				p->next = now + 2 * SECOND;
+				p->bad = x->d.sig == DCX_DP && lost(dc, l) ? p->bad + 1 : 0;
+				if (p->bad < 2) {
+					if (!p->bad) p->tries = 0;
+					continue;
+				}
+			}
+			const int f = p->back ? fits(dc, l, x) : 1;
+			if (!f) {
+				printf("%s: another monitor, and it cannot show %ux%u as the one before: dark until the next start\n", x->d.name, x->d.t.ha, x->d.t.va);
+				p->done = true;
+				continue;
+			}
+			if (f > 0)		/* amdgpu's own repair: the output off and on again, with training; the pipe behind it runs on */
+				dc->link_srv->dp_handle_link_loss(l);
+			if (card_backend_failed()) stop("the kext or the card did not take everything Display Core sent");
+			if (f > 0 && !(x->d.sig == DCX_DP && lost(dc, l))) {
+				printf("%s: has its picture again\n", x->d.name);
+				p->back = false;
+				p->bad = 0;
+				p->next = dcx_time_ns() + 2 * SECOND;
+			} else if (++p->tries >= 6) {
+				printf("%s: does not take the signal: left alone until it is plugged in again\n", x->d.name);
+				p->done = true;
+			} else
+				p->next = dcx_time_ns() + (SECOND << p->tries);
+		}
+	}
+	printf("phxdisplay: ends, the monitors stay as they are\n");
+}
+
 #ifdef PHXDISPLAY_SIM
 #define main phxdisplay_main	/* test/card_sim.cpp starts it on the simulated card */
 int phxdisplay_main(int argc, char **argv);
@@ -184,7 +414,7 @@ int phxdisplay_main(int argc, char **argv);
 int main(int argc, char **argv)
 {
 	const char *vb = NULL, *fwp = NULL, *logp = NULL;
-	bool only_boot = false;
+	bool only_boot = false, stay = false;
 	uint64_t mc, room_off, room_size, window;
 	uint8_t *bios, *fw;
 	size_t bios_n, fw_n;
@@ -202,8 +432,9 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--firmware") && i + 1 < argc) fwp = argv[++i];
 		else if (!strcmp(argv[i], "--log") && i + 1 < argc) logp = argv[++i];
 		else if (!strcmp(argv[i], "--only-boot-monitor")) only_boot = true;
+		else if (!strcmp(argv[i], "--stay")) stay = true;
 		else if (!strcmp(argv[i], "-v")) dcx_opt.log_debug = true;
-		else { fprintf(stderr, "usage: phxdisplay --firmware FILE [--vbios FILE] [--only-boot-monitor] [--log FILE] [-v]\n"); return 2; }
+		else { fprintf(stderr, "usage: phxdisplay --firmware FILE [--vbios FILE] [--only-boot-monitor] [--stay] [--log FILE] [-v]\n"); return 2; }
 	}
 	if (!fwp) { fprintf(stderr, "phxdisplay: --firmware is needed\n"); return 2; }
 
@@ -245,23 +476,15 @@ int main(int argc, char **argv)
 			const int phy = (int)link->link_enc->transmitter;
 			if ((phy == boot.phy) != (pass == 0) || (pass && (!n || only_boot)))
 				continue;
-			*x = (struct want){.sink = link->local_sink, .conn = i, .boot = pass == 0};
-			snprintf(x->d.name, sizeof(x->d.name), "output %c", 'A' + phy);
-			x->d.phy = phy;
-			x->d.bpc = 8;
-			x->d.sig = x->sink->sink_signal == SIGNAL_TYPE_DISPLAY_PORT ? DCX_DP : x->sink->sink_signal == SIGNAL_TYPE_HDMI_TYPE_A ? DCX_HDMI : DCX_DVI;
-			const bool edid = mon_parse(x->sink->dc_edid.raw_edid, x->sink->dc_edid.length, &x->m);
+			const bool edid = look(x, i, pass == 0);
 			if (x->boot) {
 				const struct mon_timing t = {.khz = edid ? exact_khz(&boot, &x->m) : (boot.khz + 5) / 10 * 10, .hact = (uint16_t)boot.w, .hfp = (uint16_t)boot.hfp, .hsync = (uint16_t)boot.hsync,
 							     .htotal = (uint16_t)boot.htotal, .vact = (uint16_t)boot.h, .vfp = (uint16_t)boot.vfp, .vsync = (uint16_t)boot.vsync,
 							     .vtotal = (uint16_t)boot.vtotal, .hpos = boot.hpos, .vpos = boot.vpos};
 				set_timing(x, &t);
 				x->d.s.pitch_bytes = boot.pitch;
-			} else {
-				if (!edid) { printf("%s: a monitor that does not say what it can show: left dark\n", x->d.name); continue; }
-				x->l.max_khz = x->d.sig == DCX_DVI ? 165000 : x->d.sig == DCX_HDMI ? (x->m.scdc ? 600000 : 340000) : 0;
-				if (!choose(x)) { printf("%s: no mode that fits: left dark\n", x->d.name); continue; }
-			}
+			} else if (!first_mode(x, edid))
+				continue;
 			dcx_conns[i].disp = &x->d;
 			n++;
 		}
@@ -308,28 +531,22 @@ int main(int argc, char **argv)
 	dcx_commit(dc, n, 0, (1u << n) - 1, true);
 	dcx_time_advance(100000000);
 	for (unsigned i = 0; i < n; i++) {
-		int pipe = -1;
-		for (int p = 0; p < dc->res_pool->pipe_count; p++) {
-			const struct pipe_ctx *x = &dc->current_state->res_ctx.pipe_ctx[p];
-			if (x->stream == dcx_streams[i] && x->plane_state)
-				pipe = pipe < 0 && x->stream_res.tg && x->stream_res.tg->inst == p ? p : 99;
-		}
-		if (pipe < 0 || pipe > 3) stop("%s has no pipe of its own", w[i].d.name);
+		const int pipe = pipe_of(dc, i);
+		if (pipe < 0) stop("%s has no pipe of its own", w[i].d.name);
 		table.d[i].pipe = (uint32_t)pipe;
 	}
 	if (card_backend_failed()) stop("the kext or the card did not take everything Display Core sent");
 
 	/* 6. the kext compares that with the card */
 	if ((e = card->lit(&table, sizeof(table)))) stop("the card does not do what it was told (%s; sysctl debug.phxdisplays)", card->error(e));
-	for (unsigned i = 0; i < n; i++) {
-		const uint32_t mhz = phx_display_mhz(&table.d[i]);
-		printf("lit: %s, %s, pipe %u: %ux%u at %u.%02u Hz%s\n", w[i].d.name, w[i].d.sig == DCX_DP ? "DisplayPort" : w[i].d.sig == DCX_HDMI ? "HDMI" : "DVI", table.d[i].pipe,
-		       table.d[i].width, table.d[i].height, mhz / 1000, mhz % 1000 / 10, i ? table.d[i].b ? ", double buffer" : ", single buffer" : ", boot picture");
-	}
+	for (unsigned i = 0; i < n; i++)
+		say_lit(&w[i], &table.d[i], !i);
 	const struct dc_clocks *c = &dc->current_state->bw_ctx.bw.dcn.clk;
 	printf("clocks: display %d MHz, memory %d MHz, %s\n", c->dispclk_khz / 1000, c->dramclk_khz / 1000,
 	       c->p_state_change_support ? "the memory may slow down when idle" : "the memory stays fast");
-	card->close();
 	printf("phxdisplay: %u monitor%s lit\n", n, n == 1 ? "" : "s");
+	if (stay)
+		watch(dc, w, n, &table, mc, window, mib, only_boot);
+	card->close();
 	return 0;
 }

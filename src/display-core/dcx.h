@@ -131,6 +131,11 @@ struct dcx_connector {		/* what link->priv points to, amdgpu_dm_connector's role
 	struct dcx_display *disp;
 	int index;
 };
+/* the simulated monitor on a PHY: gone / back / its DisplayPort link lost / another one of the same kind / one that can only show 720p */
+enum dcx_event { DCX_GONE, DCX_BACK, DCX_LOSS, DCX_TWIN, DCX_SMALL, DCX_DEAF, DCX_MUTE };
+void dcx_sink_tmds(int phy, bool on);
+bool dcx_sink_event(int phy, enum dcx_event e);
+int dcx_sink_happy(unsigned i, char *name);	/* 1: monitor i is plugged in and has a signal, 0: has none, -1: is not there / no such monitor (*name 0) */
 int dcx_dm_edid_parse(const uint8_t *raw, unsigned len, void *caps);
 
 #endif

@@ -61,6 +61,11 @@ PY
   ( unit "$d" -w; echo $? > "$d/rc" ) &
   while [ "$(jobs -rp | wc -l)" -ge "${PAR:-3}" ]; do /bin/sleep 0.05; done; }
 H=phxheads.h
+mut grow_unchecked $H 'now.n <= t.n || phx_displays_wrong(&now, barLen)' 'now.n <= t.n'
+mut grow_pipe $H 'if (x.pipe != y.pipe || ' 'if ('
+mut grow_moves $H ' || x.a != y.a || x.b != y.b) return false;' ') return false;'
+mut grow_size $H 'x.width != y.width || ' ''
+mut grow_entries $H 'for (uint32_t i = t.n; i < now.n; i++) t.d[i] = now.d[i];' ''
 mut table_unchecked $H 'if (const char *why = phx_displays_wrong(&t, barLen)) return why;' ''
 mut console_elsewhere $H 'if (off) return' 'if (0) return'
 mut console_width $H 'd.width != w || ' ''

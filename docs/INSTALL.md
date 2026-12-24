@@ -811,7 +811,7 @@ The following limitations were observed or documented upstream; this fork's XTX 
   Display sleep leaves the display links powered.
 - **No HDMI / DisplayPort audio** from the GPU.
 - **Two monitors at most**, and the second only on the reference setup, unless the flag `phxboot-displays` is set (up to four, on any
-  socket; tested on a simulated card only). No monitor plugged in later, one mode per monitor.
+  socket; tested on a simulated card only). One mode per monitor; a monitor that is new appears after a log-out.
 - **Board-specific values**: the watermarks, DET sizes, display timings, refresh plans and fallback EDIDs were
   measured on the upstream reference card and its two monitors.
 - **The first login after a translator change is slow.** The SPIR-V cache is keyed by the translator build, so every

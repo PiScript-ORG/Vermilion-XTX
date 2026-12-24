@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <assert.h>	/* the ABI header is C++ too */
 #include "../vermilion-boot/PhxNativeABI.h"
 #include "card.h"
@@ -97,6 +98,14 @@ static int c_firmware(uint32_t type, const void *bytes, uint32_t n)
 	const kern_return_t kr = IOConnectCallScalarMethod(conn, PHXN_SEL_DBG_PSP_LOADIPFW, in, 3, o, &k);
 	return kr ? (int)kr : o[0] ? (int)kIOReturnError : 0;	/* what the security processor said */
 }
+static int c_heads(void)	/* what the accelerator kext needs to be told: debug.phxheads (docs/INSTALL.md 7.3) */
+{
+	int v = 1, have = 0;
+	size_t n = sizeof(have);
+
+	sysctlbyname("debug.phxheads", NULL, NULL, &v, sizeof(v));
+	return sysctlbyname("debug.phxheads", &have, &n, NULL, 0) ? -1 : have;
+}
 static void c_close(void)
 {
 	uint64_t o[4];
@@ -140,5 +149,5 @@ static uint8_t *c_vbios(size_t *n)
 	return copy;
 }
 static const struct card iokit = {.real_time = true, .open = c_open, .read = c_read, .write = c_write, .command = c_command, .memory = c_memory, .watermarks = c_watermarks,
-	.vram_read = c_vram_read, .dal = c_dal, .firmware = c_firmware, .dark = c_dark, .lit = c_lit, .close = c_close, .error = c_error, .vbios = c_vbios};
+	.vram_read = c_vram_read, .dal = c_dal, .firmware = c_firmware, .dark = c_dark, .lit = c_lit, .heads = c_heads, .close = c_close, .error = c_error, .vbios = c_vbios};
 const struct card *card = &iokit;

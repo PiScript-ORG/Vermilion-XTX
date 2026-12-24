@@ -54,6 +54,20 @@ static void tables() {
     check(phxrot::gateOk(0xf) && !phxrot::gateOk(0x10) && phxrot::kGateDefault == 0xf, "rotation on every head, and no more");
     phx_display z{}; check(phxheads::frameNs(z) == 16666667ull, "no clock: 60 Hz");
 }
+static void growing() {
+    const phx_displays all = table();
+    phx_displays t = all; t.n = 2; memset(&t.d[2], 0, 2 * sizeof t.d[2]);
+    const phx_displays before = t;
+    using phxheads::grow;
+    check(!grow(t, before, kWin) && t.n == 2, "nothing new");
+    phx_displays x = all; x.d[1].pipe = 1; x.d[2].pipe = 2; check(!grow(t, x, kWin) && !memcmp(&t, &before, sizeof t), "a monitor on another pipe: not taken");
+    x = all; x.d[1].a = all.d[1].b; x.d[1].b = all.d[1].a; check(!grow(t, x, kWin) && !memcmp(&t, &before, sizeof t), "pictures that moved: not taken");
+    x = all; x.d[0].width = 1680; check(!grow(t, x, kWin) && !memcmp(&t, &before, sizeof t), "another size: not taken");
+    x = all; x.d[3].a = all.d[1].a; check(!grow(t, x, kWin) && !memcmp(&t, &before, sizeof t), "an impossible table: not taken");
+    x = all; x.n = 1; check(!grow(t, x, kWin) && t.n == 2, "one less: not taken");
+    x = all; x.n = 3; check(grow(t, x, kWin) && t.n == 3 && !memcmp(&t.d[2], &all.d[2], sizeof t.d[2]), "a third monitor");
+    check(grow(t, all, kWin) && t.n == 4 && !memcmp(&t, &all, sizeof t), "and a fourth");
+}
 static void edids() {
     phx_displays t = table();
     uint8_t out[PHX_DISPLAY_EDID_MAX]; bool own = false;
@@ -185,7 +199,7 @@ static void gate() {
     check(at != 0, "a presented frame ends the count");
 }
 int main() {
-    tables(); edids(); buffers(); registers(); agdc(); publishing(); gate();
+    tables(); growing(); edids(); buffers(); registers(); agdc(); publishing(); gate();
     printf("RESULT: %d passed, %d failed\n", gPass, gFail);
     return gFail != 0;
 }

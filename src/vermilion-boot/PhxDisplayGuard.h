@@ -3,7 +3,7 @@
 // to the card (kext b133). It runs as root outside the kernel; this is the kernel's side. Deny by default.
 //
 //   registers   exactly those Display Core writes on an RX 7900 XTX / XT, gathered by running it over some 1500 set-ups of one to
-//               four monitors on a simulated card, from cold and with monitors already lit (tests/mock/dispguard_test.sh
+//               four monitors on a simulated card, from cold, with monitors already lit, and with monitors unplugged and plugged in again (tests/mock/dispguard_test.sh
 //               runs it again and compares). None of them is outside the display controller, its clock dividers and one scratch register.
 //   windows     the display controller's processor (DMCUB) reaches memory through windows. They may only open onto the
 //               room this driver keeps for it, and its command queue has one place in there.
@@ -223,12 +223,21 @@ struct Processor {
     }
 };
 
+// Written only when an output's signal is switched off (a monitor came back and gets it anew), and only with 0: "send no
+// metadata packets" for DIG 0, 1, 3 and 4. DP_SEC_METADATA_TRANSMISSION not for DIG 3, the HDMI socket.
+constexpr bool zeroOnly(uint32_t reg) {
+    const uint32_t dig = (reg - 0x5500u) >> 8, r = reg & 0xFFu;
+    if (r == 0x1B)                                             // DPn_DP_SEC_METADATA_TRANSMISSION, 0x561B + 0x100 n
+        return dig >= 1 && dig <= 5 && dig != 3 && dig != 4;
+    return dig <= 4 && dig != 2 && (r == 0x49 || r == 0x53);   // DMEn_DME_CONTROL, DIGn_HDMI_METADATA_PACKET_CONTROL
+}
+
 // May this register get this value? With kOk the caller writes it; `p` then already counts it as written.
 inline Why regWrite(uint32_t reg, uint32_t v, Processor &p) {
     if (reg == 0x16273 || reg == 0x16274 || reg == 0x1628A)
         return kMailbox;
     if (reg < kRegion5Offset || reg > kCntl2)
-        return listed(reg) ? kOk : kRegister;
+        return listed(reg) || (!v && zeroOnly(reg)) ? kOk : kRegister;
     if (isPlainDmcub(reg))
         return kOk;
     if (reg == kCntl2) {                // bit 0: soft reset

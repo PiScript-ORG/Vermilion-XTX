@@ -96,7 +96,7 @@ mut blanked 'if (rd(ctx, 0x3AB3 + h) & 1u)' 'if (0)'
 mut viewport_start '(rd(ctx, 0x3AA9 + h) & 0x3FFF3FFFu) != 0 ||' ''
 mut viewport_size '(rd(ctx, 0x3AAA + h) & 0x3FFF3FFFu) != (d->height << 16 | d->width)' '0'
 mut fetch_pitch 'if ((rd(ctx, 0x3AC7 + h) & 0x3FFFu) + 1 != d->pitch / 4)' 'if (0)'
-mut address 'if (((uint64_t)(rd(ctx, 0x3ACB + h) & 0xFFFFu) << 32 | rd(ctx, 0x3ACA + h)) != fb + d->a)' 'if (rd(ctx, 0x3ACA + h) != (uint32_t)(fb + d->a))'
+mut address 'if (i >= drawn && ((uint64_t)(rd(ctx, 0x3ACB + h) & 0xFFFFu) << 32 | rd(ctx, 0x3ACA + h)) != fb + d->a)' 'if (i >= drawn && rd(ctx, 0x3ACA + h) != (uint32_t)(fb + d->a))'
 mut wrong_pipe 'o = 0x80u * d->pipe, h = 0xDCu * d->pipe;' 'o = 0x80u * i, h = 0xDCu * i;'
 wait
 for n in $NAMES; do case "$(cat "$T/mut.$n/rc" 2>/dev/null)" in

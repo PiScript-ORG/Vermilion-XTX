@@ -25,6 +25,7 @@ struct card {
 	int (*firmware)(uint32_t type, const void *bytes, uint32_t len);			/* through the security processor */
 	int (*dark)(uint64_t vram_off, uint64_t len);					/* zeroes, for a picture */
 	int (*lit)(const void *table, uint32_t len);
+	int (*heads)(void);								/* macOS makes a screen for every monitor of the table: how many it has, < 0 = cannot */
 	void (*close)(void);
 	const char *(*error)(int e);
 	int (*wait_hint)(uint32_t dword, uint32_t mask, uint32_t want);			/* the simulated card only, else NULL */

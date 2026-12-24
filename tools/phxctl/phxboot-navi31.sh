@@ -419,14 +419,16 @@ guard_check(){ [ $GUARD = 1 ] || return 0; "$PHXCTL" guard status >/dev/null 2>&
   echo "$(date '+%F %T') the temperature guard is gone: starting it again"; guard_on; }
 # Every monitor with AMD's own display code (src/display-core), when $DISPF exists: phxdisplay lights them here, before anything of
 # macOS uses the card, on desktop boots only. "boot" in the flag file = only the monitor with the boot picture.
-#   0: lit, and the boot kext agrees: DISP=1. The older display steps (m7, aoc, uclk, hotplug, gamma, dpwatch, b15) belong to the
+#   "N monitors lit": the boot kext agrees too: DISP=1. The program stays (--stay) and gives a monitor that was unplugged or switched
+#      off its signal again when it comes back, and lights one that is new. The older display steps (m7, aoc, uclk, hotplug, gamma, dpwatch, b15) belong to the
 #      firmware's set-up of the reference PC's two monitors and are skipped: Display Core has the pipes, clocks and watermarks.
 #   3, 2: nothing was changed: the boot goes on as without the flag.
-#   anything else (1, a crash, no end within $DISPWAIT s): the monitors are in an unknown state. No claim, the PC switches off. The
+#   anything else (1, a crash, not done within $DISPWAIT s): the monitors are in an unknown state. No claim, the PC switches off. The
 #      flag is moved away BEFORE the attempt and comes back after it, so nothing can make every boot end here.
-DISP=0; HEADS=1; DISPF=${PHXBOOT_DISPF:-$G/phxboot-displays}; DISPWAIT=${PHXBOOT_DISPLAY_WAIT:-60}
+DISP=0; HEADS=1; DISPF=${PHXBOOT_DISPF:-$G/phxboot-displays}; DISPWAIT=${PHXBOOT_DISPLAY_WAIT:-60}; DISPPID=""; DISPLOG=$G/phxdisplay.log
+displays_lit(){ grep -Eq '^phxdisplay: [1-4] monitors? lit$' "$DISPLOG" 2>/dev/null; }
 old_displays(){ [ $DISP = 0 ]; }   # the steps for monitors as the firmware lit them
-displays_light(){ local bin="$G/phxctl/phxdisplay" fw="$G/fw/navi31/dcn_3_2_0_dmcub.bin" log="$G/phxdisplay.log" only="" p r i=0
+displays_light(){ local bin="$G/phxctl/phxdisplay" fw="$G/fw/navi31/dcn_3_2_0_dmcub.bin" only="" p r="" i=0
   [ -e "$DISPF" ] || return 0
   [ $DESK = 1 ] || { echo "displays: not a desktop boot: the monitors stay as the firmware lit them"; return 0; }
   [ -x "$bin" ] || { echo "displays: $bin missing: the monitors stay as the firmware lit them"; return 0; }
@@ -434,19 +436,26 @@ displays_light(){ local bin="$G/phxctl/phxdisplay" fw="$G/fw/navi31/dcn_3_2_0_dm
   [ "$(tr -d ' \t\r\n' <"$DISPF" 2>/dev/null)" = boot ] && only=--only-boot-monitor
   mv -f "$DISPF" "$DISPF.failed" || { echo "displays: $DISPF cannot be moved: not tried"; return 0; }
   sync
-  "$bin" --firmware "$fw" $only >"$log" 2>&1 & p=$!
-  while kill -0 $p 2>/dev/null && [ $i -lt "$DISPWAIT" ]; do sleep 1; i=$((i+1)); done
-  if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; r="no end within $DISPWAIT s"
-  else wait $p; r=$?; fi
-  tail -12 "$log" | cut -c1-200
+  : >"$DISPLOG"
+  "$bin" --firmware "$fw" $only --stay >"$DISPLOG" 2>&1 & p=$!
+  while ! displays_lit && kill -0 $p 2>/dev/null && [ $i -lt "$DISPWAIT" ]; do sleep 1; i=$((i+1)); done
+  if displays_lit; then r=0; DISPPID=$p
+  elif kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; r="not done within $DISPWAIT s"
+  else wait $p; r=$?; [ $r != 0 ] || r="it ended without lighting anything"; fi
+  tail -12 "$DISPLOG" | cut -c1-200
   case $r in
-    0) DISP=1; mv -f "$DISPF.failed" "$DISPF"; sync; echo "displays: lit with Display Core (all of it: $log)" ;;
+    0) DISP=1; mv -f "$DISPF.failed" "$DISPF"; sync; echo "displays: lit with Display Core (all of it: $DISPLOG)" ;;
     2|3) mv -f "$DISPF.failed" "$DISPF"; sync; echo "displays: rc $r, nothing was changed: the monitors stay as the firmware lit them" ;;
-    *) echo "displays: FAILED ($r): the flag is now $DISPF.failed, so the next boot does not repeat it (all of it: $log)"
+    *) echo "displays: FAILED ($r): the flag is now $DISPF.failed, so the next boot does not repeat it (all of it: $DISPLOG)"
        rm -f "$BMARK"   # the bring-up itself did finish
        m2_fail "the monitors are not as they should be" ;;
   esac
   return 0; }
+# watch_hangs, every 15 s: says once when the program is gone. The monitors stay lit, but one that is unplugged stays dark then. It is
+# not started again: Display Core would set up everything anew under macOS' screens.
+displays_check(){ [ -n "$DISPPID" ] || return 0
+  kill -0 $DISPPID 2>/dev/null && return 0
+  echo "$(date '+%F %T') displays: phxdisplay has ended ($(tail -1 "$DISPLOG" | cut -c1-160)): the monitors stay as they are, one that is unplugged stays dark until the next boot"; DISPPID=""; }
 # The other monitors become macOS screens: after the AGDC is up, before the one WindowServer restart. Any failure = the
 # desktop goes on with the screens that are up.
 displays_heads(){ old_displays && return 0
@@ -780,6 +789,7 @@ watch_hangs(){ local base n now first=0 wsp p c silent=0 it=0
   while nap 15; do
     it=$((it+1)); [ -n "${PHXBOOT_WATCH_MAX:-}" ] && [ $it -gt "$PHXBOOT_WATCH_MAX" ] && return 0
     guard_check
+    displays_check
     dpwatch_check   # 11-03 S3: the DP stream watcher's new STUCK / recovery / fix events into this log
     p=$(wspid)
     if [ -n "$p" ] && [ -n "$wsp" ] && [ "$p" != "$wsp" ]; then

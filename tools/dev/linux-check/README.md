@@ -16,7 +16,7 @@ Results (December 2026, Linux, clang 18):
 | Check | Result |
 |---|---|
 | `kcheck.sh` (with and without `-DPHX_VKBD`) | 6/6 units ok, 0 warnings |
-| `SUITE=run.sh mock.sh` | 264/264 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
+| `SUITE=run.sh mock.sh` | 267/267 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
 | `SUITE=b15test.sh` | 159/159 |
 | `SUITE=m7test.sh` | 66/66 |
 | `SUITE=dettest.sh` | 11/11 |
@@ -33,15 +33,15 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
 | `SUITE=edidsrc_test.sh hostsuite.sh` | 10/10: K-18, the pipe-0 EDID source follows the board connector table, also for a DVI/HDMI monitor on a DP port; the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 4 mutations |
 | `SUITE=edidgen_test.sh hostsuite.sh` | 28/28: the EDID made from the scanned-out timing, and the refresh measurement (known timings, random register files, the driver glue on simulated registers); 19 mutations |
-| `SUITE=heads_test.sh hostsuite.sh` | 67/67: up to four heads from the table of lit monitors, the plugin's head gate, the older display engines asking first; 49 mutations |
+| `SUITE=heads_test.sh hostsuite.sh` | 72/72: up to four heads from the table of lit monitors, the plugin's head gate, the older display engines asking first; 54 mutations |
 | `SUITE=regguard_test.sh hostsuite.sh` | 120/120: the card guard of kext b128 / b129 / b131 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 66 mutations; about 60 s |
 | `SUITE=tempguard_test.sh hostsuite.sh` | 172/172: the temperature guard with its brake (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 93 mutations; about 90 s |
 | `SUITE=bringup_test.sh hostsuite.sh` | 335/335: the whole start-up on the same simulated card: the order, 18 refusals, each of its 181 steps failing once, wrong answers and heat; 84 mutations; about 70 s |
 | `SUITE=airruntime_test.sh hostsuite.sh` | 19/19: the shader reader: the functions `llvm.sh` checks for against the ones the plugin looks up, the installer in a fake root; 7 mutations |
 | `SUITE=monitor_test.sh hostsuite.sh` | 35/35: what a monitor says it can show, and the mode taken (`src/display-core/monitor.h`), damaged EDIDs included |
 | `SUITE=displays_test.sh hostsuite.sh` | 57/57: the table of lit monitors that display program, boot kext and accelerator share: places for the pictures, impossible tables, a card that does something else |
-| `SUITE=dispguard_test.sh hostsuite.sh` | 8/8: what the boot kext lets the display program do (100 checks of the kext's own code, 45 mutations) |
-| `python3 -I src/display-core/test/run.py <build> 250` | 268/268: that program, AMD's Display Core in it, on a simulated card behind the kext's own code: 250 random set-ups of one to four monitors (needs the Linux sources, `src/display-core/README.md`) |
+| `SUITE=dispguard_test.sh hostsuite.sh` | 8/8: what the boot kext lets the display program do (its own code run against made-up requests, 56 mutations) |
+| `python3 -I src/display-core/test/run.py <build> 250` | 286/286: that program, AMD's Display Core in it, on a simulated card behind the kext's own code: 250 random set-ups of one to four monitors, half of them with monitors unplugged and plugged in at random (needs the Linux sources, `src/display-core/README.md`) |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
 | `alltest.sh` | 16/16 |
 

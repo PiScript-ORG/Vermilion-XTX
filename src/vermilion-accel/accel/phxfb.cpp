@@ -287,6 +287,7 @@ class PhxAMDFB : public IOFramebuffer {
     uint8_t fEdid[PHX_DISPLAY_EDID_MAX] = {};
     uint32_t fEdidLen = 0;
     unsigned fPipe = 0;        // the OTG and HUBP this head drives: its number without a table, its entry's pipe with one
+    uint64_t fWindow = 0;      // head 0: how much of VRAM the CPU sees
     const struct phx_display *fEntry = nullptr;   // its entry in gTable; NULL = the paths of before
     IOMemoryMap *fSurfMap = nullptr;   // write-combined CPU view of the scan-out surface through the BAR
     // The same surface through its system-RAM address: the 780M's VRAM is a carve-out of system memory, and amdgpu maps
@@ -782,6 +783,7 @@ public:
         snprintf(b, n, " pipe=%u %ux%u pitch=%u mhz=%u edid=%u", fPipe, fWidth, fHeight, fRowBytes, fRefreshMilliHz, fEdidLen);
     }
     void takeTable(uint64_t consoleOff, uint64_t barLen);
+    void growTable();
     int sample(uint32_t out[7]);
     int shot(struct sysctl_req *req);
     IOReturn enableController() override { return kIOReturnSuccess; }
@@ -1197,6 +1199,18 @@ unsigned phxFbTableHeads()
     const struct phx_displays *t = gTable;
     return t ? t->n : 0;
 }
+// Monitors that were lit after head 0 took the table (src/display-core stays and watches): new entries behind the old ones.
+// Called by debug.phxheads=1 only, one at a time.
+void phxFbTableGrow()
+{
+    if (!gTable) return;
+    IOLock *l = headsLock();
+    if (l) IOLockLock(l);
+    PhxAMDFB *fb = gHeads[0];
+    if (fb) fb->retain();
+    if (l) IOLockUnlock(l);
+    if (fb) { fb->growTable(); fb->release(); }
+}
 // Head i's start: 0 not started, 3 starting, > 0 up, < 0 the step that failed. reset = forget the last try.
 int phxFbHeadState(unsigned i, bool reset)
 {
@@ -1582,8 +1596,19 @@ void PhxAMDFB::takeTable(uint64_t consoleOff, uint64_t barLen)
     }
     __atomic_store_n(&gTable, &gTableBuf, __ATOMIC_RELEASE);
     fEntry = &gTableBuf.d[0];
+    fWindow = barLen;
     tableTiming();   // before IOFramebuffer::start's first query
     PFBLOG("table of %u lit monitor(s): head 0 is entry 0; the others start with debug.phxheads=1", gTableBuf.n);
+}
+
+void PhxAMDFB::growTable()
+{
+    static struct phx_displays now;   // debug.phxheads lets one caller in at a time
+    IOService *b = fEntry ? copyBringup("phx-edid-fn") : nullptr;
+    if (!b) return;
+    const IOReturn r = b->callPlatformFunction("phxDisplays", false, &now, nullptr, nullptr, nullptr);
+    b->release();
+    if (r == kIOReturnSuccess && phxheads::grow(gTableBuf, now, fWindow)) PFBLOG("table of lit monitors: %u now", gTableBuf.n);
 }
 
 bool PhxAMDFB::startHead(IOService *provider, unsigned head)

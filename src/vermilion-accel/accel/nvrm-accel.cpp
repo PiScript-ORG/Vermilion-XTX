@@ -96,6 +96,7 @@ static int gPhxHead2 = 0;
 #ifdef PHX_FB
 #include "phxheads.h"   // up to four heads from the table of lit monitors (host-tested)
 unsigned phxFbTableHeads();                      // phxfb.cpp: heads in the table head 0 runs on, 0 = none
+void phxFbTableGrow();                           // phxfb.cpp: asks the boot kext whether monitors were added to it
 int phxFbHeadState(unsigned i, bool reset);      // phxfb.cpp: < 0 = its start failed
 #endif
 static void phxHead2RegisterLater(void *, void *);
@@ -792,6 +793,7 @@ public:
     // those that did, when the accelerator is already armed. Not under fRegLock: it waits for framebuffers that take it.
     static int publishHeads() {
         NVAccel *a = gAccel;
+        phxFbTableGrow();
         const unsigned n = phxFbTableHeads();
         if (!a || !a->fPCI) return ENXIO;
         if (!n) { ALOG("debug.phxheads=1 refused: no table of lit monitors (src/display-core did not light them, or head 0 is not up)"); return ENODEV; }
@@ -1699,7 +1701,7 @@ static int phxheads_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxheads, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0, phxheads_sysctl, "I",
             "write 1 (root): start a head for every monitor in the table of lit monitors, in order, stopping at the first that fails "
-            "(before the WindowServer restart; no way back but a reboot); reads how many of them are up, 0 = no such table");
+            "(before the WindowServer restart; again for monitors added later, which macOS uses after its next WindowServer start; no way back but a reboot); reads how many of them are up, 0 = no such table");
 #include "phxhotplug.cpp"   // hot-plug A2: NMXAccel "phxHead1Hotplug" for PhxBringup b102 (the debug.phxhead2 path)
 #endif
 #define NVACCEL_CNT(nm, var, desc) SYSCTL_QUAD(_debug, OID_AUTO, nm, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&var, desc)

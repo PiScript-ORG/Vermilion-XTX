@@ -16,9 +16,9 @@ enum Op : uint32_t {
     kCommand64 = 3, // struct in: one 64-byte command -> [0] VRAM offset of its place in the queue (the answer comes there) [1] write pointer
     kMemory = 4,    // [1] offset in the room, struct in: bytes
     kWatermarks = 5,// struct in: the watermark table for the power controller, into its fixed place
-    kLit = 6,       // struct in: struct phx_displays -> [0] how often a table was taken
+    kLit = 6,       // struct in: struct phx_displays -> [0] how often a table was taken. A later one may only add monitors at the end
     kClose = 7,
-    kDark = 8,      // [1] VRAM offset [2] bytes: zeroes, only in the room for pictures and only before the first table
+    kDark = 8,      // [1] VRAM offset [2] bytes: zeroes, only in the room for pictures and never where macOS draws
 };
 constexpr uint32_t kSessionVersion = 1;
 enum Result : uint32_t { kDone = 0, kRefused, kNotOpen, kBusy, kBad, kFull, kNotReady };
@@ -67,6 +67,8 @@ struct Session {
             const uint32_t reg = static_cast<uint32_t>(a), v = static_cast<uint32_t>(b);
             if (const uint32_t w = regWrite(reg, v, cpu))
                 return refuse(w, reg, v);
+            if (macosPicture(reg))                // left as it is, without an error: Display Core only repeats what it knows
+                return kDone;
             io.wr(io.ctx, reg, v);
             return kDone;
         }
@@ -111,7 +113,7 @@ struct Session {
             const struct phx_displays *t = static_cast<const struct phx_displays *>(bytes);
             if (taken && (notLit = moved(*t)))
                 return kRefused;
-            if ((notLit = phx_displays_wrong(t, pl.window)) || (notLit = phx_displays_not_lit(t, io.rd, io.ctx)))
+            if ((notLit = phx_displays_wrong(t, pl.window)) || (notLit = phx_displays_not_lit(t, taken ? lit.n : 0, io.rd, io.ctx)))
                 return kRefused;
             lit = *t;
             out[0] = ++taken;
@@ -124,8 +126,11 @@ struct Session {
                 room |= a >= r.lo && a < r.hi && b <= r.hi - a;
             if (!room || !b || (a & 3u) || (b & 3u) || a >= pl.window || b > pl.window - a)
                 return kBad;
-            if (taken)                            // macOS draws there
-                return refuse(kState, static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            for (unsigned i = 0; taken && i < lit.n; i++) {   // macOS draws there
+                const struct phx_display &d = lit.d[i];
+                if (phx_display_overlap(a, b, d.a, phx_display_bytes(&d)) || (d.b && phx_display_overlap(a, b, d.b, phx_display_bytes(&d))))
+                    return refuse(kState, static_cast<uint32_t>(a), static_cast<uint32_t>(b));
+            }
             for (uint64_t at = 0; at < b; at += sizeof(zero))
                 io.put(io.ctx, a + at, zero, static_cast<uint32_t>(b - at < sizeof(zero) ? b - at : sizeof(zero)));
             return kDone;
@@ -137,13 +142,24 @@ struct Session {
             return kBad;
         }
     }
-    // macOS keeps drawing where the first table told it to: number, place and size of a picture stay for the whole boot
+    // Which picture a pipe of the table shows is macOS' choice alone (it swaps front and back). Lighting another monitor makes
+    // Display Core write the addresses of all pipes again, as they were at the start: a still screen would keep an old picture.
+    bool macosPicture(uint32_t reg) const {
+        for (unsigned i = 0; taken && i < lit.n; i++) {
+            const uint32_t at = 0x3ACA + 0xDC * lit.d[i].pipe;   // HUBPREQn_DCSURF_PRIMARY_SURFACE_ADDRESS, _HIGH
+            if (reg == at || reg == at + 1)
+                return true;
+        }
+        return false;
+    }
+    // macOS keeps drawing where the table told it to: pipe, place and size of a picture stay for the whole boot, in the same
+    // order. A monitor that came later is added behind them.
     const char *moved(const struct phx_displays &t) const {
-        if (t.version != lit.version || t.n != lit.n)
-            return "another number of monitors than macOS was told about";
-        for (unsigned i = 0; i < t.n; i++) {
+        if (t.version != lit.version || t.n < lit.n || t.n > PHX_DISPLAYS_MAX)
+            return "fewer monitors than macOS was told about";
+        for (unsigned i = 0; i < lit.n; i++) {
             const struct phx_display &x = t.d[i], &y = lit.d[i];
-            if (x.width != y.width || x.height != y.height || x.pitch != y.pitch || x.a != y.a || x.b != y.b)
+            if (x.width != y.width || x.height != y.height || x.pitch != y.pitch || x.a != y.a || x.b != y.b || x.pipe != y.pipe)
                 return "a picture macOS already draws into would move";
         }
         return nullptr;

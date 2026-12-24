@@ -185,6 +185,7 @@ static void decode_dmub(const uint32_t *d, char *t, size_t n)
 			if (p[0] < DCX_NPHY && (p[1] == 0 || p[1] == 1)) {
 				const uint32_t en = RI(DIG, DIG_BE_EN_CNTL, p[0]);
 				rf[en] = p[1] ? rf[en] | 0x101u : rf[en] & ~0x101u;
+				dcx_sink_tmds(p[0], p[1]);
 				/* ENABLE takes the front end off the back end (digfe_sel 0 in the command): DC then reads DIG_BE_CNTL
 				 * 0x00030000 and connects it again, phx_s2_plan_*.inc steps S2.2-62/63 */
 				if (p[1])

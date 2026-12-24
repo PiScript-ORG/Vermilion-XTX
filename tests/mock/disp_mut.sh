@@ -23,6 +23,13 @@ mut no_firmware_check "disp_no_fw"           '[ -s "$fw" ] ||' '[ 1 = 1 ] ||'
 mut boot_only_ignored "disp_only_boot"       'only=--only-boot-monitor' 'only='
 mut flag_stays        "disp_fail disp_crash" 'mv -f "$DISPF" "$DISPF.failed" ||' 'cp "$DISPF" "$DISPF.failed" ||'
 mut no_time_limit     "disp_hang"            '[ $i -lt "$DISPWAIT" ]' '[ 1 = 1 ]'
+mut end_is_success    "disp_nothing"         '[ $r != 0 ] || r="it ended without lighting anything"' ':'
+mut does_not_stay     "disp_stays"           '$only --stay >' '$only >'
+mut end_not_said      "disp_ends"            '    displays_check
+' ''
+mut end_said_again    "disp_ends"            'until the next boot"; DISPPID=""; }' 'until the next boot"; }'
+mut end_said_early    "disp_stays"           '  kill -0 $DISPPID 2>/dev/null && return 0
+' ''
 mut goes_on_dark      "disp_fail"            '       m2_fail "the monitors are not as they should be" ;;' '       ;;'
 mut fail_is_refusal   "disp_fail"            '    2|3) mv -f' '    1|2|3) mv -f'
 mut crash_is_refusal  "disp_crash"           '    2|3) mv -f' '    2|3|139) mv -f'

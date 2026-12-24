@@ -47,7 +47,7 @@ static void lit(void)
       reg[0x3ACA + h] = (uint32_t)mc, reg[0x3ACB + h] = (uint32_t)(mc >> 32);
    }
 }
-static const char *not_lit(bool gone) { int g = gone; return phx_displays_not_lit(&t, rd, &g); }
+static const char *not_lit(bool gone) { int g = gone; return phx_displays_not_lit(&t, 0, rd, &g); }
 static bool says(const char *text, const char *part) { return text && strstr(text, part); }
 
 int main(void)
@@ -132,6 +132,12 @@ int main(void)
    CARD("another address, high", reg[0x3ACB + 2 * 0xDC] = 0x81, "another picture");
    CARD("the card has moved its memory", reg[0x3935] = 0x8001, "another picture");
    ok("a card that is gone", not_lit(true) != NULL);
+   { int g = 0;
+     none(), fhd(), fhd(), wxga(), phx_displays_place(&t, WINDOW), t.d[1].pipe = 3, lit();
+     reg[0x3ACA] = 0x01000000, reg[0x3ACA + 3 * 0xDC] = (uint32_t)t.d[1].b;
+     ok("macOS shows other pictures on its pipes", !phx_displays_not_lit(&t, 2, rd, &g) && says(phx_displays_not_lit(&t, 1, rd, &g), "another picture") && says(phx_displays_not_lit(&t, 0, rd, &g), "another picture"));
+     reg[0x3ACA + 2 * 0xDC] += 0x10000; ok("but not on the new one", says(phx_displays_not_lit(&t, 2, rd, &g), "another picture"));
+     lit(); reg[0x4FEA + 3 * 0x80]++; ok("and with their timing", says(phx_displays_not_lit(&t, 3, rd, &g), "another timing")); }
    printf("RESULT: %d passed, %d failed\n", passed, failed);
    return failed ? 1 : 0;
 }

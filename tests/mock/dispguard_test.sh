@@ -39,7 +39,12 @@ PY
   ( unit "$d" "$d" -O0 -w; echo $? > "$d/rc" ) &
   while [ "$(jobs -rp | wc -l)" -ge 6 ]; do /bin/sleep 0.05; done; }
 G=PhxDisplayGuard.h; D=PhxDisplaySession.h
-mut any_register $G 'return listed(reg) ? kOk : kRegister;' 'return kOk;'
+mut any_register $G 'return listed(reg) || (!v && zeroOnly(reg)) ? kOk : kRegister;' 'return kOk;'
+mut flips_back $D 'if (macosPicture(reg)) ' 'if (false) '
+mut flips_back_high $D 'reg == at || reg == at + 1' 'reg == at'
+mut never_flips $D 'for (unsigned i = 0; taken && i < lit.n; i++) {
+            const uint32_t at' 'for (unsigned i = 0; i < 4; i++) {
+            const uint32_t at'
 mut list_too_long $G 'reg >= kRegs[lo].first;' 'true;'
 mut mailbox_open $G 'if (reg == 0x16273 || reg == 0x16274 || reg == 0x1628A)' 'if (false)'
 mut window_anywhere $G 'if (end <= begin || !p.base[n] || !p.inRoom(p.high[n], p.low[n], end - begin + 1ull))' 'if (end <= begin || !p.base[n])'
@@ -90,9 +95,17 @@ mut dead_card $D 'if (at >= kQueueBytes || at % kCommandBytes)' 'if (false)'
 mut memory_beyond $D ' || len > pl.roomSize - a)' ')'
 mut memory_while_running $D 'if (cpu.running)                      // from then on' 'if (false) //'
 mut dark_anywhere $D 'if (!room || !b || ' 'if (!b || '
-mut dark_while_drawn $D 'if (taken)                            // macOS draws there' 'if (false)'
+mut dark_while_drawn $D 'phx_display_overlap(a, b, d.a, phx_display_bytes(&d)) || ' ''
+mut dark_back_buffer $D ' || (d.b && phx_display_overlap(a, b, d.b, phx_display_bytes(&d))))' ')'
+mut other_pipe $D ' || x.pipe != y.pipe)' ')'
+mut fewer $D 't.n < lit.n || ' ''
+mut new_unchecked $D 'phx_displays_not_lit(t, taken ? lit.n : 0,' 'phx_displays_not_lit(t, 4,'
+mut flipped_refused $D 'phx_displays_not_lit(t, taken ? lit.n : 0,' 'phx_displays_not_lit(t, 0,'
+mut metadata_any $G '(!v && zeroOnly(reg))' 'zeroOnly(reg)'
+mut metadata_none $G ' || (!v && zeroOnly(reg))' ''
+mut metadata_hdmi_dp $G ' && dig != 3 && dig != 4;' ' && dig != 3;'
 mut watermark_room $D ' || len > pl.watermarkSize)' ')'
-mut table_unchecked $D ' || (notLit = phx_displays_not_lit(t, io.rd, io.ctx))' ''
+mut table_unchecked $D ' || (notLit = phx_displays_not_lit(t, taken ? lit.n : 0, io.rd, io.ctx))' ''
 mut table_moves $D 'if (taken && (notLit = moved(*t)))' 'if (false)'
 mut table_size $D 'len != sizeof(struct phx_displays)' 'false'
 wait; caught=0; total=0

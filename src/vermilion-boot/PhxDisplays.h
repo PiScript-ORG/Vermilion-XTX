@@ -146,8 +146,9 @@ static inline const char *phx_displays_wrong(const struct phx_displays *t, uint6
 }
 
 // ---- and whether the card does what the table says. rd reads a register (BAR5 dword); offsets: DCN 3.2 segment 2 (0x34C0)
-// + dcn_3_2_0_offset.h, the same as phxhead.h pipeRegs / otgRegs.
-static inline const char *phx_displays_not_lit(const struct phx_displays *t, uint32_t (*rd)(void *ctx, uint32_t dword), void *ctx)
+// + dcn_3_2_0_offset.h, the same as phxhead.h pipeRegs / otgRegs. The first `drawn` entries belong to macOS already: which
+// of its pictures such a pipe shows at the moment is macOS' business.
+static inline const char *phx_displays_not_lit(const struct phx_displays *t, unsigned drawn, uint32_t (*rd)(void *ctx, uint32_t dword), void *ctx)
 {
    const uint64_t fb = (uint64_t)(rd(ctx, 0x3935) & 0xFFFFFFu) << 24;    // DCN_VM_FB_LOCATION_BASE
    for (unsigned i = 0; i < t->n; i++) {
@@ -164,7 +165,7 @@ static inline const char *phx_displays_not_lit(const struct phx_displays *t, uin
          return "a pipe shows another part of memory";
       if ((rd(ctx, 0x3AC7 + h) & 0x3FFFu) + 1 != d->pitch / 4)           // SURFACE_PITCH
          return "a pipe uses another line length";
-      if (((uint64_t)(rd(ctx, 0x3ACB + h) & 0xFFFFu) << 32 | rd(ctx, 0x3ACA + h)) != fb + d->a)
+      if (i >= drawn && ((uint64_t)(rd(ctx, 0x3ACB + h) & 0xFFFFu) << 32 | rd(ctx, 0x3ACA + h)) != fb + d->a)
          return "a pipe shows another picture";
    }
    return (const char *)0;
