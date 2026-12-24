@@ -444,8 +444,6 @@ int PhxBringup::faultDefCtl(int v) {
             gFdFillUsed = gFdFill;
             gFdOns++;
             phxFdNoteAck(acked, us);
-            if (!gFdPowerNotifier)
-                gFdPowerNotifier = registerPrioritySleepWakeInterest(phxFdPowerHandler, this);
         }
     } else if (v == 0) {
         if (gFdOn) {

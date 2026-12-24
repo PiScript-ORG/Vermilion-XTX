@@ -583,6 +583,9 @@ sudo /Library/Vermilion/sbin/phxctl guard status   # is it running?
   with this driver. A card can stay as it is through a restart, and the bring-up refuses such a card (`warm card`).
 - The daemon does the same by itself: once it has started the card, every way back to the firmware framebuffer switches the
   PC off instead of restarting it.
+- When macOS restarts or shuts down, the boot kext (build 130 on) cuts the card off from the PC's memory, so that a card
+  that keeps running cannot write into the memory of the system that starts next. That does not make a restart a
+  substitute for switching off: the card itself still is as it was.
 - `sudo killall shutdown` cancels every planned shutdown, also one you planned yourself. The bring-up does that at its end,
   so it refuses to start while a shutdown is already planned.
 

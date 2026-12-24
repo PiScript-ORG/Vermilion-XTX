@@ -58,8 +58,6 @@ IOReturn PhxBringup::ihEnable() {
     wreg(0x306A, rreg(0x306A) | 1u << 26);           // CP_INT_CNTL_RING0 TIME_STAMP (gfx EOP)
     wreg(0x3085, rreg(0x3085) | 1u << 26);           // CP_ME1_PIPE0_INT_CNTL TIME_STAMP (compute EOP)
     gIhOn = 1;
-    if (!gIhPowerNotifier)
-        gIhPowerNotifier = registerPrioritySleepWakeInterest(phxIhPowerHandler, this);
     IOLog("PhxBringup: IH ring on at 0x%llx (%s), IH_RB_CNTL 0x%08x (polled)\n", gIhPa, vram ? "VRAM" : "system memory", rreg(0x1120));
     return kIOReturnSuccess;
 }

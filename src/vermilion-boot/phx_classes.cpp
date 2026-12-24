@@ -265,6 +265,7 @@ public:
     int faultDefCtl(int v);
     int faultDefStat(char *b, size_t n);
     void faultDefQuiesce();   // restart / power-off: the bits off, the page kept
+    void leaveMemory();       // b130: restart / power-off: the card may no longer reach the PC's memory
     // b127: automatic recovery of a queue stalled by a shader fault (debug.phxrecover, PhxRecover.h, phx_recover.cpp).
     // recoverPoll is called by every fence wait loop that runs without gpuLock (it takes gpuLock itself)
     void recoverPoll();

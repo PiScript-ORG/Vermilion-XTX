@@ -93,7 +93,6 @@ static uint32_t gIhRptr;
 static volatile SInt64 gIhIvs, gIhEop, gIhOther, gIhOverflow;
 static uint32_t gIhLast[8], gIhKey[16], gIhCnt[16], gIhLastSeq;
 static IOSimpleLock *gIhSpin;   // rptr and counters: the MSI filter and debug.phxih_stat both drain
-static IONotifier *gIhPowerNotifier;
 static constexpr uint32_t kIhRingBytes = 256u << 10;
 static int phxIhSysctl SYSCTL_HANDLER_ARGS {
     int v = gIhOn;
@@ -225,7 +224,6 @@ static unsigned int gFdFill = 0, gFdFillUsed = 0;
 static IOBufferMemoryDescriptor *gFdPage;
 static uint64_t gFdPa;
 static uint32_t gFdOns, gFdOffs, gFdKept, gFdAckTimeouts, gFdAckMaxUs;
-static IONotifier *gFdPowerNotifier;
 static int phxFaultDefSysctl SYSCTL_HANDLER_ARGS {
     int v = gFdOn;
     const int err = sysctl_handle_int(oidp, &v, 0, req);
@@ -242,11 +240,6 @@ static int phxFaultDefStatSysctl SYSCTL_HANDLER_ARGS {
     return SYSCTL_OUT(req, b, static_cast<size_t>(len < 0 ? 0 : len) + 1);
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxfaultdef_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxFaultDefStatSysctl, "A", "GFX hub fault default: CNTL, DEFAULT_ADDR, fault STATUS/ADDR, the page and what landed in it (b126; root only)");
-static IOReturn phxFdPowerHandler(void *, void *, UInt32 type, IOService *, void *, vm_size_t) {
-    if ((type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) && gFdOn && gPhx)
-        gPhx->faultDefQuiesce();
-    return kIOReturnSuccess;
-}
 // b127: the boot-arg phxfaultdef=1 turns debug.phxfaultdef on at the claim (claimAccel), before PhxAccel or WindowServer
 // submit anything; without it the boot default stays 0 (b126 behaviour)
 static int gFdBoot = 0;
@@ -358,9 +351,11 @@ static int phxWaitStatSysctl SYSCTL_HANDLER_ARGS {
     return SYSCTL_OUT(req, b, static_cast<size_t>(len) + 1);
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxwait_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, nullptr, 0, phxWaitStatSysctl, "A", "WAITSEQ interrupt-wait counters (WP1 step 3)");
-static IOReturn phxIhPowerHandler(void *, void *, UInt32 type, IOService *, void *, vm_size_t) {
-    if ((type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) && gIhOn && gPhx)
-        gPhx->ihDisable();
+// b130: registered at start; before, only debug.phxih and debug.phxfaultdef had a handler each, once they were switched on
+static IONotifier *gPowerNotifier;
+static IOReturn phxPowerHandler(void *, void *, UInt32 type, IOService *, void *, vm_size_t) {
+    if ((type == kIOMessageSystemWillRestart || type == kIOMessageSystemWillPowerOff) && gPhx)
+        gPhx->leaveMemory();
     return kIOReturnSuccess;
 }
 // b55: debug.phxwait_spin_us / debug.phxwait_step_us: how long WAITSEQ spins before it sleeps, and each sleep step

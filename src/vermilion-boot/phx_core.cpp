@@ -78,11 +78,28 @@ bool PhxBringup::start(IOService *provider) {
     setProperty("phx-fb-aper-len", fbAperLen, 64);
     IOLog("PhxBringup: service up (mmio %s, bar0 %s %llu MiB, debug %d)\n", mmio ? "mapped" : "unmapped",
           fbAper ? "mapped" : "unmapped", (unsigned long long)(fbAperLen >> 20), debug);
+    if (!gPowerNotifier)
+        gPowerNotifier = registerPrioritySleepWakeInterest(phxPowerHandler, this);
     registerService();
     return true;
 }
 
+// b130: the PC restarts or switches off. A card can keep running through a restart (docs/INSTALL.md 7.6), and what its
+// scheduler and queues still write (fences, ring pointers) would go to addresses that belong to the firmware and the next
+// system by then. With PCI bus mastering off, nothing leaves the card any more. The picture stays (scanout reads VRAM),
+// and whoever uses the card next switches the bit on again.
+void PhxBringup::leaveMemory() {
+    if (gIhOn)
+        ihDisable();
+    if (gFdOn)
+        faultDefQuiesce();
+    if (pci)
+        pci->setBusMasterEnable(false);
+    IOLog("PhxBringup: restart or power-off: the card is cut off from system memory\n");
+}
+
 void PhxBringup::stop(IOService *provider) {
+    if (gPowerNotifier) { gPowerNotifier->remove(); gPowerNotifier = nullptr; }
     phxHotplugStop();   // b102: the hot-plug poll first (it reads MMIO and calls PhxAccel)
     phxDpWatchStop();   // b120: the DP stream watcher (it reads MMIO)
     // K-16: the scanout watchdog. The console back first (scan.acquired false), so it does not arm itself again; then
@@ -111,10 +128,8 @@ void PhxBringup::stop(IOService *provider) {
     if (gIhSpin) { IOSimpleLockFree(gIhSpin); gIhSpin = nullptr; }
     if (gVcnLock) { IOLockFree(gVcnLock); gVcnLock = nullptr; }
     gVcnOn = 0;
-    if (gIhPowerNotifier) { gIhPowerNotifier->remove(); gIhPowerNotifier = nullptr; }
     // b126: the GFX hub back to mesboot's fault default before its page goes; a page whose bits did not read back off
     // is left allocated rather than freed under a hub that may still write it
-    if (gFdPowerNotifier) { gFdPowerNotifier->remove(); gFdPowerNotifier = nullptr; }
     if (gFdOn || gFdPage)
         faultDefCtl(0);
     if (gFdPage && !gFdOn) { gFdPage->complete(); gFdPage->release(); gFdPage = nullptr; }
