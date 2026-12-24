@@ -119,7 +119,8 @@ static int use_mc;
 static void gart(void)
 {
    for (uint64_t i = 0; i < GART_N; i++) {
-      uint64_t pte = (FB_PA + i * 4096) | ((getenv("PTE_SYS") && *getenv("PTE_SYS")) ? 0x77 : 0x71);      // VALID | EXEC | READ | WRITE, local FB
+      // XTX fork: VRAM only. With PTE_SYS in the environment this mapped the first 256 MiB of the PC's own memory instead.
+      uint64_t pte = (FB_PA + i * 4096) | 0x71;      // VALID | EXEC | READ | WRITE, local FB
       vw(GART_PT + i * 8, (uint32_t)pte);
       vw(GART_PT + i * 8 + 4, (uint32_t)(pte >> 32));
    }
@@ -234,7 +235,9 @@ static void hqd_program(uint32_t me, uint32_t pipe, uint64_t mqd, uint64_t ring,
 {
    grbm_select(me, pipe, 0, 0);
    wr(SEG0(0x1fab), 0);                                       // deactivate a previously programmed queue
-   wr(SEG0(0x1fb3), 0); wr(SEG0(0x323f), 0); wr(SEG0(0x3240), 0);
+   // XTX fork: CP_HQD_PQ_WPTR_LO / _HI. They were written as SEG0(0x323f) / SEG0(0x3240), the absolute addresses with
+   // the segment base added once more, and landed in the display block (DSCL2_SCL_VERT_FILTER_INIT_BOT_C, _BLACK_COLOR).
+   wr(SEG0(0x1fb3), 0); wr(SEG0(0x1fdf), 0); wr(SEG0(0x1fe0), 0);
    wr(SEG0(0x1fac), 0);                                       // HQD_VMID
    wr(SEG0(0x1fb8), 0);                                       // doorbell off while programming
    wr(SEG0(0x1fa9), (uint32_t)(VA(mqd) & 0xfffffffc)); wr(SEG0(0x1faa), (uint32_t)(VA(mqd) >> 32));
@@ -271,7 +274,7 @@ static void kiq_test(void)
       printf("doorbell write kr=0x%x\n", kr);
    } else {
       grbm_select(3, 1, 0, 0);
-      wr(SEG0(0x323f), 5); wr(SEG0(0x3240), 0);
+      wr(SEG0(0x1fdf), 5); wr(SEG0(0x1fe0), 0);
    }
    usleep(100000);
    // second test: SET_UCONFIG_REG SCRATCH_REG0 = 0xDEADBEEF (MMIO side effect, no memory involved)
@@ -295,7 +298,7 @@ static void kiq_test(void)
    grbm_select(3, 1, 0, 0);
    printf("kiq rptr after map=%u\n", rd(SEG0(0x1fb3)));
    grbm_select(3, 1, 0, 0);
-   uint32_t rp = rd(SEG0(0x1fb3)), act = rd(SEG0(0x1fab)), wp = rd(SEG0(0x323f));
+   uint32_t rp = rd(SEG0(0x1fb3)), act = rd(SEG0(0x1fab)), wp = rd(SEG0(0x1fdf));
    grbm_select(0, 0, 0, 0);
    printf("kiq: active=%u rptr=%u wptr=%u target=0x%08x wb_rptr=0x%08x\n", act, rp, wp, vr(TESTBUF), vr(KIQ_WB));
 }
@@ -356,7 +359,7 @@ static int mes_submit(void *pkt, size_t size, size_t api_status_off, const char 
       if (vr(SCH_WB + 32) == (uint32_t)sch_seq) break;
    }
    grbm_select(3, 0, 0, 0);
-   printf("  sched hqd: rptr=%u wptr_lo=%u dbctl=0x%08x active=%u\n", rd(SEG0(0x1fb3)), rd(SEG0(0x323f)), rd(SEG0(0x1fb8)), rd(SEG0(0x1fab)));
+   printf("  sched hqd: rptr=%u wptr_lo=%u dbctl=0x%08x active=%u\n", rd(SEG0(0x1fb3)), rd(SEG0(0x1fdf)), rd(SEG0(0x1fb8)), rd(SEG0(0x1fab)));
    grbm_select(0, 0, 0, 0);
    uint32_t f = vr(SCH_WB + 32), st = vr(SCH_WB + 64);
    printf("mes %s: fence=%u (want %llu) status=%u -> %s\n", what, f, (unsigned long long)sch_seq, st, (f == sch_seq && st) ? "OK" : "TIMEOUT");
@@ -405,7 +408,7 @@ static void compute_via_mes(void)
    if (env_on("VM8")) { vm8_test(); return; }
    if (getenv("MESBOOT_VMT") && *getenv("MESBOOT_VMT")) {
       // GPU write into SYSTEM memory through a context0 (GART) mapping, PTE SYSTEM|SNOOPED
-      uint64_t phys = 0, len = 0, val = 0;
+      uint64_t phys = 0, len = 0;
       kern_return_t kr = sm(1, 1 << 20, 0, &phys, &len);
       printf("sysmem alloc kr=0x%x phys=0x%llx len=0x%llx\n", kr, (unsigned long long)phys, (unsigned long long)len);
       if (kr) return;
