@@ -209,11 +209,17 @@ struct SmuTables {
 };
 // 0x19-0x1C set a soft or hard clock limit, 0x1D-0x1F only ask; argument = clock << 16 | MHz. Set: the memory clock only,
 // up to just above the top level of these cards (1249 MHz). Ask: memory and fabric clock.
-constexpr uint32_t kClkUclk = 2, kClkFclk = 3, kUclkMaxMHz = 1300;
+// b131, the temperature guard's brake (tools/phxctl/gputemp.h): the soft maximum of the graphics core's clock, from the
+// lowest level Linux has for this chip to about what the card reaches by itself, or 0xFFFF, with which Linux gives the
+// choice back to the card. A soft maximum can only make the card slower. Its minimum and its hard limits stay closed.
+constexpr uint32_t kClkGfx = 0, kClkUclk = 2, kClkFclk = 3, kUclkMaxMHz = 1300;
+constexpr uint32_t kSetSoftMax = 0x1A, kGfxMinMHz = 500, kGfxTopMHz = 2500, kNoLimit = 0xFFFF;
 inline Why smuClock(uint64_t msg, uint64_t arg) {
     const uint64_t clk = arg >> 16, mhz = arg & 0xFFFFu;
     if (msg >= 0x1D && msg <= 0x1F)
         return clk == kClkUclk || clk == kClkFclk ? kOk : kSmuMessage;
+    if (clk == kClkGfx)
+        return msg == kSetSoftMax && ((mhz >= kGfxMinMHz && mhz <= kGfxTopMHz) || mhz == kNoLimit) ? kOk : kSmuMessage;
     return msg >= 0x19 && msg <= 0x1C && clk == kClkUclk && mhz <= kUclkMaxMHz ? kOk : kSmuMessage;
 }
 // The display mailbox (dalsmc.h): 0x09 / 0x0A set a hard limit, 0x0B / 0x0C ask, for the clocks the display side owns, up

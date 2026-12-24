@@ -7,8 +7,9 @@
 // The card model is only as deep as the scripts look. The PSP bootloader takes four commands, then the secure OS runs;
 // the power controller answers once its firmware is loaded; the graphics core is up after AUTOLOAD_RLC and
 // EnableAllSmuFeatures; it draws little power once clock gating is on and both SDMA engines are idle (their status
-// registers; RLC_RLCS_SDMA_INT_STAT stays at 0x300, as on a real RX 7900 XTX). The state lives in $FAKE (card, vram:
-// mapped files), so every phxctl process sees the same card.
+// registers; RLC_RLCS_SDMA_INT_STAT stays at 0x300, as on a real RX 7900 XTX). Busy, it runs at 2400 MHz and draws 250 W,
+// or as fast as a limit of its core clock lets it, and less then. The state lives in $FAKE (card, vram: mapped files), so
+// every phxctl process sees the same card.
 //
 // Time: phxctl's waits (PHX_NAP) take a fiftieth of what they say, and its clock (PHX_NOW) counts what they say, plus the
 // four seconds the kext spends on a power controller that does not answer. No phxctl, a guard left behind included, lives
@@ -17,7 +18,8 @@
 // $FAKE/log gets one line for everything that reached the card, in order:
 //   wreg <reg> <value> | smn <dword> <value> | raw <cmd> <6 words> | loadfw <type> <fw_buf offset> <size> | autoload |
 //   ring create|destroy | smu <msg> <arg> | dal <msg> <arg> | vramw <offset> <value> | stage <fw_buf offset> <first dword>
-// and "kext: ..." for every IOLog line, so a refusal shows as "kext: PhxBringup: refused ...".
+// and "kext: ..." for every IOLog line, so a refusal shows as "kext: PhxBringup: refused ...". What the temperature guard's
+// own process sends (it leads a session of its own) ends with " #guard".
 //
 // Knobs (environment; default = a cold card on which everything works):
 //   SIM_SOS=<v>              C2PMSG_81 before the start-up (default 0 = cold); SIM_BL=<v> C2PMSG_35 (default: 0x80000000,
@@ -33,6 +35,7 @@
 //   SIM_TEMPS="a b c"        hotspot per metrics read in C, the last one repeats (default 45); - = answered OK, but the
 //                            card wrote no table; SIM_MEM=<C> memory temperature (default: 8 below the hotspot)
 //   SIM_FAN_STUCK=1          the fan never turns (else: 40 % from a hotspot of 70 C on); SIM_WATTS=<W> board power, always
+//   SIM_NO_BRAKE=1           a core clock limit is answered OK and changes nothing; SIM_CLOCK=<MHz> the busy card's own clock
 //   SIM_SHUTDOWN=<C>         software_shutdown_temp in the card's power table (default 118; 0 = an empty table)
 //   SIM_SMU_DEAD_AFTER=<n>   the power controller answers n messages, then never again
 //   SIM_SMU_NO=<log line>    the message with this log line (a prefix is enough) is answered, with "Failed"
@@ -68,7 +71,7 @@ static constexpr size_t kVram = 0x10000000;                                 // t
 static constexpr uint32_t kRing = 0x3000000, kSmuTable = 0x9000000;
 struct Card {
     uint32_t magic, reg[kRegs];
-    uint32_t sos, blError, smuUp, smuMsgs, featuresOn, autoload, metricsReads;
+    uint32_t sos, blError, smuUp, smuMsgs, featuresOn, autoload, metricsReads, maxClock;
     uint64_t ringMc;
     // what the kext keeps between calls
     uint32_t smnIndex; phxguard::SmuFirmware smuFw; phxguard::SmuTables smuTables; SInt32 refused; uint32_t why, what, value;
@@ -81,10 +84,12 @@ static uint32_t envHex(const char *name, uint32_t dflt) { const char *v = getenv
 static const char *dir() { const char *d = getenv("FAKE"); if (!d || !*d) { fprintf(stderr, "fakecard: FAKE is not set\n"); exit(99); } return d; }
 static void logLine(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void vlogLine(const char *pre, const char *fmt, va_list ap) {
+    static const bool guard = getsid(0) == getpid();
     char b[400], p[400];
-    int n = snprintf(b, sizeof(b), "%s", pre);
-    n += vsnprintf(b + n, sizeof(b) - static_cast<size_t>(n) - 1, fmt, ap);
-    if (b[n - 1] != '\n') b[n++] = '\n';
+    int n = snprintf(b, sizeof(b) - 10, "%s", pre);
+    n += vsnprintf(b + n, sizeof(b) - static_cast<size_t>(n) - 10, fmt, ap);
+    if (b[n - 1] == '\n') n--;
+    n += snprintf(b + n, 10, guard ? " #guard\n" : "\n");
     snprintf(p, sizeof(p), "%s/log", dir());
     int f = open(p, O_WRONLY | O_APPEND | O_CREAT, 0644);
     if (f < 0 || write(f, b, static_cast<size_t>(n)) != n) { fprintf(stderr, "fakecard: cannot write %s\n", p); exit(99); }
@@ -148,11 +153,15 @@ static void metrics() {   // SmuMetrics_t, smu13_driver_if_v13_0_0.h
     if (word == "-") return;
     const int t = atoi(word.c_str());
     const bool idle = (card->reg[0xEC49] & 1) && (cardRead(0x1285) & cardRead(0x1885) & 1), fan = t >= 70 && !getenv("SIM_FAN_STUCK");
+    const uint32_t own = envHex("SIM_CLOCK", 2400), clock = card->maxClock && card->maxClock < own && !getenv("SIM_NO_BRAKE") ? card->maxClock : own;
+    const uint32_t watts = idle ? 66 : 70 + clock * 180 / 2400;
     memset(vram + kSmuTable, 0, 392);
+    put16(kSmuTable + 54, clock);                                           // AverageGfxclkFrequencyPreDs, PostDs: before and
+    put16(kSmuTable + 56, idle ? 31 : clock);                               //   after deep sleep
     put16(kSmuTable + 80, card->metricsReads);                              // MetricsCounter
     put16(kSmuTable + 104, idle ? 1 : 100);                                 // AverageGfxActivity
-    put16(kSmuTable + 116, idle ? 54 : 230);                                // AverageSocketPower
-    put16(kSmuTable + 118, envHex("SIM_WATTS", idle ? 66 : 250));           // AverageTotalBoardPower
+    put16(kSmuTable + 116, idle ? 54 : watts - 20);                         // AverageSocketPower
+    put16(kSmuTable + 118, envHex("SIM_WATTS", watts));                     // AverageTotalBoardPower
     for (uint32_t i = 0; i < 13; i++) put16(kSmuTable + 120 + 2 * i, static_cast<uint32_t>(i == 1 ? t : t > 8 ? t - 8 : 0));
     put16(kSmuTable + 128, envHex("SIM_MEM", static_cast<uint32_t>(t > 8 ? t - 8 : 0)));
     vram[kSmuTable + 150] = fan ? 40 : 0;                                   // AvgFanPwm
@@ -258,6 +267,7 @@ struct PhxBringup {
         case 0x0C: *after = card->featuresOn ? lo : 0; break;
         case 0x0D: *after = card->featuresOn ? hi : 0; break;
         case 0x12: if (arg == 5) metrics(); else if (arg == 1) powerTable(); break;
+        case 0x1A: if (arg >> 16 == 0) card->maxClock = arg - 1; break;     // SetSoftMaxByFreq, the graphics core: rounded down
         }
         return r;
     }

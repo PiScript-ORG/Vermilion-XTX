@@ -33,9 +33,9 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
 | `SUITE=edidsrc_test.sh hostsuite.sh` | 10/10: K-18, the pipe-0 EDID source follows the board connector table, also for a DVI/HDMI monitor on a DP port; the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 4 mutations |
 | `SUITE=edidgen_test.sh hostsuite.sh` | 28/28: the EDID made from the scanned-out timing, and the refresh measurement (known timings, random register files, the driver glue on simulated registers); 19 mutations |
-| `SUITE=regguard_test.sh hostsuite.sh` | 104/104: the card guard of kext b128 / b129 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 59 mutations; about 45 s |
-| `SUITE=tempguard_test.sh hostsuite.sh` | 118/118: the temperature guard (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 61 mutations; about 75 s |
-| `SUITE=bringup_test.sh hostsuite.sh` | 321/321: the whole start-up on the same simulated card: the order, 18 refusals, each of its 180 steps failing once, wrong answers and heat; 78 mutations; about 65 s |
+| `SUITE=regguard_test.sh hostsuite.sh` | 111/111: the card guard of kext b128 / b129 / b131 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 65 mutations; about 45 s |
+| `SUITE=tempguard_test.sh hostsuite.sh` | 171/171: the temperature guard with its brake (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 93 mutations; about 90 s |
+| `SUITE=bringup_test.sh hostsuite.sh` | 332/332: the whole start-up on the same simulated card: the order, 18 refusals, each of its 181 steps failing once, wrong answers and heat; 84 mutations; about 70 s |
 | `SUITE=airruntime_test.sh hostsuite.sh` | 19/19: the shader reader: the functions `llvm.sh` checks for against the ones the plugin looks up, the installer in a fake root; 7 mutations |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
 | `alltest.sh` | 14/14 |

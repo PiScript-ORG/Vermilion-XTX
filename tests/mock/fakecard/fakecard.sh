@@ -43,6 +43,7 @@ fc_build() {
   if grep -qaE '/sbin/|/var/' "$1/phxctl"; then
     rm -f "$1/phxctl"; echo "fakecard.sh: this phxctl names a real system command or file: refusing to run it"; return 1; fi; }
 
+room() { while [ "$(jobs -rp | wc -l)" -ge "$1" ]; do /bin/sleep 0.05; done; }   # room <n>: waits until fewer than n background jobs run
 fc_md5() { md5 -q "$1" 2>/dev/null || md5sum "$1" | cut -d' ' -f1; }
 fc_copy() {   # fc_copy <script> <dir>: into the fake world, with the two absolute commands redirected and the fake firmware's md5
   local d=$W/root/$2/$1

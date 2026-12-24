@@ -18,8 +18,9 @@ ok() { if eval "$2"; then PASSN=$((PASSN + 1)); echo "PASS  $1"; else FAILN=$((F
 fc_build "$T"; ok fakecard_builds '[ $? = 0 ]'
 
 # Every check t_<name> runs in a subshell and a world of its own; an export of a knob stays in there.
-# what reached the card, without the temperature readings (a marker, an HDP flush, the message)
-card() { grep -vE '^(kext:|shutdown|killall|smu 0x12 0x5$|vramw 0x9000[0-9a-f]{3} 0xffffffff$|wreg 0xe17 0x0$)' "$FAKE/log"; }
+# what the start-up sent to the card, without the temperature readings (a marker, an HDP flush, the message)
+card() { grep -vE '^(kext:|shutdown|killall|smu 0x12 0x5$|vramw 0x9000[0-9a-f]{3} 0xffffffff$|wreg 0xe17 0x0$)|#guard$' "$FAKE/log"; }
+slow() { local i; for i in $(seq 1 60); do grep -q "^smu 0x1a 0x1f5 #guard$" "$FAKE/log" && return 0; sleep 0.05; done; return 1; }   # the guard has the brake on
 last() { echo "$OUT" | tail -1; }
 need() { eval "$2" || { echo "    $1"; return 1; }; }
 running() { "$T/phxctl" guard status | grep -q "^guard: running"; }
@@ -37,9 +38,10 @@ t_good() {
   need "PSP commands" '[ "$(awk "\$1 == \"loadfw\" {printf \"%s \", \$2} \$1 == \"raw\" || \$1 == \"ring\" || \$1 == \"autoload\" {printf \"%s:%s \", \$1, \$2}" "$FAKE/log")" = \
     "ring:create raw:0x20 18 raw:0x5 71 72 87 88 89 90 91 92 93 94 95 96 97 33 34 81 82 68 69 20 21 26 48 25 7 8 autoload: " ]' || r=1
   need "power controller, in the order of Linux" '[ "$(card | awk "\$1 == \"smu\" {printf \"%s:%s \", \$2, \$3}")" = \
-    "0x3:0x0 0x2:0x0 0xe:0x80 0xf:0x9000000 0x10:0x80 0x11:0x9100000 0x12:0x1 0x36:0x0 0x6:0x0 0xd:0x0 0xc:0x0 " ]' || r=1
+    "0x3:0x0 0x2:0x0 0xe:0x80 0xf:0x9000000 0x10:0x80 0x11:0x9100000 0x12:0x1 0x36:0x0 0x6:0x0 0xd:0x0 0xc:0x0 0xc:0x0 0x1a:0x1f5 0xc:0x0 0x1a:0xffff " ]' || r=1
+  need "the brake is on before anything runs, and off once the power saving is on" '[ "$(card | awk "\$1 \" \" \$2 == \"smu 0x1a\" {printf \"%s \", \$3} \$1 == \"mesboot\" && !m++ || \$2 == \"0xec49\" {printf \"%s \", \$2}")" = "0x1f5 gart 0xec49 0xffff " ]' || r=1
   need "queues, and a look at the temperature after each step" '[ "$(sed "1,/^wreg 0xa803 0x1000000$/d; /^vramw 0xa1e2000 /,\$d" "$FAKE/log" | awk "/^mesboot/ {printf \"%s, \", \$0} /^smu 0x12 0x5$/ {printf \"T, \"}")" = \
-    "T, mesboot gart mc, T, mesboot mes, T, mesboot kiqres mc, T, mesboot schedkiq mc, T, mesboot cs mc ADOPT, T, mesboot gfxq mc, T, " ]' || r=1
+    "T, T, T, mesboot gart mc, T, mesboot mes, T, mesboot kiqres mc, T, mesboot schedkiq mc, T, mesboot cs mc ADOPT, T, mesboot gfxq mc, T, " ]' || r=1
   need "then the power saving" '[ "$(sed "1,/^mesboot gfxq/d" "$FAKE/log" | awk "\$2 == \"0xf89a\" || \$2 == \"0xf8ba\" || \$2 == \"0xec49\" {printf \"%s \", \$2}")" = "0xf89a 0xf8ba 0xec49 " ]' || r=1
   need "the guard has the limit of an evening" 'grep -q "on, limit 105 C" "$FAKE/guard.log"' || r=1
   need "the log of the firmware" '[ "$(grep -c "^loadfw" "$W/root/fwaddr.log")" = 27 ] && grep -q "^TMR: the PSP asks for 0x1300000 bytes" "$W/root/fwaddr.log"' || r=1
@@ -50,7 +52,7 @@ t_by_hand() { fc_world; fc bringup_navi31.sh; [ $RC = 0 ] && [ "$(last)" = "gfx 
 t_zero_file_repaired() { fc_world; echo short > "$W/root/fw/navi31/zero-1m.bin"; up && [ "$(wc -c < "$W/root/fw/navi31/zero-1m.bin" | tr -d ' ')" = 1048576 ]; }
 t_tmr_bigger() { fc_world; export SIM_TMR=0x1400000; up && grep -q "^raw 0x5 0x6000000 0x80 0x1400000 " "$FAKE/log"; }
 t_tmr_unknown() { fc_world; export SIM_TMR=0; up && grep -q "^raw 0x5 0x6000000 0x80 0x1300000 " "$FAKE/log"; }
-t_other_features() { fc_world; export SIM_FEATURES="0x0 0x71000000"; up; }
+t_other_features() { fc_world; export SIM_FEATURES="0x0 0x71000002"; up; }
 t_limits_odd() { fc_world; export SIM_SHUTDOWN=0; up && echo "$OUT" | grep -q "^WARNING: the heat limits"; }
 t_cg_readback() { fc_world; export SIM_REG_STUCK=0xec48; up && echo "$OUT" | grep -q "WARNING: clock gating does not read back"; }
 # the md5 sums in the script are the ones of tools/firmware/fw.lock
@@ -99,10 +101,10 @@ t_planned() { fc_world; : > "$FAKE/timer"; refused "a shutdown is already planne
 t_no_timer() { fc_world; export SIM_NO_SHUTDOWN=1; refused "the timer did not start" "^(shutdown -h [+]3|killall shutdown)$"; }
 
 # --- 3. and 4. it stops
-stopped() {   # stopped <its reason, ERE>: said so, the timer runs, and once the power controller works, the guard too
+stopped() {   # stopped <its reason, ERE>: said so, the timer runs, and once the power controller works, the guard too, which keeps the card slow
   fc navi31_up.sh
   [ $RC = 1 ] && last | grep -Eq "^navi31 NOT up: .*$1.*The PC switches itself off within 3 minutes" && [ -e "$FAKE/timer" ] && ! grep -q "^killall" "$FAKE/log" || return 1
-  ! grep -q "^smu 0x6 " "$FAKE/log" || [ -e "$FAKE/off" ] || running; }
+  ! grep -q "^smu 0x6 " "$FAKE/log" || [ -e "$FAKE/off" ] || { running && { [ -n "${SIM_FAIL:-}" ] || slow; }; }; }
 no() { ! grep -Eq "$1" "$FAKE/log"; }   # and this did not happen any more
 t_step() {   # t_step <log line>: this one fails; what was sent is what a good start sends, and ends there
   local n; fc_world; export SIM_FAIL="$1\$"; stopped . || { echo "    $1: exit $RC, $(last | cut -c1-160)"; return 1; }
@@ -135,6 +137,10 @@ t_hot() { fc_world; export SIM_TEMPS="45 45 95"; stopped "TOO HOT: hotspot 95 C"
 t_hot_memory() { fc_world; export SIM_MEM=95; stopped "TOO HOT: .* memory 95 C" && no "^mesboot"; }
 t_hot_at_last() { fc_world; export SIM_TEMPS="45 45 45 45 45 45 45 45 96"; stopped "TOO HOT"; }
 t_hot_goes_off() { t_hot || return 1; local i; for i in $(seq 1 100); do [ -e "$FAKE/off" ] && break; sleep 0.1; done; grep -q "^shutdown -h now" "$FAKE/log"; }   # it does not wait for the timer
+t_no_brake() { fc_world; export SIM_NO_BRAKE=1; up && echo "$OUT" | grep -q "^WARNING: the card does not slow down when told to"; }
+t_brake_refused() { fc_world; export SIM_SMU_NO="smu 0x1a"; up && echo "$OUT" | grep -q "^WARNING: the card does not slow down when told to"; }
+t_brake_silent() { fc_world; export SIM_FAIL="smu 0x1a 0x1f5"; up && echo "$OUT" | grep -q "^WARNING: the card does not slow down when told to"; }
+t_brake_stuck() { fc_world; export SIM_SMU_NO="smu 0x1a 0xffff"; stopped "phxctl brake: the power controller did not answer OK" && no "^killall" && ! grep -q "calm down" <<< "$OUT"; }
 t_sdma_fails() { fc_world; export SIM_FAIL='wreg 0xf8ba 0x8084000$'; stopped "sdma_idle.sh" && no "^wreg 0xa980"; }
 t_cg_fails() { fc_world; export SIM_FAIL='wreg 0x18bc 0x400002$'; stopped "gfx_cg.sh"; }
 t_still_full_power() { fc_world; export SIM_WATTS=250; stopped "NOT idle, the card still draws full power" && no "^killall"; }
@@ -144,11 +150,11 @@ t_timer_stuck() { fc_world; export SIM_TIMER_STUCK=1; fc navi31_up.sh; [ $RC = 1
 t_timer_lost() { fc_world; export SIM_TIMER_LOST=1 SIM_MES='s/ack17=0x1 /ack17=0x0 /'; stopped "the GART did not come up" && [ "$(grep -c "^shutdown -h +3" "$FAKE/log")" = 2 ]; }
 
 one() { local r; "$@"; r=$?; [ -z "${W:-}" ] || { fc_end; rm -rf "$W"; }; return $r; }   # one check, and nothing of it left behind
-JOBS=0; NAMES=
-start() {   # start <name> <command...>: up to four at a time
+NAMES=
+start() {   # start <name> <command...>: up to five at a time
   local n=$1; shift; NAMES="$NAMES $n"
   ( one "$@" > "$T/out.$n" 2>&1; echo $? > "$T/rc.$n" ) &
-  JOBS=$((JOBS + 1)); [ $((JOBS % 4)) -ne 0 ] || wait; }
+  room 5; }
 finish() {
   local n; wait
   for n in $NAMES; do ok "$n" '[ "$(cat "$T/rc.$n" 2>/dev/null)" = 0 ]'; [ "$(cat "$T/rc.$n")" = 0 ] || sed 's/^/    /' "$T/out.$n"; done; NAMES=; }
@@ -157,7 +163,7 @@ for n in $ALL; do start "$n" "t_$n"; done; finish
 
 # every single step: all different lines of a good start
 fc_world; up; ok good_start_recorded '[ $? = 0 ]'; card > "$T/good"; fc_end; rm -rf "$W"
-awk '$1 != "smn" && !seen[$0]++' "$T/good" > "$T/steps"
+awk '$1 != "smn" && $0 != "smu 0x1a 0x1f5" && !seen[$0]++' "$T/good" > "$T/steps"   # the brake may fail: t_brake_*
 ok steps_found '[ "$(wc -l < "$T/steps")" -gt 130 ]'
 i=0; while IFS= read -r l; do i=$((i + 1)); start "step_$(echo "$l" | tr -c 'a-z0-9\n' _)" t_step "$l"; done < "$T/steps"; finish
 
@@ -176,7 +182,7 @@ PY
   ( export FC_SCRIPTS=$d; r=MISSED; for c in $3; do case "$c" in step:*) set -- t_step "$(echo "${c#step:}" | tr , ' ')";; *) set -- "t_$c";; esac
       [ "$(type -t "$1")" = function ] || { r="BAD (there is no $1)"; break; }
       ( one "$@" ) > /dev/null 2>&1 || { r="CAUGHT ($c)"; break; }; done; echo "$r" > "$d.rc" ) &
-  JOBS=$((JOBS + 1)); [ $((JOBS % 4)) -ne 0 ] || wait; }
+  room 5; }
 U=navi31_up.sh; B=bringup_navi31.sh
 mut root_ignored $U no_root '[ "$(id -u)" = 0 ] || no "run this as root (sudo)"' ':'
 mut trip_ignored $U tripped 'if [ -e "$TRIPPED" ]; then no' 'if false; then no'
@@ -209,7 +215,13 @@ mut guard_ignored $U no_guard 'P guard; [ $rc = 0 ] || fail "$out"' 'P guard'
 mut no_guard $U good 'step "temperature guard" P guard; [ $rc = 0 ] || fail "$out"' ''
 mut timer_kept $U good '/usr/bin/killall shutdown 2>/dev/null' ':'
 mut timer_unchecked $U timer_stuck 'if pgrep -x shutdown >/dev/null 2>&1; then fail' 'if false; then fail'
-mut failure_unwatched $U hot '  P guard 95 2>&1 | tail -1 ' '  : '
+mut failure_unwatched $U hot '  P guard 95 slow 2>&1 | tail -1 ' '  : '
+mut failure_fast $U gart_ack 'P guard 95 slow' 'P guard 95'
+mut no_brake $U good 'P brake; brake=$rc' 'P temps; brake=$rc'
+mut brake_warning_hidden $U no_brake 'echo "WARNING: the card does not slow down' 'true "the card does not slow down'
+mut brake_left_on $U cg_stuck 'step "brake off" P brake off;' 'rc=0;'
+mut brake_off_unchecked $U brake_stuck '[ $brake != 0 ] || fail "$out"' 'true'
+mut brake_off_needed $U brake_refused '[ $brake != 0 ] || fail "$out"' 'fail "$out"'
 mut failure_watched_late $U hot_goes_off 'P guard 95' 'P guard'
 mut failure_cancels $U hot 'fail(){ echo "FAILED: $1"' 'fail(){ echo "FAILED: $1"; /usr/bin/killall shutdown'
 mut lost_timer_ignored $U timer_lost '  pgrep -x shutdown >/dev/null 2>&1 || ( /sbin/shutdown -h +3' '  true || ( /sbin/shutdown -h +3'

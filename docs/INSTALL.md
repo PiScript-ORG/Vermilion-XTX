@@ -586,17 +586,29 @@ yours.
 `phxctl guard` is a small process of its own (root, logs to `/var/log/phxguard.log`). The bring-up starts it, and it reads
 the card's temperatures once a second. The card's own protection stays in charge: its firmware controls the fan, lowers the
 clocks at its limits (110 °C hotspot, 108 °C memory) and trips at 118 °C. The guard is a second line below that, for the
-case that this driver, which is not AMD's, brings the card into a state its firmware cannot cool. It switches the **PC** off
-when
+case that this driver, which is not AMD's, brings the card into a state its firmware cannot cool. It does two things.
+
+**It brakes.** From 90 °C at the hotspot (95 °C at the memory) it lowers the highest clock the graphics core may use, a
+little every second and more the hotter the card is, down to 500 MHz, and gives it back from 87 °C on. A healthy card stays
+below that under full load, so it never notices. One with a dusty cooler or a hot room settles just under 90 °C and gets a
+little slower instead of running into its limit of 110 °C. It is the message Linux sends for a lower clock level; it can
+make the card slower, never faster. `brake: core clock at most ... MHz` and `brake off after ... s` in the log say when.
+
+**It switches the PC off** when
 
 - hotspot or memory is at or above 105 °C three times in a row (95 °C after a bring-up that failed),
 - the card has not told its temperature for 20 seconds, or
 - the hotspot is at 85 °C or more and the fan has stood still for 10 seconds.
 
 ```sh
-sudo /Library/Vermilion/sbin/phxctl temps          # temperatures, fan and power right now
+sudo /Library/Vermilion/sbin/phxctl temps          # temperatures, fan, power and core clock right now
 sudo /Library/Vermilion/sbin/phxctl guard status   # is it running?
 ```
+
+- The bring-up has the brake on as well (`brake: ok: core clock ... -> 500 MHz`): until the power saving is on, the card
+  creeps at its lowest clock instead of heating up at full power. That is also the proof on every boot that the brake works;
+  if the card does not follow, the log says `WARNING: the card does not slow down when told to`. After a bring-up that
+  failed, the card stays that slow until the PC is off.
 
 - After it switched the PC off, the reason is in `/var/db/phxguard.tripped`. While that file exists, the bring-up refuses to
   start the card. Find out why first (fan, dust, the log), then remove it: `sudo rm /var/db/phxguard.tripped`.
@@ -639,7 +651,7 @@ GPU up and gives apps Metal, while WindowServer stays on the firmware framebuffe
    ```
 
    Each boot starts with a `== <date> <time> phxboot(navi31, ...)` header; look at the last one. This boot should show
-   `== bring-up + claim ==`, `idle: ok`, `guard: on, the PC goes off at 105 C`, `navi31 up: compute + gfx queues ready, power saving and
+   `== bring-up + claim ==`, `brake: ok`, `idle: ok`, `guard: on, the card slows down from 90 C (memory 95 C), the PC goes off at 105 C`, `navi31 up: compute + gfx queues ready, power saving and
    temperature guard on`, `NMXAccel up`, `no desktop arm: GOP + Metal for apps` and `done <time>`. If `/var/log/phxboot.log` does not exist, the daemon never ran: the GPU stays unaccelerated
    until sections 6 and 7 are done. `phx-stage` = `E3` does not mean the bring-up happened.
 

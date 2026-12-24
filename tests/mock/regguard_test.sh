@@ -56,10 +56,13 @@ ok smu_senders_known '[ "$(code "$SRC/phx_debug.cpp" | grep -c "owner->smuMessag
 ok no_switch '! grep -iE "sysctl|boot-arg|PE_parse|debugEnabled" "$SRC/PhxRegGuard.h" | grep -qv "^//" && grep -A2 "phxregguard, CTLTYPE_STRING" "$SRC/phx_sysctl.cpp" | grep -q "CTLFLAG_RD |"'
 ok sysctl_registered 'grep -q "sysctl_register_oid(&sysctl__debug_phxregguard)" "$SRC/phx_client.cpp" && grep -q "sysctl_unregister_oid(&sysctl__debug_phxregguard)" "$SRC/phx_core.cpp"'
 ok mesboot_stops 'grep -A3 "kr == kIOReturnNotPermitted" "$REPO/tools/phxctl/mesboot.c" | grep -q "exit(4);"'
+# the guard asks for no clock that the kext refuses, and the other way round nothing is open that it does not use
+c_enum() { sed -nE "s/^ *$1 = ([0-9xF]+),.*/\1/p" "$REPO/tools/phxctl/gputemp.h"; }
+ok brake_clocks_agree 'grep -q "kSetSoftMax = 0x1A, kGfxMinMHz = $(c_enum GPU_CLOCK_MIN), kGfxTopMHz = $(c_enum GPU_CLOCK_TOP), kNoLimit = $(c_enum GPU_CLOCK_FREE);" "$SRC/PhxRegGuard.h"'
 ok build_129 '[ "$(sed -n "s/^#define PHX_KEXT_BUILD \([0-9]*\)u.*/\1/p" "$SRC/PhxBringup.cpp")" -ge 129 ]'
 
 # --- 4. mutations: up to four at a time, each in its own copy
-JOBS=0; NAMES=
+NAMES=
 mut() {   # mut <name> <file> <text found exactly once> <replacement>
   local d=$T/mut.$1 f; mkdir -p "$d/src"; NAMES="$NAMES $1"
   for f in $FILES; do cp "$SRC/$f" "$d/src/"; done
@@ -71,7 +74,7 @@ if s.count(a) != 1: sys.exit(1)
 open(p, 'w').write(s.replace(a, b))
 PY
   ( unit "$d/src" "$d" -w; echo $? > "$d/rc"; rm -rf "$d/card" "$d/t" "$d/src" ) &
-  JOBS=$((JOBS + 1)); [ $((JOBS % 4)) -ne 0 ] || wait; }
+  room 5; }
 G=PhxRegGuard.h
 mut open_mp0_thm_smuio $G '{0x1A8EE, 0x1A8F0},' '{0x16000, 0x1A8F0},'
 mut open_clk $G '{0x1A8EE, 0x1A8F0},' '{0x1A8EE, 0x1BFFF},'
@@ -129,6 +132,12 @@ mut smu_table_failed phx_debug.cpp 'if (r == kIOReturnSuccess && resp == 1)' 'if
 mut smu_refusal_silent phx_debug.cpp 'const auto refuse = [a](uint32_t why = phxguard::kSmuMessage) {' 'const auto refuse = [a](uint32_t why = phxguard::kSmuMessage) { if (why) return kIOReturnNotPermitted;'
 mut uclk_ceiling $G 'clk == kClkUclk && mhz <= kUclkMaxMHz ? kOk' 'clk == kClkUclk ? kOk'
 mut uclk_max $G 'kUclkMaxMHz = 1300;' 'kUclkMaxMHz = 1301;'
+mut brake_too_low $G 'kGfxMinMHz = 500,' 'kGfxMinMHz = 0,'
+mut brake_too_high $G 'kGfxTopMHz = 2500,' 'kGfxTopMHz = 2501,'
+mut brake_any $G 'mhz <= kGfxTopMHz) ||' 'mhz <= 0xFFFFu) ||'
+mut brake_not_off $G ' || mhz == kNoLimit) ? kOk' ') ? kOk'
+mut brake_minimum $G 'return msg == kSetSoftMax && ' 'return '
+mut brake_other_clock $G 'if (clk == kClkGfx)' 'if (clk <= 1)'
 mut clock_any $G 'msg <= 0x1C && clk == kClkUclk && ' 'msg <= 0x1C && '
 mut clock_unchecked phx_debug.cpp 'if (phxguard::smuClock(a->scalarInput[0], a->scalarInput[1]) != phxguard::kOk)' 'if (false)'
 mut dal_ceiling $G '(arg & 0xFFFFu) <= c.mhz' 'true'

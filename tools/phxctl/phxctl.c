@@ -210,6 +210,7 @@ static uint64_t now_ms(void)
 #endif
 #define SMU_TABLE_OFF 0x9000000u       // where message 0x12 puts a table (PhxNativeABI.h PHX_VRAM_SMU_OFF)
 #define NO_TABLE (-2)                  // answered OK, but there is no new table, or its numbers cannot be true
+#define NO_DPM (-3)                    // the power controller does not manage the core clock (yet)
 
 static int vram_read(uint32_t off, uint32_t *w, uint32_t n)
 {
@@ -262,10 +263,48 @@ static int read_temps(struct gpu_reading *r, int tries)
 
 static const char *temps_text(const struct gpu_reading *r)
 {
-   static char b[160];
-   snprintf(b, sizeof b, "hotspot %d C, edge %d C, memory %d C, board %d W, chip %d W, fan %d %% (%d rpm), busy %d %%",
-            r->hot, r->edge, r->mem, r->board, r->chip, r->fan, r->rpm, r->busy);
+   static char b[200];
+   snprintf(b, sizeof b, "hotspot %d C, edge %d C, memory %d C, board %d W, chip %d W, fan %d %% (%d rpm), busy %d %%, core %d MHz",
+            r->hot, r->edge, r->mem, r->board, r->chip, r->fan, r->rpm, r->busy, r->clock);
    return b;
+}
+
+// The highest clock of the graphics core (clock 0), GPU_CLOCK_FREE = the card's own. As Linux, only once the power
+// controller manages that clock (feature 1, DPM_GFXCLK). 0, the kernel's error, -1 or NO_DPM
+static int limit_clock(int mhz)
+{
+   static bool managed;
+   uint32_t resp = 0, after = 0;
+   int kr = managed ? 0 : smu(0x0C, 0, &resp, &after);   // GetRunningSmuFeaturesLow
+   if (!managed && !kr)
+      kr = resp != 1 ? -1 : after & 2u ? 0 : NO_DPM;
+   managed = !kr;
+   if (!kr && mhz != GPU_CLOCK_FREE)
+      mhz++;                                             // the controller rounds down: SMU_V13_SOFT_FREQ_ROUND
+   if (!kr)
+      kr = smu(0x1A, (uint32_t)mhz, &resp, &after);      // SetSoftMaxByFreq
+   return kr ? kr : resp == 1 ? 0 : -1;
+}
+
+// Puts the brake on and looks whether the card obeys. The start-up does that before it has anything run on the card.
+static int brake(void)   // 0, 1 = no effect, or the errors of the two above
+{
+   struct gpu_reading was, r;
+   int kr = read_temps(&was, 3);
+   if (!kr)
+      kr = limit_clock(GPU_CLOCK_MIN);
+   const uint64_t end = PHX_NOW() + 5000;
+   do {
+      PHX_NAP(500);
+      if (!kr)
+         kr = read_temps(&r, 3);
+   } while (!kr && r.clock > GPU_CLOCK_MIN + 100 && PHX_NOW() < end);
+   if (kr)
+      return kr;
+   const bool slow = r.clock <= GPU_CLOCK_MIN + 100;
+   printf("brake: %s: core clock %d -> %d MHz, board %d -> %d W, hotspot %d C\n", !slow ? "NO EFFECT" : was.clock <= GPU_CLOCK_MIN + 100 ? "on, but the card was slow before" : "ok",
+          was.clock, r.clock, was.board, r.board, r.hot);
+   return slow ? 0 : 1;
 }
 
 static int idle(int seconds)   // 0, 1 = still at full power, 3 = too hot, or read_temps' errors
@@ -366,10 +405,42 @@ static void on_term(int sig)
    guard_told_to_stop = 1;
 }
 
+// One look at the brake after a reading; the log gets its start, every further 250 MHz and its end.
+static void guard_brake(struct gpu_brake *b, int max, const struct gpu_reading *r)
+{
+   static int lowest;
+   static uint64_t start;
+   static bool broken;
+   const int mhz = gpu_brake_step(b, max, r, PHX_NOW());
+   if (mhz == b->mhz)
+      return;
+   const int kr = limit_clock(mhz);
+   b->since = PHX_NOW();
+   if (kr) {
+      if (!broken)
+         say("the brake does NOT work: the card did not take a core clock limit of %d MHz (%d)", mhz, kr);
+      broken = true;
+      return;
+   }
+   if (mhz == GPU_CLOCK_FREE) {
+      if (lowest)
+         say("brake off after %d s, the lowest limit was %d MHz: %s", (int)((b->since - start) / 1000), lowest, temps_text(r));
+      lowest = 0;
+   } else if (!lowest || mhz <= lowest - 250 || (mhz == GPU_CLOCK_MIN && lowest > mhz)) {
+      if (!lowest)
+         start = b->since;
+      lowest = mhz;
+      say("brake: core clock at most %d MHz: %s", mhz, temps_text(r));
+   }
+   b->mhz = mhz;
+   broken = false;
+}
+
 // The guard itself, in a session of its own. stdout = the pipe to the phxctl that started it, stderr = the log.
-static int guard_run(int max)
+static int guard_run(int max, bool slow)
 {
    struct gpu_guard g = {.max = max};
+   struct gpu_brake b = {.slow = slow};
    struct gpu_reading r;
    char why[120];
    signal(SIGPIPE, SIG_IGN);
@@ -384,18 +455,25 @@ static int guard_run(int max)
    }
    signal(SIGTERM, on_term);
    setpriority(PRIO_PROCESS, 0, -10);
-   printf("guard: on, the PC goes off at %d C. Now: %s\n", max, temps_text(&r));
+   char from[40] = "at once";
+   if (!slow)
+      snprintf(from, sizeof from, "from %d C (memory %d C)", max - GPU_BRAKE_C, max - GPU_BRAKE_MEM_C);
+   printf("guard: on, the card slows down %s, the PC goes off at %d C. Now: %s\n", from, max, temps_text(&r));
    fflush(stdout);
    dup2(2, 1);   // the starter has all it waits for
-   say("on, limit %d C: %s", max, temps_text(&r));
+   say("on, limit %d C, slows down %s: %s", max, from, temps_text(&r));
    for (int top = r.hot; !guard_told_to_stop;) {
       const bool got = !read_temps(&r, 1), was_silent = g.silent_reads >= GPU_SILENT_READS;
       const enum gpu_next next = gpu_guard_step(&g, got ? &r : NULL, PHX_NOW(), why, sizeof why);
       if (next == GPU_OFF) {
          say("SWITCHING THE PC OFF: %s. Last reading: %s", why, temps_text(&r));
          leave_note(why, &r);
+         if (got)            // macOS takes a while to go down; a card that is silent would only cost four seconds more
+            limit_clock(GPU_CLOCK_MIN);
          power_off();
       }
+      if (got)
+         guard_brake(&b, max, &r);
       if (got && r.hot >= top + 5) {
          top = r.hot;
          say("new maximum: %s", temps_text(&r));
@@ -406,7 +484,10 @@ static int guard_run(int max)
          say("the card does not answer. Before: %s", temps_text(&r));
       PHX_NAP(next == GPU_CLOSER ? 250 : 1000);
    }
-   say("told to stop");
+   if (b.mhz && b.mhz != GPU_CLOCK_FREE)   // the next guard takes it from there; without one the card stays slow, and cool
+      say("told to stop; the core clock stays at %d MHz at most", b.mhz);
+   else
+      say("told to stop");
    return 0;
 }
 
@@ -441,8 +522,9 @@ static int guard(int argc, char **argv)
       fprintf(stderr, "phxctl guard: the limit is a temperature from 50 to 108 C\n");
       return 2;
    }
-   if (argc >= 4 && !strcmp(argv[3], "run"))
-      return guard_run(max);
+   const bool slow = argc >= 4 && !strcmp(argv[3], "slow");
+   if (argc >= 5 && !strcmp(argv[4], "run"))
+      return guard_run(max, slow);
    // A process of its own, started afresh: IOKit does not work in a child that only forked, and with setsid nothing that
    // ends the start-up script, its terminal or the boot service ends the guard.
    const char *self = own_path();
@@ -461,7 +543,7 @@ static int guard(int argc, char **argv)
       dup2(log, 2);
       for (int i = 3; i < 1024; i++)
          close(i);
-      execl(self, "phxctl", "guard", limit, "run", (char *)NULL);
+      execl(self, "phxctl", "guard", limit, slow ? "slow" : "-", "run", (char *)NULL);
       _exit(1);
    }
    close(fd[1]);
@@ -514,6 +596,8 @@ static int failed(const char *what, kern_return_t kr)
       fprintf(stderr, "phxctl %s: the power controller did not answer OK\n", what);
    else if (kr == NO_TABLE)
       fprintf(stderr, "phxctl %s: the power controller answered, but its table is missing or its numbers cannot be true\n", what);
+   else if (kr == NO_DPM)
+      fprintf(stderr, "phxctl %s: the power controller does not manage the core clock: was the card started?\n", what);
    else
       fprintf(stderr, "phxctl %s: failed, kr 0x%08x\n", what, kr);
    IOServiceClose(conn);
@@ -525,7 +609,7 @@ int main(int argc, char **argv)
    if (argc < 2) {
       fprintf(stderr, "usage: phxctl regs <dword>... | gc | smu <msg> [arg] | smuinfo | "
                       "psp status|create <off>|destroy | vram <off> [count] | serve | "
-                      "temps [max C] | idle [s] | limits | guard [max C]|stop|status\n");
+                      "temps [max C] | idle [s] | limits | brake [off] | guard [max C [slow]]|stop|status\n");
       return 2;
    }
    if (!strcmp(argv[1], "guard"))
@@ -740,6 +824,14 @@ int main(int argc, char **argv)
    } else if (!strcmp(argv[1], "idle")) {
       const int kr = idle(argc >= 3 ? atoi(argv[2]) : 15);
       return kr < 0 || kr > 3 ? failed("idle", kr) : kr;
+   } else if (!strcmp(argv[1], "brake")) {
+      const bool off = argc >= 3 && !strcmp(argv[2], "off");
+      const int kr = off ? limit_clock(GPU_CLOCK_FREE) : brake();
+      if (kr && kr != 1)
+         return failed("brake", kr);
+      if (off)
+         printf("brake: off\n");
+      return kr;
    } else if (!strcmp(argv[1], "limits")) {
       static uint32_t w[GPU_LIMITS_WORDS];
       struct gpu_limits l;

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /*
  * gputemp.h: the card's temperatures as its power controller (SMU 13.0.0) reports them, the limits the card has of its own,
- * and the rule that switches the PC off. No IOKit, no clock, no system call: tests/mock/tempguard_test.sh runs it as it is.
+ * the rule that slows the card down (the brake) and the one that switches the PC off. No IOKit, no clock, no system call:
+ * tests/mock/tempguard_test.sh runs it as it is.
  *
  * Byte offsets: Linux smu13_driver_if_v13_0_0.h (SmuMetrics_t; PPTable_t, which starts at 832) and smu_v13_0_0_pptable.h.
  */
@@ -19,12 +20,14 @@
 enum {
    GPU_METRICS_MARK = 80, GPU_METRICS_WORDS = 39,    // MetricsCounter; up to the fan speed (the serial number after it stays unread)
    GPU_LIMITS_MARK = 832, GPU_LIMITS_WORDS = 559,    // PPTable_t.Version; up to FwCtfLimit
+   GPU_BUSY = 15,                                    // %, SMU_13_0_0_BUSY_THRESHOLD
 };
 
 struct gpu_reading {
    int edge, hot, mem;       // C
    int board, chip;          // W
    int fan, rpm, busy;       // %, 1/min, %
+   int clock;                // MHz, the graphics core's
 };
 
 struct gpu_limits {
@@ -53,6 +56,7 @@ static inline bool gpu_between(int v, int lo, int hi)
 static inline bool gpu_parse_metrics(const uint32_t *w, struct gpu_reading *r)
 {
    r->busy = gpu_u16(w, 104);
+   r->clock = gpu_u16(w, r->busy > GPU_BUSY ? 54 : 56);   // before / after deep sleep, as Linux (METRICS_AVERAGE_GFXCLK)
    r->chip = gpu_u16(w, 116);
    r->board = gpu_u16(w, 118);
    r->edge = gpu_u16(w, 120);
@@ -137,5 +141,47 @@ static inline enum gpu_next gpu_guard_step(struct gpu_guard *g, const struct gpu
       return GPU_OFF;
    }
    return g->hot_reads || g->silent_reads || g->fan_reads || r->hot >= g->max - GPU_NEAR_C || r->mem >= g->max - GPU_NEAR_C ? GPU_CLOSER : GPU_FINE;
+}
+
+// The brake. Long before the limit the guard lowers the highest clock the graphics core may use, a little every second,
+// and gives it back when the card is cooler. It is the message Linux sends for a lower clock level and for "automatic"
+// (smu_v13_0_set_soft_freq_limited_range: SetSoftMaxByFreq): it can make the card slower, never faster than it is by itself.
+enum {
+   GPU_BRAKE_C = 15,         // the brake begins this far below the limit: hotspot, 90 C with the limit of 105
+   GPU_BRAKE_MEM_C = 10,     //   memory, 95 C: it is hotter by nature. A healthy card under full load stays below both
+   GPU_BRAKE_SLACK_C = 3,    // and lets go from this far below that. In between the clock stays, or it would go up and down
+   GPU_BRAKE_MS = 1000,      // one change a second: the readings are averages over about as long
+   GPU_CLOCK_MIN = 500,      // MHz, the lowest level Linux has for this chip
+   GPU_CLOCK_TOP = 2500,     // MHz, where the brake starts, about what these cards reach under load
+   GPU_CLOCK_FREE = 0xFFFF,  // no limit from us: the card's own maximum
+};
+
+struct gpu_brake {
+   int mhz;                  // the limit the card has now, 0 = not known (an earlier guard may have left one)
+   bool slow;                // hold the lowest clock however cool the card is (a start-up that failed)
+   uint64_t since;           // the last change, ms
+};
+
+// The limit the graphics core should have, after this reading. The caller sends it when it is not b->mhz.
+static inline int gpu_brake_step(const struct gpu_brake *b, int max, const struct gpu_reading *r, uint64_t now)
+{
+   const int hot = r->hot - (max - GPU_BRAKE_C), mem = r->mem - (max - GPU_BRAKE_MEM_C), over = hot > mem ? hot : mem;
+   const bool free = !b->mhz || b->mhz == GPU_CLOCK_FREE;
+   int mhz = free ? GPU_CLOCK_TOP : b->mhz;
+   if (b->since && now - b->since < GPU_BRAKE_MS)
+      return b->mhz;
+   if (b->slow)
+      return GPU_CLOCK_MIN;
+   if (over >= 0) {
+      if (r->busy > GPU_BUSY && r->clock < mhz)   // from the clock it runs at, so that the first step counts already
+         mhz = r->clock;
+      mhz -= 50 + 25 * over;
+      return mhz < GPU_CLOCK_MIN ? GPU_CLOCK_MIN : mhz;
+   }
+   if (free)
+      return GPU_CLOCK_FREE;
+   if (over <= -GPU_BRAKE_SLACK_C)
+      mhz += 25 + 10 * (-over - GPU_BRAKE_SLACK_C);
+   return mhz >= GPU_CLOCK_TOP ? GPU_CLOCK_FREE : mhz;
 }
 #endif

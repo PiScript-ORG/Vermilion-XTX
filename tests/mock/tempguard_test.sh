@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 # tempguard_test.sh: `phxctl temps | idle | limits | guard`, the watch over the card's heat. NO hardware, and nothing in here
 # can switch a PC off (fakecard/fakecard.sh builds phxctl with recorders in place of shutdown and halt).
-#   1. tempguard_test.c: the rule itself (tools/phxctl/gputemp.h), whole evenings of readings without the time they take
+#   1. tempguard_test.c: the rules themselves (tools/phxctl/gputemp.h), whole evenings of readings without the time they
+#      take, and the brake on cards with good and bad coolers
 #   2. the real phxctl on the simulated card, through the kext's real message code: too hot, silent, old tables, a fan that
-#      stands still; the guard as the process of its own that it is
+#      stands still, the brake; the guard as the process of its own that it is
 #   3. mutations, each must be CAUGHT. Exit 0 iff all pass.
 #   bash tests/mock/tempguard_test.sh      (on Linux: SUITE=tempguard_test.sh bash tools/dev/linux-check/hostsuite.sh)
 set -u
@@ -16,7 +17,7 @@ ok() { if eval "$2"; then PASSN=$((PASSN + 1)); echo "PASS  $1"; else FAILN=$((F
 
 unit() {   # unit <tools/phxctl> <work dir> <compiler flags...>: 0 all passed, 1 a check failed, 2 it did not build
   local src=$1 d=$2; shift 2; mkdir -p "$d"
-  xcrun clang -O1 -D_GNU_SOURCE -D_DARWIN_C_SOURCE "$@" -I"$src" -o "$d/unit" "$HERE/tempguard_test.c" 2> "$d/cc.log" || return 2
+  xcrun clang -O1 -D_GNU_SOURCE -D_DARWIN_C_SOURCE "$@" -I"$src" -o "$d/unit" "$HERE/tempguard_test.c" -lm 2> "$d/cc.log" || return 2
   "$d/unit" > "$d/unit.out" 2>&1; }
 
 # --- 2. on the simulated card; $T/phxctl is the build under test
@@ -26,6 +27,7 @@ started() {   # a new world with a card on which the secure OS and the power con
     fc_ctl $c; [ $RC = 0 ] || { echo "FAIL  the simulated card did not start: $c: $OUT"; return 1; }; done; : > "$FAKE/log"; }
 count() { grep -c "$1" "$FAKE/log"; }
 readings() { count "^smu 0x12 0x5"; }
+limits() { sed -nE 's/^smu 0x1a ([^ ]*).*/\1/p' "$FAKE/log" | tr '\n' ' ' | sed 's/ $//'; }   # the core clock limits the card got
 until_() { local i; for i in $(seq 1 400); do eval "$1" && return 0; /bin/sleep 0.02; done; return 1; }   # 8 s at most
 glog() { cat "$FAKE/guard.log" 2>/dev/null; }
 alive() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in ''|Z*) return 1;; esac; }   # a zombie is not (a container's init may not reap)
@@ -36,7 +38,7 @@ checks() {
   fc_ctl guard status; ok cold_status '[ $RC = 1 ] && [ "$OUT" = "guard: not running" ]'
 
   started || { ok started false; return; }
-  fc_ctl temps; ok temps '[ $RC = 0 ] && [ "$OUT" = "temps: hotspot 45 C, edge 37 C, memory 37 C, board 250 W, chip 230 W, fan 0 % (0 rpm), busy 100 %" ]'
+  fc_ctl temps; ok temps '[ $RC = 0 ] && [ "$OUT" = "temps: hotspot 45 C, edge 37 C, memory 37 C, board 250 W, chip 230 W, fan 0 % (0 rpm), busy 100 %, core 2400 MHz" ]'
   ok marker_first '[ "$(head -3 "$FAKE/log" | tr "\n" "|")" = "vramw 0x9000050 0xffffffff|wreg 0xe17 0x0|smu 0x12 0x5|" ]'
   fc_ctl temps 46; ok temps_below '[ $RC = 0 ]'
   fc_ctl temps 45; ok temps_at '[ $RC = 3 ] && echo "$OUT" | grep -q "TOO HOT"'
@@ -63,8 +65,34 @@ checks() {
   SIM_WATTS=151 fc_ctl idle; ok idle_watts_too_many '[ $RC = 1 ]'
   SIM_FAIL="smu 0x12" fc_ctl idle; ok idle_no_answer '[ $RC = 1 ] && echo "$OUT" | grep -q "phxctl idle: failed"'
 
+  # the brake by hand, as the start-up puts it on
+  started; fc_ctl brake; ok brake_on '[ $RC = 0 ] && [ "$OUT" = "brake: ok: core clock 2400 -> 500 MHz, board 250 -> 107 W, hotspot 45 C" ] && [ "$(limits)" = "0x1f5" ]'
+  fc_ctl brake; ok brake_twice '[ $RC = 0 ] && echo "$OUT" | grep -q "^brake: on, but the card was slow before: core clock 500 -> 500 MHz"'
+  fc_ctl brake off; ok brake_off '[ $RC = 0 ] && [ "$OUT" = "brake: off" ] && [ "$(limits)" = "0x1f5 0x1f5 0xffff" ]'
+  SIM_NO_BRAKE=1 fc_ctl brake; ok brake_no_effect '[ $RC = 1 ] && [ "$OUT" = "brake: NO EFFECT: core clock 2400 -> 2400 MHz, board 250 -> 250 W, hotspot 45 C" ] && [ $(readings) -gt 10 ]'
+  SIM_SMU_NO="smu 0x1a" fc_ctl brake; ok brake_refused '[ $RC = 1 ] && echo "$OUT" | grep -q "phxctl brake: the power controller did not answer OK"'
+  SIM_SMU_NO="smu 0x1a" fc_ctl brake off; ok brake_off_refused '[ $RC = 1 ] && echo "$OUT" | grep -q "did not answer OK"'
+  started; SIM_FEATURES="0x0003ebb8 0x71fffffd" fc_ctl brake; ok brake_not_managed '[ $RC = 1 ] && echo "$OUT" | grep -q "does not manage the core clock" && [ -z "$(limits)" ]'
+  SIM_SMU_NO="smu 0xc" fc_ctl brake; ok brake_no_features '[ $RC = 1 ] && echo "$OUT" | grep -q "did not answer OK" && [ -z "$(limits)" ]'
+  started; SIM_FAIL="smu 0x12" fc_ctl brake; ok brake_blind '[ $RC = 1 ] && echo "$OUT" | grep -q "phxctl brake: failed" && [ -z "$(limits)" ]'
+
+  # and by the guard: from the clock the card runs at, further down while it is warm, back when it is cool
+  started; SIM_TEMPS="50 50 90 94 89 88 87 50" fc_ctl guard; until_ '[ "$(limits | tr " " "\n" | grep -c 0xffff)" = 2 ]'
+  ok guard_brakes 'limits | grep -Eq "^0xffff 0x92f 0x89[0-9a-f] 0x8[0-9a-f]* .*0xffff$"'
+  ok guard_brake_log 'glog | grep -q "brake: core clock at most 2350 MHz: hotspot 90 C" && glog | grep -Eq "brake off after [0-9]* s, the lowest limit was 2350 MHz: hotspot 50 C"'
+  ok guard_brake_quiet '[ "$(glog | grep -c brake)" = 2 ] && ! grep -q "^shutdown" "$FAKE/log"'; fc_end
+  started; SIM_TEMPS="50 50 100" fc_ctl guard; until_ '[ "$(limits | sed "s/.* //")" = 0x1f5 ]'; ok guard_brakes_to_the_end '[ "$(limits | sed "s/.* //")" = 0x1f5 ] && ! limits | grep -q "0x1f5 0x1f5"'
+  ok guard_brake_steps '[ "$(glog | grep -c "brake: core clock at most")" -ge 6 ] && glog | tail -1 | grep -q "brake: core clock at most 500 MHz"'
+  fc_ctl guard stop; ok guard_stays_slow 'glog | tail -1 | grep -q "told to stop; the core clock stays at 500 MHz at most" && ! limits | grep -q "0xffff$"'
+  fc_ctl guard; until_ 'limits | grep -q "0xffff$"'; ok guard_after_a_slow_one 'limits | grep -q "0x1f5 0xffff$"'; fc_end
+  started; SIM_MEM=95 fc_ctl guard; until_ '[ "$(limits | wc -w)" -ge 3 ]'; ok guard_brakes_for_memory '[ "$(limits | cut -d" " -f1)" = 0x92f ] && [ "$(limits | wc -w)" -ge 3 ]'; fc_end
+  started; SIM_TEMPS="50 92" SIM_SMU_NO="smu 0x1a" fc_ctl guard; until_ '[ $(count "^smu 0x1a") -ge 4 ]'
+  ok guard_brake_broken '[ "$(glog | grep -c "the brake does NOT work")" = 1 ] && [ $(count "^smu 0x1a") -ge 4 ] && ! grep -q "^shutdown" "$FAKE/log"'; fc_end
+  started; fc_ctl guard 95 slow; ok guard_slow '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the card slows down at once, the PC goes off at 95 C" && until_ "[ \$(readings) -ge 12 ]" && [ "$(limits)" = 0x1f5 ]'
+  fc_ctl guard; ok guard_slow_no_more 'until_ "[ \"\$(limits)\" = \"0x1f5 0xffff\" ]"'; fc_end
+
   # the guard: a process of its own
-  started; fc_ctl guard; ok guard_on '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the PC goes off at 105 C. Now: hotspot 45 C"'
+  started; fc_ctl guard; ok guard_on '[ $RC = 0 ] && echo "$OUT" | grep -q "^guard: on, the card slows down from 90 C (memory 95 C), the PC goes off at 105 C. Now: hotspot 45 C"'
   fc_ctl guard status; p=$(echo "$OUT" | sed -n "s/^guard: running, pid //p"); ok guard_status '[ $RC = 0 ] && alive "$p"'
   ok guard_keeps_reading 'until_ "[ \$(readings) -ge 20 ]" && ! grep -q "^shutdown" "$FAKE/log"'
   fc_ctl guard 95; ok guard_replaced '[ $RC = 0 ] && echo "$OUT" | grep -q "at 95 C" && ! alive "$p" && glog | grep -q "told to stop"'
@@ -87,6 +115,7 @@ sys.exit(0 if select.select([r], [], [], 3)[0] and not os.read(r, 1) else 1)' "$
   # too hot: off, and asked again until it is
   started; SIM_TEMPS="50 60 96 97 98" fc_ctl guard 95; until_ '[ $(count "^shutdown") -ge 1 ]'
   ok guard_hot '[ "$(grep "^shutdown" "$FAKE/log" | head -1)" = "shutdown -h now" ] && [ $(readings) = 5 ] && glog | grep -q "SWITCHING THE PC OFF: the card is at or above 95 C. Last reading: hotspot 98 C"'
+  ok guard_hot_slow '[ "$(grep -v "^vramw\|^wreg\|^smu 0x12" "$FAKE/log" | grep -B1 "^shutdown" | head -1)" = "smu 0x1a 0x1f5 #guard" ]'
   ok guard_new_maximum 'glog | grep -q "new maximum: hotspot 60 C"'
   ok guard_note 'grep -Eq "^20[0-9-]* [0-9:]*, the card is at or above 95 C\. Last reading: hotspot 98 C, edge" "$FAKE/guard.tripped"'
   fc_ctl guard stop; fc_ctl guard status; ok guard_off_means_off '[ $RC = 0 ]'
@@ -94,8 +123,9 @@ sys.exit(0 if select.select([r], [], [], 3)[0] and not os.read(r, 1) else 1)' "$
   started; SIM_TEMPS="50 96 60 97 98 60" fc_ctl guard 95; until_ '[ $(readings) -ge 12 ]'; ok guard_two_hot_ones_pass '! grep -q "^shutdown" "$FAKE/log" && [ ! -e "$FAKE/guard.tripped" ]'; fc_end
   started; SIM_MEM=105 fc_ctl guard; ok guard_memory 'until_ "[ \$(count ^shutdown) -ge 1 ]"'; fc_end
 
-  # silent (three messages of the start, ten readings, then nothing): each try takes the kext 4 s, the sixth is the last
-  started; SIM_SMU_DEAD_AFTER=13 fc_ctl guard; ok guard_silent '[ $RC = 0 ] && until_ "[ \$(count ^shutdown) -ge 1 ]" && [ $(readings) = 16 ] && glog | grep -q "the card does not answer. Before: hotspot 45 C" && glog | grep -q "OFF: no temperature from the card for 2[0-9] s"'; fc_end
+  # silent (three messages of the start, two for the guard's brake, ten readings, then nothing): each try takes the kext 4 s,
+  # the sixth is the last
+  started; SIM_SMU_DEAD_AFTER=15 fc_ctl guard; ok guard_silent '[ $RC = 0 ] && until_ "[ \$(count ^shutdown) -ge 1 ]" && [ $(readings) = 16 ] && glog | grep -q "the card does not answer. Before: hotspot 45 C" && glog | grep -q "OFF: no temperature from the card for 2[0-9] s"'; fc_end
   started; SIM_TEMPS="50 - - 51 - - - - 52" fc_ctl guard; until_ '[ $(readings) -ge 14 ]'; ok guard_some_lost '! grep -q "^shutdown" "$FAKE/log" && ! glog | grep -q "does not answer"'; fc_end
   started; SIM_TEMPS="50 - - - - - - 52" fc_ctl guard; until_ '[ $(readings) -ge 14 ]'; ok guard_answers_again '! grep -q "^shutdown" "$FAKE/log" && glog | grep -q "answers again: hotspot 52 C"'; fc_end
 
@@ -111,7 +141,7 @@ ok real_commands 'grep -q "^#define PHX_SHUTDOWN \"/sbin/shutdown\"$" "$CTL/phxc
 
 # --- 3. mutations, several at a time, each in its own copy. A change of gputemp.h has to be caught by the unit test, one of
 # phxctl.c by the checks on the simulated card (the first that fails ends them).
-JOBS=0; NAMES=
+NAMES=
 on_card() (   # on_card <work dir>: builds the copy there onto the simulated card built above, runs the checks on it
   xcrun clang $FC_ARCH -O1 -w $FC_WORLD -I"$FC_DIR" -c -o "$1/phxctl.o" "$1/src/phxctl.c" 2> "$1/cc.log" &&
     xcrun clang++ $FC_ARCH -o "$1/phxctl" "$T/fakecard.o" "$1/phxctl.o" 2>> "$1/cc.log" || exit 2
@@ -127,7 +157,7 @@ if s.count(a) != 1: sys.exit(1)
 open(p, 'w').write(s.replace(a, b))
 PY
   ( if [ "$2" = gputemp.h ]; then unit "$d/src" "$d" -w; else on_card "$d"; fi; echo $? > "$d/rc"; rm -rf "$d"/w.* ) &
-  JOBS=$((JOBS + 1)); [ $((JOBS % 6)) -ne 0 ] || wait; }
+  room 20; }   # most of the time they only wait
 G=gputemp.h; C=phxctl.c
 mut nothing $C '#include "gputemp.h"' '#include "gputemp.h" '   # the unchanged program has to pass in the same crowd
 mut marker_ignored $G 'return w[GPU_METRICS_MARK / 4] != GPU_MARKER && ' 'return '
@@ -164,6 +194,24 @@ mut calm_no_power $G 'return w > 0 && w <=' 'return w <='
 mut calm_more $G 'GPU_IDLE_W = 150,' 'GPU_IDLE_W = 151,'
 mut near_memory $G ' || r->mem >= g->max - GPU_NEAR_C ?' ' ?'
 mut limit_above_the_cards $G 'GPU_MAX_C = 105,' 'GPU_MAX_C = 108,'
+mut clock_of_the_other_kind $G '54 : 56' '56 : 54'
+mut brake_later $G 'GPU_BRAKE_C = 15,' 'GPU_BRAKE_C = 14,'
+mut brake_memory_later $G 'GPU_BRAKE_MEM_C = 10,' 'GPU_BRAKE_MEM_C = 9,'
+mut brake_memory_forgotten $G 'over = hot > mem ? hot : mem;' 'over = mem < hot || hot >= mem ? hot : hot;'
+mut brake_no_slack $G 'GPU_BRAKE_SLACK_C = 3,' 'GPU_BRAKE_SLACK_C = 1,'
+mut brake_restless $G 'GPU_BRAKE_MS = 1000,' 'GPU_BRAKE_MS = 990,'
+mut brake_always $G 'if (b->since && now - b->since < GPU_BRAKE_MS)' 'if (0)'
+mut brake_lowest $G 'GPU_CLOCK_MIN = 500,' 'GPU_CLOCK_MIN = 450,'
+mut brake_top $G 'GPU_CLOCK_TOP = 2500,' 'GPU_CLOCK_TOP = 2600,'
+mut brake_no_floor $G 'return mhz < GPU_CLOCK_MIN ? GPU_CLOCK_MIN : mhz;' 'return mhz;'
+mut brake_faster $G 'mhz -= 50 + 25 * over;' 'mhz += 50 + 25 * over;'
+mut brake_gently_only $G 'mhz -= 50 + 25 * over;' 'mhz -= 50;'
+mut brake_from_the_top $G '         mhz = r->clock;' '         ;'
+mut brake_idle_clock $G 'if (r->busy > GPU_BUSY && r->clock < mhz)' 'if (r->clock < mhz)'
+mut brake_not_slow $G 'if (b->slow)' 'if (0)'
+mut brake_never_off $G 'return mhz >= GPU_CLOCK_TOP ? GPU_CLOCK_FREE : mhz;' 'return mhz >= GPU_CLOCK_TOP ? GPU_CLOCK_TOP : mhz;'
+mut brake_off_at_once $G 'mhz += 25 + 10 * (-over - GPU_BRAKE_SLACK_C);' 'mhz = GPU_CLOCK_FREE;'
+mut brake_left_over $G 'const bool free = !b->mhz || b->mhz == GPU_CLOCK_FREE;' 'if (!b->mhz) return 0; const bool free = b->mhz == GPU_CLOCK_FREE;'
 
 mut no_marker $C 'put[2] = {SMU_TABLE_OFF + mark, GPU_MARKER}' 'put[2] = {SMU_TABLE_OFF + mark, 0}'
 mut no_flush $C 'if (!kr && remap && remap' 'if (0 && remap'
@@ -182,6 +230,24 @@ mut idle_hot $C 'const bool hot = r.hot >= GPU_START_MAX_C;' 'const bool hot = f
 mut idle_never_ends $C ' || PHX_NOW() >= end) {' ') {'
 mut limits_twice $C 'const int kr = smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS);' 'const int kr = smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS) | smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS);'
 mut only_logged $C '         power_off();
+' ''
+mut brake_not_sent $C '   const int kr = limit_clock(mhz);' '   const int kr = 0;'
+mut brake_by_minimum $C 'smu(0x1A, ' 'smu(0x19, '
+mut brake_rounded_down $C '      mhz++; ' '      ; '
+mut brake_answer_ignored $C 'return kr ? kr : resp == 1 ? 0 : -1;' 'return kr;'
+mut brake_before_dpm $C 'after & 2u ? 0 : NO_DPM' '0'
+mut brake_other_feature $C 'after & 2u ? 0 : NO_DPM' 'after & 4u ? 0 : NO_DPM'
+mut brake_features_unread $C 'kr = resp != 1 ? -1 : after' 'kr = after'
+mut brake_untested $C 'const bool slow = r.clock <= GPU_CLOCK_MIN + 100;' 'const bool slow = true;'
+mut brake_off_is_on $C 'limit_clock(GPU_CLOCK_FREE) : brake()' 'limit_clock(GPU_CLOCK_MIN) : brake()'
+mut brake_not_at_the_end $C '            limit_clock(GPU_CLOCK_MIN);
+' '            ;
+'
+mut brake_slow_lost $C 'slow ? "slow" : "-", "run"' '"-", "run"'
+mut brake_log_flood $C 'mhz <= lowest - 250' 'mhz != lowest'
+mut brake_broken_flood $C '      broken = true;
+' ''
+mut brake_forgets $C '   b->mhz = mhz;
 ' ''
 mut no_note $C '         leave_note(why, &r);
 ' ''

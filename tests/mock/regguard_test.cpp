@@ -231,7 +231,7 @@ int main(int argc, char **argv) {
     cold(); card->smuUp = 1;
     static const struct { uint32_t msg, arg; } send[] = {{1, 0x1234}, {2, 0}, {3, 0}, {6, 0}, {0xC, 0}, {0xD, 0}, {0xE, 0x80}, {0xF, 0x09000000}, {0x10, 0x80}, {0x11, 0x09100000}, {0x12, 1}, {0x12, 5}, {0x36, 0}, {0x2A, 0}, {0x2A, 0x10000},
         {0x2B, 0}, {0x1B, 2 << 16 | 456}, {0x1B, 2 << 16}, {0x1B, 2 << 16 | 1300}, {0x1F, 2 << 16 | 0xFF}, {0x1F, 3 << 16}, {0x1D, 2 << 16}, {0x10009, 8 << 16 | 0x14B}, {0x10009, 9 << 16 | 0x187}, {0x10011, 0}, {0x10011, 1}, {0x10002, 0},
-        {0x1000B, 2 << 16 | 0xFF}, {0x10009, 2 << 16 | 1300}, {0x10009, 3 << 16 | 2500}, {0x10008, 2}, {0x1000E, 1}};
+        {0x1000B, 2 << 16 | 0xFF}, {0x10009, 2 << 16 | 1300}, {0x10009, 3 << 16 | 2500}, {0x10008, 2}, {0x1000E, 1}, {0x1A, 500}, {0x1A, 2350}, {0x1A, 2500}, {0x1A, 0xFFFF}};
     for (const auto &m : send) okv("a message the tools use", m.msg, smu(m.msg, m.arg));
     static const struct { uint32_t msg, arg; const char *what; } never[] = {
         {0x32, 500, "SetPptLimit"}, {0x13, 9, "TransferTableDram2Smu"}, {0x13, 0, "TransferTableDram2Smu"}, {0x14, 0, "TransferTableDram2SmuWithAddr"}, {0x38, 0, "SetTemperatureInputSelect"}, {0x3A, 0, "SetThrottlerMask"},
@@ -244,6 +244,17 @@ int main(int argc, char **argv) {
         {0x10009, 4 << 16 | 1000, "video clock"}, {0x1000B, 0, "graphics clock question"}, {0x10014, 1, "SetAlwaysWaitDmcubResp"}, {0x10012, 0, "SetCabForUclkPstate"}, {0x10007, 0, "TransferTableSmu2Dram, display"}, {0x20002, 0, "a third mailbox"},
         {0x10005, 0x81, "display table address elsewhere"}, {0x10006, 0, "display table address elsewhere"}};
     for (const auto &m : never) { const bool g = !smu(m.msg, m.arg); g ? passed++ : failed++; if (!g) printf("FAIL  smu 0x%x 0x%x (%s) was sent\n", m.msg, m.arg, m.what); }
+    {   // the graphics core's clock: only its soft maximum, from 500 to 2500 MHz or none; no other message, no other clock
+        uint32_t through = 0, wrong = 0;
+        for (uint32_t id = 0x19; id <= 0x1F; id++) for (uint32_t mhz = 0; mhz <= 0xFFFF; mhz++) {
+            const bool sent = phxguard::smuClock(id, mhz) == phxguard::kOk, want = id == 0x1A && ((mhz >= 500 && mhz <= 2500) || mhz == 0xFFFF);
+            through += sent; wrong += sent != want;
+        }
+        okv("the brake and nothing else", through, through == 2002 && !wrong);
+        for (uint32_t clk = 1; clk <= 0xFFFF; clk++) wrong += clk != 2 && phxguard::smuClock(0x1A, static_cast<uint64_t>(clk) << 16 | 1000) == phxguard::kOk;
+        okv("no soft maximum of another clock but the memory's", wrong, !wrong);
+        ok("a clock beyond 32 bits", phxguard::smuClock(0x1A, 0x100000000ull | 1000) != phxguard::kOk);
+    }
     {   // nothing outside the known ids, whatever the argument
         static const uint32_t known[] = {1, 2, 3, 6, 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x2A, 0x2B, 0x36};
         static const uint32_t dal[] = {2, 3, 4, 5, 6, 8, 9, 0xA, 0xB, 0xC, 0xD, 0xE, 0x10, 0x11, 0x15};

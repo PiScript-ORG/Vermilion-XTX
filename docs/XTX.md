@@ -57,8 +57,8 @@ what this fork puts in front of each:
 | Way | In front of it |
 |---|---|
 | Writing to the card's BIOS chip, the usual way to brick a card | Nothing here ever does. The boot kext refuses it from its debug interface too, which can reach 26,645 of the chip's first 262,144 registers, only those the start-up and the display tools use. The registers of the BIOS chip's port, the voltage regulators, the fuses and the fan are not among them |
-| Too much voltage, power or clock | The card's own power table stays as it is. The kext passes on a short list of messages to the card's power controller. The ones that change power limits, the power table, the overclocking table, the fan or the protections are not on it |
-| Heat | The card's firmware keeps controlling the fan, slowing the card down at 110 °C and tripping at 118 °C; the start-up stops when these protections are not on. Power saving is part of the start-up (upstream: two optional flags; without them an idle card draws about 250 W). The start-up stops at 95 °C, and [the temperature guard](INSTALL.md#75-the-temperature-guard) then stays and switches the PC off at 105 °C, when the card stops answering, or when it gets hot with a fan that stands still |
+| Too much voltage, power or clock | The card's own power table stays as it is. The kext passes on a short list of messages to the card's power controller. The ones that change power limits, the power table, the overclocking table, the fan or the protections are not on it. For the graphics core's clock there is one, and it can only lower the maximum |
+| Heat | The card's firmware keeps controlling the fan, slowing the card down at 110 °C and tripping at 118 °C; the start-up stops when these protections are not on. Power saving is part of the start-up (upstream: two optional flags; without them an idle card draws about 250 W); until it is on, the card runs at its lowest clock. The start-up stops at 95 °C, and [the temperature guard](INSTALL.md#75-the-temperature-guard) then stays. From 90 °C on it slows the card down, second by second, until it is cooler again, so a badly cooled card gets slower instead of hotter. It switches the PC off at 105 °C, when the card stops answering, or when it gets hot with a fan that stands still |
 | Loading firmware into a card that already runs, which Linux never does | The start-up refuses such a card before it writes anything. After Linux, Windows or a session with this driver, shut the PC down: [off, not restart](INSTALL.md#76-off-not-restart) |
 | Stopping half-way | The PC switches itself off within 3 minutes. That clears everything the start-up wrote: it is all in the card's memory and registers, nothing of it is permanent |
 | A card that keeps running while the next system starts | At a restart or power-off the boot kext cuts the card off from the PC's memory, after macOS has ended the programs and closed the disks. A restart is still no substitute for switching the PC off |
@@ -117,10 +117,10 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
   | New `unsafe_mut.sh` | 43/43 |
   | New `upfail_mut.sh` (a bring-up that fails or refuses, a missing part of the Metal driver, the shader check, the temperature guard) | 35/35 |
-  | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 180 steps fails once, plus wrong answers and heat | 321/321 (78 of them mutations) |
+  | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 181 steps fails once, plus wrong answers and heat | 332/332 (84 of them mutations) |
   | New `airruntime_test.sh`: the shader reader's installer | 19/19 (7 mutations) |
-  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 104/104 (59 mutations) |
-  | New `tempguard_test.sh`: the temperature guard | 118/118 (61 mutations; its rule has 59 more checks of its own) |
+  | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 111/111 (65 mutations) |
+  | New `tempguard_test.sh`: the temperature guard and its brake | 171/171 (93 mutations; its rules have 90 more checks of their own, among them an hour of full load on six simulated coolers) |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
   Linux's `amdgpu_drm.h` structs, and its CU bitmap counts 96.
@@ -136,7 +136,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 - **Whether the desktop works on an XTX.** The bring-up replays a sequence Linux sent to *one* XT, and it has worked on
   *one* XTX. Drawing (the accelerator kext, RADV with its XTX entry, the Metal plugin) has not been tested on an XTX with
   this fork.
-- **The power saving and the temperature guard on a real card.** They came after that test. Another fork runs the same
+- **The power saving, the temperature guard and its brake on a real card.** They came after that test. Another fork runs the same
   power-saving steps on its RX 7900 XTX: 62-70 W and a 43-52 °C hotspot at idle, with the fan standing still.
 - **The second monitor.** Upstream lights its second monitor (`phxboot-m7`) with register and DMUB command tables
   captured from Linux for *its* Acer, on *its* HDMI port, at 1080p. The capture tool isn't in the repository. Another
