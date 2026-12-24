@@ -6,7 +6,9 @@
 #   m7_boot.sh light   before the AGDC arm: debug.phxpipe2 1 survey -> 2 ping -> 3 stream (OTG1 + DIG3 + PHY D lit,
 #                      DPG colour; pipe 1 only). Refused survey (e.g. no second monitor) = skip, nothing written.
 #                      Then m7_phase.sh puts OTG1's vblank on OTG0's. Exit 0 = lit and
-#                      aligned, 3 = lit but not aligned (the daemon then sends no SMU message after done), 1 = not lit.
+#                      aligned, 1 = not lit, 3 = lit but not aligned (the power controller then answers nobody, also
+#                      not the temperature guard: the daemon takes pipe 1 down again), 4 = lit at a rate whose vblank
+#                      cannot be aligned, and `bind` widens the display's buffers, which cures the same thing.
 #   m7_boot.sh bind    after the AGDC arm, before the daemon's ONE WindowServer restart: debug.phxhead2=1 (head 1 up,
 #                      state 1, registered) -> debug.phxpipe2=4 plane (HUBP1 scans head 1) -> debug.phxfb1_flip=1. The
 #                      restarted WindowServer then sees both displays (no second restart).
@@ -149,8 +151,10 @@ light)
     W debug.phxpipe2_mode=60; setup144; ladder; lr=$?
   fi
   [ $lr = 0 ] || exit 1
-  if out=$($PHASE 2>&1); then printf '%s\n' "$out" | sed "s/^/m7: $(date '+%T') /"
-  else printf '%s\n' "$out" | sed "s/^/m7: $(date '+%T') /"; echo "m7: $(date '+%T') pipe 1 lit, phase NOT aligned"; exit 3; fi ;;
+  out=$($PHASE 2>&1); pr=$?; printf '%s\n' "$out" | sed "s/^/m7: $(date '+%T') /"
+  [ $pr = 0 ] && exit 0
+  [ $pr = 2 ] && case "$(S debug.phxpipe2_mode)" in 144|165) echo "m7: $(date '+%T') pipe 1 lit, no fixed phase: bind widens the buffers"; exit 4 ;; esac
+  echo "m7: $(date '+%T') pipe 1 lit, phase NOT aligned"; exit 3 ;;
 bind)
   [ "$(S debug.phxhead2)" = NA ] && fail "no debug.phxhead2 (PhxAccel older than m7head2)"
   plane1920=0
@@ -189,7 +193,7 @@ bind)
   [ "$MODES" = 1 ] && echo "m7: head 1 modes: $(S debug.phxfb1_nmodes) listed, current id $(S debug.phxfb1_mode)"
   level 4 plane
   [ "$(S debug.phxfb1_scan)" = 1 ] || echo "m7: note: debug.phxfb1_scan $(S debug.phxfb1_scan) (reads on the next head-1 tick)"
-  case "$(S debug.phxpipe2_mode)" in 144|165) det99 ;; esac
+  case "$(S debug.phxpipe2_mode)" in 144|165) det99 || fail "the display buffers are not wide enough for this rate: the power controller would stop answering" ;; esac
   if W debug.phxfb1_flip=1; then echo "m7: $(date '+%T') head 1 double buffer on"
   else echo "m7: $(date '+%T') debug.phxfb1_flip=1 refused: head 1 stays on the copy (tears while dragging)"; fi
   resolve_rate >/dev/null

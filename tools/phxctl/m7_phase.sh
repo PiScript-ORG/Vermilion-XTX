@@ -7,8 +7,8 @@
 # n frames (counted on OTG1's frame counter) until OTG1 trails OTG0 by at most TOL lines; then restore V_TOTAL.
 # Writes only pipe-1 registers: OTG1_OTG_V_TOTAL, then (after a shift) the OPTC1 underflow sticky clear: the short frames
 # set ODM1_OPTC_INPUT_GLOBAL_CONTROL bit 10, which the kext's plane check S2.3-85 refuses (boot 15:30 10-30).
-# Different V_TOTALs = no fixed phase, nothing to do.
-# Exit 0 aligned (or nothing to do), 1 not aligned after 3 tries / read failure (V_TOTAL always restored).
+# Different V_TOTALs = no fixed phase: the vblanks drift through each other, so aligning them once does not help.
+# Exit 0 aligned, 1 not aligned after 3 tries / read failure (V_TOTAL always restored), 2 different timings (nothing written).
 # Env for the mock (tests/mock/m7test.sh): PHXCTL (sudo phxctl.bin), TOL (lines, default 10).
 set -u
 PHXCTL=${PHXCTL:-sudo -n $(cd "$(dirname "$0")" && pwd)/phxctl.bin}; TOL=${TOL:-10}; STEP=5
@@ -17,7 +17,7 @@ rd() { $PHXCTL regs "$@" 2>/dev/null | sed -n 's/^0x[0-9a-f]*: \(0x[0-9a-f]*\)$/
 wr() { $PHXCTL wreg "$1" "$2" >/dev/null 2>&1; }
 vt0=$(rd $OTG0_VT); vt1=$(rd $OTG1_VT)
 [ -n "$vt0" ] && [ -n "$vt1" ] || { echo "phase: register read failed"; exit 1; }
-[ $((vt0)) -eq $((vt1)) ] || { echo "phase: V_TOTAL $vt0 vs $vt1: different timings, no fixed phase"; exit 0; }
+[ $((vt0)) -eq $((vt1)) ] || { echo "phase: V_TOTAL $vt0 vs $vt1: different timings, no fixed phase"; exit 2; }
 lines=$(( vt1 + 1 ))
 frames() {   # wait n OTG1 frames
   f0=$(( $(rd $OTG1_FRAME) & 0xffffff )); i=0

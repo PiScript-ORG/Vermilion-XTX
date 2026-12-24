@@ -613,8 +613,9 @@ sudo /Library/Vermilion/sbin/phxctl guard status   # is it running?
 - After it switched the PC off, the reason is in `/var/db/phxguard.tripped`. While that file exists, the bring-up refuses to
   start the card. Find out why first (fan, dust, the log), then remove it: `sudo rm /var/db/phxguard.tripped`.
 - The daemon checks every 15 seconds that the guard still runs and starts it again if not (`the temperature guard is gone`).
-- **Exception:** with a second monitor lit out of phase at boot (`phxboot-m7`), messages to the card's power controller can
-  hang it, so the guard stays off for that boot. The log then says `NOTHING WATCHES THE CARD'S TEMPERATURE this boot`.
+- The guard pauses for the few seconds in which a second monitor is lit at boot (`phxboot-m7`). If the monitor comes up in
+  a way that would keep the guard from talking to the card's power controller, the monitor is switched off again, not the
+  guard: `the second monitor stays off this boot`.
 - Keep the Mac from sleeping (section 10): a card that slept does not answer any more, and the guard then switches the PC
   off.
 

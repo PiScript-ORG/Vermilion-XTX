@@ -27,7 +27,8 @@ mut_check() { local out
   if echo "$out" | grep -q '^FAIL'; then echo "CAUGHT  $1 $2 ($(echo "$out" | grep '^FAIL' | awk '{print $2}' | head -4 | tr '\n' ' '))"
   else echo "MISSED  $1 $2"; fi; }
 # daemon aoc_boot
-mut daemon no_phase_gate "aocrate_unaligned" 'if [ "$M7BOUND" = 1 ] && [ "$M7PHASE" = 1 ]; then cmd=aocboot' 'if [ "$M7BOUND" = 1 ]; then cmd=aocboot'
+mut daemon undone_is_alone "aocrate_unaligned" '    3) M7LIT=2 ' '    3) M7LIT=0 '
+mut daemon unbound_is_alone "aocrate_nohead1" 'else M7LIT=2; echo "m7: bind failed' 'else M7LIT=0; echo "m7: bind failed'
 mut daemon after_restart "aocrate_144" '  aoc_boot   # boot rate' '  :   # boot rate'
 mut daemon after_restart2 "aocrate_144" 'killall -9 WindowServer 2>/dev/null' 'killall -9 WindowServer 2>/dev/null; aoc_boot'
 mut daemon no_resync "aocrate_144" 'sysctl -w debug.phxfb_resync=1 >/dev/null 2>&1; id=' 'id='

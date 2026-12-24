@@ -88,6 +88,9 @@ mk; printf "enforce\n" > $W/ws-headmap; rm "$O/debug.phxsurfmap_learns"; run lig
 mk; printf "enforce\n" > $W/ws-headmap; rm "$O/debug.phxpipe2_head1"; run light; MH1=1080; run bind; MH1=; check bind_1080_old_bringup '[ $RC = 1 ] && [ "$(v phxfb1_w)" = 1680 ] && [ "$(v phxfb1_h)" = 1050 ] && [ "$(v phxfb1_force)" = 0 ] && [ "$(v phxhead2)" = 0 ] && grep -q "older than b87" $W/out'
 mk; run light; MH1=bogus; run bind; MH1=; check bind_unknown_size '[ $RC = 0 ] && [ "$(v phxfb1_w)" = 1680 ] && grep -q "unknown head-1 size" $W/out'
 mk; MPH=false; run light; MPH=; check light_phase_not_aligned '[ $RC = 3 ] && [ "$(v phxpipe2)" = 3 ] && grep -q "stream passed" $W/out && grep -q "phase NOT aligned" $W/out'
+mk; printf '#!/bin/sh\necho "phase: different timings"; exit 2\n' >$W/ph2; MPH="sh $W/ph2"; run light; MPH=; check light_no_fixed_phase '[ $RC = 3 ] && grep -q "phase NOT aligned" $W/out && grep -q "different timings" $W/out'
+for r in 144 165; do mk; dalok; echo $r > "$O/debug.phxpipe2_mode"; printf '#!/bin/sh\nexit 2\n' >$W/ph2; MPH="sh $W/ph2"; run light; MPH=; check light_no_fixed_phase_$r '[ $RC = 4 ] && [ "$(v phxpipe2)" = 3 ] && grep -q "bind widens the buffers" $W/out'; done
+mk; dalok; echo 144 > "$O/debug.phxpipe2_mode"; MPH=false; run light; MPH=; check light_phase_unreadable_144 '[ $RC = 3 ]'
 check light_ok_says_aligned 'mk; run light; [ $RC = 0 ] && grep -q "phase: aligned (mock)" $W/out'
 # m7_phase.sh against a fake phxctl: OTG0 at line 500, OTG1 trails by $LAG lines; every OTG1 frame-counter read is one
 # frame; a frame at the short V_TOTAL moves OTG1 STEP lines closer (the real counter advances once per frame)
@@ -121,7 +124,7 @@ pk 5; prun; check phase_already_aligned '[ $RC = 0 ] && grep -q "aligned, OTG1 t
 pk 1120; prun; check phase_ahead_counts_as_aligned '[ $RC = 0 ] && [ ! -s $P/writes ]'
 pk 135; prun; check phase_align_135 '[ $RC = 0 ] && grep -q "aligned" $P/out && grep -q "sticky cleared (was 1, now 0)" $P/out && [ $(cat $P/optc1) = 0 ] && [ $(( $(cat $P/vt1) )) = 1124 ] && { [ $(cat $P/lag) -le 10 ] || [ $(cat $P/lag) -ge 1115 ]; } && grep -q "0x506f=1119" $P/writes'
 pk 600; prun; check phase_align_600 '[ $RC = 0 ] && { [ $(cat $P/lag) -le 10 ] || [ $(cat $P/lag) -ge 1115 ]; } && [ $(( $(cat $P/vt1) )) = 1124 ]'
-pk 135 0x464 0x465; prun; check phase_diff_timing_nothing '[ $RC = 0 ] && grep -q "different timings" $P/out && [ ! -s $P/writes ]'
+pk 135 0x464 0x465; prun; check phase_diff_timing_nothing '[ $RC = 2 ] && grep -q "different timings" $P/out && [ ! -s $P/writes ]'
 pk 135; export SIM_FAIL=1; prun; unset SIM_FAIL; check phase_read_fail '[ $RC = 1 ] && grep -q "read failed" $P/out && [ ! -s $P/writes ]'
 # pipe-1 rate (~/gpu/phxboot-m7-rate): 144 = two DAL hard mins + mode 144 BEFORE the survey; any refusal = 60
 mk; dalok; MRATE=144; run light; MRATE=; check rate144 '[ $RC = 0 ] && [ "$(v phxpipe2_mode)" = 144 ] && [ "$(cat $W/dal)" = "$(printf "smu 0x10009 0x0008014b\nsmu 0x10009 0x0009014b")" ] && [ "$(ln_of debug.phxpipe2_mode=144)" -lt "$(ln_of debug.phxpipe2=1)" ] && grep -q "pipe 1 at 144 Hz" $W/out'
@@ -129,8 +132,8 @@ mk; dalbad; MRATE=144; run light; MRATE=; check rate144_dal_refused_60 '[ $RC = 
 mk; dalok; rm "$O/debug.phxpipe2_mode"; MRATE=144; run light; MRATE=; check rate144_old_kext_60 '[ $RC = 0 ] && grep -q "older than b90" $W/out && [ ! -e $W/dal ]'
 mk; dalok; run light; check rate_default_60_no_dal '[ $RC = 0 ] && [ ! -e $W/dal ] && [ "$(v phxpipe2_mode)" = 60 ]'
 mk; regfake; MRATE=144; run light; run bind; MRATE=; check bind144_det99 '[ $RC = 0 ] && [ "$(cat $W/regs/0x397c)" = 0x909 ] && [ "$(cat $W/regs/0x397b)" = 0x909 ] && [ "$(cat $W/regs/0x397d)" = 0x0 ] && grep -q "DET 9/9/0/0" $W/out'
-mk; regfake; echo 0x00500001 > $W/regs/0x3d48; MRATE=144; run light; run bind; MRATE=; check bind144_det_pipe3_on_kept '[ $RC = 0 ] && [ "$(cat $W/regs/0x397b)" = 0x303 ] && grep -q "DET: HUBP clock 0x3d48" $W/out'
-mk; regfake; export SIM_DET_STUCK=1; MRATE=144; run light; run bind; MRATE=; unset SIM_DET_STUCK; check bind144_det_stuck_stops '[ $RC = 0 ] && grep -q "never current" $W/out && [ "$(v phxfb1_flip)" = 1 ]'
+mk; regfake; echo 0x00500001 > $W/regs/0x3d48; MRATE=144; run light; run bind; MRATE=; check bind144_det_pipe3_on_undone '[ $RC = 1 ] && [ "$(v phxpipe2)" = 0 ] && [ "$(v phxhead2)" = 0 ] && grep -q "buffers are not wide enough" $W/out && [ "$(cat $W/regs/0x397b)" = 0x303 ] && grep -q "DET: HUBP clock 0x3d48" $W/out'
+mk; regfake; export SIM_DET_STUCK=1; MRATE=144; run light; run bind; MRATE=; unset SIM_DET_STUCK; check bind144_det_stuck_undone '[ $RC = 1 ] && grep -q "never current" $W/out && [ "$(v phxpipe2)" = 0 ] && [ "$(v phxfb1_flip)" = 0 ]'
 mk; regfake; run light; run bind; check bind60_no_det '[ $RC = 0 ] && [ "$(cat $W/regs/0x397b)" = 0x303 ] && ! grep -q "DET 9" $W/out'
 mk; rm "$O/debug.phxpipe2"; run light; check old_kext '[ $RC = 1 ] && grep -q "needs b82" $W/out && [ ! -e $O/writes ]'
 # boot rate (11-02): 165 = the 165 plan's DAL hard mins (391/391) + mode 165 before the

@@ -30,7 +30,7 @@ mut hotplug_before_ws   "hotplug_on"            '  m7_bind
 mut hotplug_after_b15   "hotplug_on"            'hotplug_boot
 hotplug0_boot   #' 'trap hotplug_boot EXIT
 hotplug0_boot   #'
-mut bound_ignores_bind  "hotplug_nom7 hotplug_nohead1 gamma_nohead1" 'M7LIT=0; M7PHASE=0; M7BOUND=0' 'M7LIT=0; M7PHASE=0; M7BOUND=1'
+mut bound_ignores_bind  "hotplug_nom7 hotplug_nohead1 gamma_nohead1" 'M7LIT=0; M7BOUND=0' 'M7LIT=0; M7BOUND=1'
 mut no_gamma_write      "gamma_on flags_both"   'out=$(sysctl -w debug.phxgamma=1 2>&1); rc=$?' 'out=""; rc=0'
 mut gamma_no_retry      "gamma_busy"            '[ $t -lt 3 ]' '[ $t -lt 1 ]'
 mut gamma_retry_any     "gamma_fail"            ' && echo "$out" | grep -qi busy || break' ' || break'

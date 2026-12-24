@@ -152,7 +152,7 @@ godown(){ local why=""; sync
 # revert to a safe GOP boot: drop the panel/arm, consume the one-shots, go down.
 # The clean-shutdown TERM trap is dropped first: the TERM of the reboot below must not run it (it would log a clean
 # shutdown and re-arm phxfb-squat after a failure).
-m2_fail(){ trap - TERM; echo "FAIL ($1): reverting to GOP"; b21_on "FAIL: the next boot is GOP"; touch "$FAILF"; apps_only; sysctl -w debug.phxagdc=0 >/dev/null 2>&1
+m2_fail(){ trap - TERM; echo "FAIL ($1): reverting to GOP"; [ "${GUARD:-1}" = 1 ] || guard_on; b21_on "FAIL: the next boot is GOP"; touch "$FAILF"; apps_only; sysctl -w debug.phxagdc=0 >/dev/null 2>&1
            nvram -d phxfb-boot; nvram -d phxfb-squat; rm -f "$MARK" "$DESKTOP"; godown; exit 0; }
 # Login-window guard (11-04): a WindowServer without Metal (the first
 # one of every boot until the restart below, or the only one of a GOP boot) aborts in QuartzCore CA::OGL push_surface when
@@ -409,8 +409,9 @@ if ! echo "$UPOUT" | grep -q "navi31 up:"; then
 fi
 # From here on the GPU is up, its power saving (sdma_idle.sh, gfx_cg.sh) is on and the temperature guard runs: navi31_up.sh
 # does all that and says "up" only then. The late clock gating below re-applies it after vcn_boot.
-# The guard asks the power controller for its table every second. guard_off / guard_on: around m7_boot.sh light. guard_check
-# (watch_hangs, every 15 s): a guard that is gone is started again.
+# The guard asks the power controller for its table every second. guard_off / guard_on: around the light-up of the second
+# monitor, never longer: no monitor is worth a card nobody watches. guard_check (watch_hangs, every 15 s): a guard that is
+# gone is started again.
 GUARD=1
 guard_on(){ GUARD=1; echo "$(date '+%T') $("$PHXCTL" guard 2>&1 | tail -1)"; }
 guard_off(){ GUARD=0; "$PHXCTL" guard stop 2>&1 | tail -1; }
@@ -419,17 +420,23 @@ guard_check(){ [ $GUARD = 1 ] || return 0; "$PHXCTL" guard status >/dev/null 2>&
 # M7 (10-29): the second monitor at boot when $G/phxboot-m7 exists (m7_boot.sh = tools/phxctl/m7_boot.sh):
 # light (pipe 1 stream) before the AGDC arm, bind (head 1 + plane + flip) after it, so the ONE WindowServer restart
 # below already sees both displays. Any M7 failure is logged and undone; the boot goes on with one monitor.
-M7LIT=0; M7PHASE=0; M7BOUND=0
+M7LIT=0; M7BOUND=0   # M7LIT: 0 pipe 1 was never lit, 1 it is, 2 it was and is off again
 m7_light(){ [ -e "$G/phxboot-m7" ] || return 0
   [ -e "$G/m7_boot.sh" ] || { echo "m7: $G/m7_boot.sh missing"; return 0; }
   guard_off
   sh "$G/m7_boot.sh" light; r=$?
-  [ $r = 0 ] && { M7LIT=1; M7PHASE=1; }; [ $r = 3 ] && M7LIT=1
-  if [ "$M7LIT" = 1 ] && [ "$M7PHASE" != 1 ]; then   # see `done` below: an SMU message then stalls the PMFW
-    echo "WARNING: NOTHING WATCHES THE CARD'S TEMPERATURE this boot: pipe 1 is lit out of phase, and the temperature guard would stall the power controller (rm $G/phxboot-m7 to have it back)"
-  else guard_on; fi; return 0; }
+  case $r in
+    0) M7LIT=1 ;;
+    4) M7LIT=1; echo "m7: the temperature guard comes back with the next step (bind)"; return 0 ;;   # until then the power controller does not answer
+    3) M7LIT=2   # next to it every message to the power controller stalls, so also the guard's
+       echo "m7: pipe 1 came up out of phase, the temperature guard cannot run next to it: the second monitor stays off this boot"
+       sh "$G/m7_boot.sh" undo ;;
+  esac
+  guard_on; return 0; }
 m7_bind(){ [ "$M7LIT" = 1 ] || return 0
-  if sh "$G/m7_boot.sh" bind; then M7BOUND=1; else echo "m7: bind failed: one monitor this boot"; fi; return 0; }
+  if sh "$G/m7_boot.sh" bind; then M7BOUND=1; else M7LIT=2; echo "m7: bind failed: one monitor this boot"; fi
+  [ $GUARD = 1 ] || guard_on
+  return 0; }
 # 11-01: two head-1 features validated live on 10-31/11-01, each
 # behind its own flag, both called after `done` and the late SMU calls, before b15_boot starts. Only on a desktop boot
 # whose head 1 came up (m7_bind exit 0): that is the state both live passes ran in. A refused write is logged, never fatal.
@@ -523,17 +530,17 @@ aoc_boot(){ [ -e "$AOCRATE" ] || return 0
     case "$want" in 60|144) ;; *) want=144; src="no remembered rate in $RATELAST" ;; esac; fi
   [ "$want" = 144 ] || { echo "aocboot: boot rate '$want' ($src): the AOC stays at 60"; return 0; }
   { [ -e "$G/phxboot-m7-aocmodes" ] || [ -e "$G/phxboot-m7-aoc144" ]; } || { echo "aocboot: no head-0 mode list flag (phxboot-m7-aocmodes): the AOC stays at 60"; return 0; }
-  # two displays (head 1 up and phase-aligned) = aocboot next to the Acer; the AOC alone (pipe 1 never lit this boot: no
+  # two displays (head 1 up) = aocboot next to the Acer; the AOC alone (pipe 1 never lit this boot: no
   # Acer) = aocboot1 (11-03 p0solo: needs ~/gpu/phxboot-m7 for
-  # the DAL hard mins and PhxBringup's debug.phxpipe0_solo); pipe 1 lit but not bound / not aligned = no 144 (as before)
+  # the DAL hard mins and PhxBringup's debug.phxpipe0_solo); pipe 1 lit and off again = no 144
   local cmd alone=""
-  if [ "$M7BOUND" = 1 ] && [ "$M7PHASE" = 1 ]; then cmd=aocboot
+  if [ "$M7BOUND" = 1 ]; then cmd=aocboot
     { [ -e "$G/phxboot-b15" ] && [ -e "$G/phxboot-b15-2pipe" ]; } || { echo "aocboot: b15 two-display flags missing (phxboot-b15, -b15-2pipe): the AOC stays at 60"; return 0; }
   elif [ "$M7LIT" = 0 ]; then cmd=aocboot1; alone=" (alone)"
     [ -e "$G/phxboot-b15" ] || { echo "aocboot: one display: no $G/phxboot-b15: the AOC stays at 60"; return 0; }
     [ -e "$G/phxboot-m7" ] || { echo "aocboot: one display: no $G/phxboot-m7 (its rate setup sends the DAL hard mins the 144 set needs): the AOC stays at 60"; return 0; }
     sysctl -n debug.phxpipe0_solo >/dev/null 2>&1 || { echo "aocboot: one display: PhxBringup without debug.phxpipe0_solo (kernel-p0solo.patch): the AOC stays at 60"; return 0; }
-  else echo "aocboot: head 1 not up and phase-aligned this boot: the AOC stays at 60"; return 0; fi
+  else echo "aocboot: head 1 not up this boot: the AOC stays at 60"; return 0; fi
   [ -e "$G/b15_boot.sh" ] || { echo "aocboot: $G/b15_boot.sh missing: the AOC stays at 60"; return 0; }
   sysctl -n debug.phxfb_resync >/dev/null 2>&1 || { echo "aocboot: PhxAccel without debug.phxfb_resync: the AOC stays at 60"; return 0; }
   [ "$(sysctl -n debug.phxfb_nmodes 2>/dev/null)" = 2 ] || { echo "aocboot: head 0 has no 60/144 mode list (debug.phxfb_nmodes $(sysctl -n debug.phxfb_nmodes 2>/dev/null)): the AOC stays at 60"; return 0; }
@@ -698,24 +705,12 @@ vcn_boot(){
   else
     echo "vcn: bring-up failed ($(tail -1 "$G/vcnup/boot.log")): VCN stays off"
   fi; }
-# 10-30: with pipe 1 lit at boot, the first SMU message after it
-# (PowerUpVcn, or the late UCLK pin) stalls the PMFW message handler for the rest of the boot. Until that is understood,
-# a boot that lit pipe 1 sends no SMU message after `done`: no VCN bring-up, no late UCLK pin (the early pin stays).
-# Since then m7_boot.sh aligns OTG1's vblank on OTG0's (exit 0); only an unaligned pipe 1 skips.
-if [ "$M7LIT" = 1 ] && [ "$M7PHASE" != 1 ]; then
-  [ -e "$G/phxboot-vcn" ] && echo "vcn: skipped: pipe 1 lit at boot (an SMU message then stalls the PMFW)"
-else
-  [ "${PHXBOOT_NO_VCN:-0}" = 1 ] || vcn_boot
-fi
+[ "${PHXBOOT_NO_VCN:-0}" = 1 ] || vcn_boot
 
 # 10-28, after "done": GFX clock gating as Linux enables it (gfx_cg.sh on; navi31_up.sh turned it on already). Without it
 # the idle card runs ~250 W at a 110 C hotspot with the fans at full.
 cg_boot
-if [ "$M7LIT" = 1 ] && [ "$M7PHASE" != 1 ]; then
-  [ -e "$G/phxboot-uclk" ] && echo "uclk: late pin skipped: pipe 1 lit at boot (an SMU message then stalls the PMFW)"
-else
-  [ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
-fi
+[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
 # 11-01: hot-plug and gamma (defined next to m7_bind): after the one WindowServer restart and its crash watch, so neither
 # can blur that verdict; before b15_boot starts, so these one-time writes never overlap its recipe.
 hotplug_boot

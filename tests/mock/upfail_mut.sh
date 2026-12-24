@@ -69,10 +69,19 @@ mut hang_waits_forever   "shader_hang"           '[ "$(date +%s)" -lt $end ]; do
 mut compiler_fails_boot  "shader_no_compile"     '    4|5|hung) echo' '    2|4|5|hung) echo'
 mut guard_not_looked_at  "guard_gone"            '    guard_check
 ' ''
-mut guard_not_back       "guard_m7 guard_m7_unlit" '  else guard_on; fi; return 0; }' '  fi; return 0; }'
+mut guard_not_back       "guard_m7 guard_m7_unlit" '  esac
+  guard_on; return 0; }' '  esac
+  return 0; }'
+mut guard_not_back_late  "guard_m7_late"         '  [ $GUARD = 1 ] || guard_on
+  return 0; }' '  return 0; }'
+mut guard_not_back_fail  "guard_m7_late_fail"    ' [ "${GUARD:-1}" = 1 ] || guard_on;' ''
+mut guard_twice          "guard_m7"              '  [ $GUARD = 1 ] || guard_on
+  return 0; }' '  guard_on
+  return 0; }'
+mut guard_or_monitor     "guard_m7_phase"        '       sh "$G/m7_boot.sh" undo ;;' '       ;;'
 mut guard_during_light   "guard_m7"              '  guard_off
 ' ''
-mut guard_out_of_phase   "guard_m7_phase"        'guard_off(){ GUARD=0; ' 'guard_off(){ '
+mut guard_off_unknown    "guard_m7_late"         'guard_off(){ GUARD=0; ' 'guard_off(){ '
 mut_end
 echo "-----------------------------------------------------------"
 echo "bring-up marker mutations: $CAUGHT caught, $MISSED missed, $BAD bad"
