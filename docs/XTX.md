@@ -61,9 +61,11 @@ what this fork puts in front of each:
 | Heat | The card's firmware keeps controlling the fan, slowing the card down at 110 °C and tripping at 118 °C; the start-up stops when these protections are not on. Power saving is part of the start-up (upstream: two optional flags; without them an idle card draws about 250 W). The start-up stops at 95 °C, and [the temperature guard](INSTALL.md#75-the-temperature-guard) then stays and switches the PC off at 105 °C, when the card stops answering, or when it gets hot with a fan that stands still |
 | Loading firmware into a card that already runs, which Linux never does | The start-up refuses such a card before it writes anything. After Linux, Windows or a session with this driver, shut the PC down: [off, not restart](INSTALL.md#76-off-not-restart) |
 | Stopping half-way | The PC switches itself off within 3 minutes. That clears everything the start-up wrote: it is all in the card's memory and registers, nothing of it is permanent |
+| A card that keeps running while the next system starts | At a restart or power-off the boot kext cuts the card off from the PC's memory, after macOS has ended the programs and closed the disks. A restart is still no substitute for switching the PC off |
 
-What is left: the guard and the checks have only run on a simulated card so far, and they protect against mistakes of
-these tools, not against somebody who already is root on your Mac.
+What is left: the guard and the checks have only run on a simulated card so far (the cut-off at a restart not even there: it
+compiles, and Apple's published kernel source shows when it runs), and they protect against mistakes of these tools, not against
+somebody who already is root on your Mac.
 
 ### Boot-path bugs found by the second audit
 
