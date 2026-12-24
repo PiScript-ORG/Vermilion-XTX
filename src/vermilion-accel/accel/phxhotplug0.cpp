@@ -53,14 +53,14 @@ int PhxAMDFB::hp0EdidLive(uint32_t src, uint8_t out[256], uint32_t *len)
     return res;
 }
 
-static int hp0Head0Online(void *) { return gPhxFB ? gHead0Online : -1; }
+static int hp0Head0Online(void *) { return gPhxFB ? gHeadOnline[0] : -1; }
 static int hp0Head1Online(void *)
 {
     IOLock *l = headsLock();
     if (l) IOLockLock(l);
     const bool up = gHeads[1] != nullptr;
     if (l) IOLockUnlock(l);
-    return up && gHead1Online ? 1 : 0;
+    return up && gHeadOnline[1] ? 1 : 0;
 }
 static bool hp0OfferOpen(void *) { return gHead0OfferOpen != 0; }
 static bool hp0Switching(void *) { return gHead0SwBusy != 0; }
@@ -104,7 +104,7 @@ static int phxHotplug0Sysctl SYSCTL_HANDLER_ARGS
     if (err || !req->newptr) return err;
     if (proc_suser(req->p)) return EPERM;
     char a[8];
-    if (PE_parse_boot_argn("-phxhotplugoff", a, sizeof a)) return EPERM;
+    if (PE_parse_boot_argn("-phxhotplugoff", a, sizeof a) || gTable) return EPERM;   // no hot-plug yet with the table of lit monitors
     if (!gPhxFB || !gHp0Lock || !gHp0Call) return ENXIO;
     IOLockLock(gHp0Lock);
     const int s = phxhp0::setLevel(gHp0, v);
@@ -137,7 +137,7 @@ static int phxHotplug0StatSysctl SYSCTL_HANDLER_ARGS
         phxhp0::Sample s{};
         PhxAMDFB *fb = gPhxFB;
         if (fb) { const phxhp0::RoIo io{fb, hp0Rd}; phxhp0::sample(io, &s); }
-        len = phxhp0::format(gHp0, fb ? &s : nullptr, hp0NowMs(), fb ? gHead0Online : -1, b, kN);
+        len = phxhp0::format(gHp0, fb ? &s : nullptr, hp0NowMs(), fb ? gHeadOnline[0] : -1, b, kN);
         IOLockUnlock(gHp0Lock);
     }
     if (len < 0) len = 0;
@@ -152,24 +152,24 @@ SYSCTL_PROC(_debug, OID_AUTO, phxhotplug0_stat, CTLTYPE_STRING | CTLFLAG_RD | CT
 
 static int phxHead0OnlineSysctl SYSCTL_HANDLER_ARGS
 {
-    int v = gHead0Online;
+    int v = gHeadOnline[0];
     const int err = sysctl_handle_int(oidp, &v, 0, req);
     if (err || !req->newptr) return err;
     if (proc_suser(req->p)) return EPERM;
     char a[8];
-    if (PE_parse_boot_argn("-phxhotplugoff", a, sizeof a)) return EPERM;
+    if (PE_parse_boot_argn("-phxhotplugoff", a, sizeof a) || gTable) return EPERM;   // no hot-plug yet with the table of lit monitors
     if (v != 0 && v != 1) return EINVAL;
     if (!gPhxFB || !gHp0Lock) return ENXIO;
     IOLockLock(gHp0Lock);
     const int r = phxhp0::manual(gHp0, hp0NowMs(), v == 1, hp0Glue(gPhxFB));
     IOLockUnlock(gHp0Lock);
-    PFBLOG("hp0: debug.phxhead0_online=%d -> errno %d (head 0 now %s)", v, r, gHead0Online ? "online" : "offline");
+    PFBLOG("hp0: debug.phxhead0_online=%d -> errno %d (head 0 now %s)", v, r, gHeadOnline[0] ? "online" : "offline");
     return r;
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxhead0_online, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, phxHead0OnlineSysctl, "I",
             "hp0 (root): head 0 reports a monitor; write 0 = offline now (refused while the offer gate is closed, head 1 is not "
             "online or a head-0 switch runs), 1 = online now");
-SYSCTL_INT(_debug, OID_AUTO, phxfb0_online, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead0Online, 0, "head 0 reports a connected monitor (hp0)");
+SYSCTL_INT(_debug, OID_AUTO, phxfb0_online, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadOnline[0], 0, "head 0 reports a connected monitor (hp0)");
 
 static struct sysctl_oid *const kHp0Oids[] = {&sysctl__debug_phxhotplug0, &sysctl__debug_phxhotplug0_opts,
                                               &sysctl__debug_phxhotplug0_stat, &sysctl__debug_phxhead0_online,
@@ -183,7 +183,7 @@ static void phxHp0Install()
     if (!gHp0Call) gHp0Call = thread_call_allocate(hp0Fire, nullptr);
     gHp0Stopping = 0;
     if (gHp0Lock) { IOLockLock(gHp0Lock); gHp0 = phxhp0::Hp0{}; gHp0Level = 0; IOLockUnlock(gHp0Lock); }
-    gHead0Online = 1;
+    gHeadOnline[0] = 1;
     if (!gHp0Sysctl) { for (auto *o : kHp0Oids) sysctl_register_oid(o); gHp0Sysctl = true; }
 }
 // head 0 stop: no poll after this (it reads head 0's BAR mapping), and none of our code runs on the call afterwards (unload).

@@ -11,7 +11,7 @@
 
 namespace phxhead {
 
-constexpr unsigned kMaxHeads = 2;
+constexpr unsigned kMaxHeads = 4;   // DCN 3.2 has four pipes; heads 2 and 3 only from the table of lit monitors (phxheads.h)
 
 // ---- VRAM layout (byte offsets from the start of VRAM = the start of the BAR the GOP console sits in) ---------------
 // Evidence (M7 S3a, VRAM placement): 0.. = the GOP console A (8.3 MB at 1080p, up to ~33 MB
@@ -70,7 +70,8 @@ constexpr uint32_t kRefreshMilliHz = 60000;      // head 1's synthetic VBL
 constexpr uint64_t framePeriodNs(uint32_t milliHz) { return milliHz ? 1000000000000ull / milliHz : 16666667ull; }
 
 // ---- S3b: head n's display pipe, read only (OTG n, HUBP n) --------------------------------------------------------------
-// Head n is scanned by pipe n (S2: the ladder lights OTG1/HUBP1 for head 1). Absolute BAR5 dwords: DCN 3.2 segment 2 base
+// By pipe, not by head: without the table of phxheads.h head n is scanned by pipe n (S2: the ladder lights OTG1/HUBP1 for
+// head 1), with it by the pipe its entry names. Absolute BAR5 dwords: DCN 3.2 segment 2 base
 // 0x34c0 + dcn_3_2_0_offset.h; OTG/ODM stride 0x80, HUBP/HUBPREQ stride 0xdc. Head 0's values are the ones phxfb.cpp
 // always used (measureRefresh, usToVblank, the flip registers).
 struct PipeRegs { uint32_t otgControl, hTotal, vTotal, vBlank, pos, frame, hubpCntl, addrLo, addrHi; };
@@ -93,6 +94,9 @@ struct FlipRegs { uint32_t addrLo, addrHi, pitch, flipCtl, inuseLo, inuseHi; };
 constexpr FlipRegs flipRegs(unsigned n) {
     return { 0x3aca + 0xdc * n, 0x3acb + 0xdc * n, 0x3ac7 + 0xdc * n, 0x3adb + 0xdc * n, 0x3ae4 + 0xdc * n, 0x3ae5 + 0xdc * n };
 }
+// BAR5 has to hold every register named above for the last of the four pipes (it was checked for 0x5100, short of pipes 2, 3)
+constexpr uint32_t kMinRegs = 0x5200;
+static_assert(pipeRegs(3).frame < kMinRegs && otgRegs(3).r[7] < kMinRegs && flipRegs(3).inuseHi < kMinRegs, "pipe 3's registers");
 struct Range { uint64_t lo, hi; };
 constexpr Range flipBRange(unsigned n) { return n == 0 ? Range{ 16 * kMiB, 48 * kMiB } : Range{ kHead1SlotsOff, kHead1SlotsOff + kHead1SlotBytes }; }
    // DCN_VM_FB_LOCATION_BASE, 16 MiB units

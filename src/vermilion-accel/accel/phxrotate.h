@@ -309,7 +309,8 @@ constexpr uint32_t probeOptions(uint32_t cur, bool on) {
 // rot7's AcceleratorBacked flag CoreDisplay turns the desktop itself and hands raster-sized frames (seen in rot7 on the
 // Acer), so head 0's plugin GPU present (a surface equal to the plane) and the kernel copy (copyKind 0) need no transpose.
 // Head 0's own timings are F1's and rotatable at every angle (host-tested).
-constexpr uint32_t kGateAllowed = (1u << 0) | (1u << 1);
+// Heads 2 and 3 (phxheads.h) too: macOS keeps a rotation by the monitor, and one it stored must find the mode validated.
+constexpr uint32_t kGateAllowed = (1u << phxhead::kMaxHeads) - 1;
 // rot10: the gate's value at kext start = every allowed head, so rotation is offered in System Settings with no command and
 // a rotation the kernel re-applies at boot from its stored framebuffer-rotation pref (IOFramebuffer getTransformPrefs at
 // the IODisplay attach, before any daemon) finds the rotated modes validated by us. With the gate at 0 and a stored

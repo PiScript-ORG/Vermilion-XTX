@@ -93,6 +93,11 @@ static int gNvIgpu = 0;
 // registered from a thread call (phxHead2RegisterLater = debug.nvaccelfb=3), so arming does not depend on a later write
 // (T2 10-29: the arm script stopped before its nvaccelfb=3 and head 1 never got a display pipe).
 static int gPhxHead2 = 0;
+#ifdef PHX_FB
+#include "phxheads.h"   // up to four heads from the table of lit monitors (host-tested)
+unsigned phxFbTableHeads();                      // phxfb.cpp: heads in the table head 0 runs on, 0 = none
+int phxFbHeadState(unsigned i, bool reset);      // phxfb.cpp: < 0 = its start failed
+#endif
 static void phxHead2RegisterLater(void *, void *);
 static struct thread_call *gHead2RegCall = nullptr;
 SYSCTL_INT(_debug, OID_AUTO, nvaccel_igpu, CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, &gNvIgpu, 0,
@@ -750,6 +755,60 @@ public:
     // a reboot removes it). Head 1 then needs debug.nvaccelfb=3 (its display pipe) and a WindowServer restart (CoreDisplay
     // reads the AGDC framebuffer list once, when WindowServer starts).
     PhxDisplay *fHead2Nub = nullptr;
+    // The same for the heads of the table of lit monitors (debug.phxheads=1, phxheads.h): nub i carries phx-display-index i and
+    // the location i, so two equal monitors get two registry paths and macOS keeps their settings apart.
+    PhxDisplay *fNubs[phxhead::kMaxHeads] = {};
+    bool makeNub(unsigned i) {
+        if (!i || i >= phxhead::kMaxHeads || fNubs[i]) return false;
+        PhxDisplay *disp = OSTypeAlloc(PhxDisplay);
+        if (!disp || !disp->init()) { OSSafeReleaseNULL(disp); return false; }
+        disp->setProperty("phx-display-index", (unsigned long long)i, 32);
+        const char loc[2] = { (char)('0' + i), 0 };
+        disp->setLocation(loc);
+        phxFbHeadState(i, true);
+        if (!disp->attach(fPCI)) { disp->release(); return false; }
+        fNubs[i] = disp;
+        disp->registerService();
+        ALOG("debug.phxheads: PhxDisplay nub %u published", i);
+        return true;
+    }
+    void dropNub(unsigned i) {   // its framebuffer refused to start: nothing holds the nub but us
+        PhxDisplay *disp = fNubs[i];
+        fNubs[i] = nullptr;
+        if (!disp) return;
+        disp->terminate(kIOServiceRequired | kIOServiceSynchronous);
+        disp->release();
+    }
+    phxheads::State headState(unsigned i) {
+        return phxheads::stateOf(fFBs[i] != nullptr, fNubs[i] != nullptr, phxFbHeadState(i, false));
+    }
+    static unsigned headsUp() {   // of the table; 0 = no table
+        const unsigned t = phxFbTableHeads();
+        unsigned n = 0;
+        if (gAccel) while (n < t && gAccel->headState(n) == phxheads::kUp) n++;
+        return n;
+    }
+    // Every head of the table in order, stopping at the first that does not come up (no hole); then the display pipes of
+    // those that did, when the accelerator is already armed. Not under fRegLock: it waits for framebuffers that take it.
+    static int publishHeads() {
+        NVAccel *a = gAccel;
+        const unsigned n = phxFbTableHeads();
+        if (!a || !a->fPCI) return ENXIO;
+        if (!n) { ALOG("debug.phxheads=1 refused: no table of lit monitors (src/display-core did not light them, or head 0 is not up)"); return ENODEV; }
+        struct Ops {
+            NVAccel *a;
+            phxheads::State state(unsigned i) { return a->headState(i); }
+            bool make(unsigned i) { return a->makeNub(i); }
+            void drop(unsigned i) { a->dropNub(i); }
+            void sleep(unsigned ms) { IOSleep(ms); }
+        } ops{a};
+        unsigned up = 0;
+        const phxheads::Result r = phxheads::publish(n, ops, &up);
+        static const char *const why[] = { "all up", "head 0 is not up", "a nub could not be made", "the next head refused to start (debug.phxfb_heads)", "the next head is not up yet" };
+        ALOG("debug.phxheads=1: %u of %u heads up: %s", up, n, why[r]);
+        if (up > 1 && gNvAccelArmed && (gNvHeadsRegistered & ((1u << up) - 1)) != (1u << up) - 1) triggerFromSysctl(3);
+        return r == phxheads::kAll ? 0 : r == phxheads::kNoHead0 ? EAGAIN : r == phxheads::kNoNub ? ENOMEM : r == phxheads::kLate ? ETIMEDOUT : EIO;
+    }
     static int publishHead2() {
         if (!gAccel || !gAccel->fPCI) { ALOG("debug.phxhead2=1 but no NVAccel/PCI is running"); return ENXIO; }
         if (!gAccel->fFBs[0]) { ALOG("debug.phxhead2=1 refused: head 0 (PhxAMDFB) has not published"); return EAGAIN; }
@@ -1609,6 +1668,7 @@ static int phxhead2_sysctl SYSCTL_HANDLER_ARGS
     int err = sysctl_handle_int(oidp, &v, 0, req);
     if (err || req->newptr == 0) return err;
     if (v != 0 && v != 1) return EINVAL;
+    if (phxFbTableHeads()) return EPERM;   // the heads come from the table of lit monitors: debug.phxheads
     if (v == 1) {
         if (NVAccel::head2Published()) { if (gPhxHead2 == 2) phxFbSetHeadOnline(1, true); gPhxHead2 = 1; return 0; }
         err = NVAccel::publishHead2();
@@ -1624,6 +1684,22 @@ static int phxhead2_sysctl SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_debug, OID_AUTO, phxhead2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0, phxhead2_sysctl, "I",
             "M7 S3a phantom second head: 1 = publish its PhxDisplay nub (then debug.nvaccelfb=3 + a WindowServer restart), "
             "0 = disconnect it; reads 0 off, 1 armed, 2 armed + disconnected");
+static int phxheads_sysctl SYSCTL_HANDLER_ARGS
+{
+    int v = (int)NVAccel::headsUp();
+    const int err = sysctl_handle_int(oidp, &v, 0, req);
+    if (err || req->newptr == 0) return err;
+    if (proc_suser(req->p)) return EPERM;
+    if (v != 1) return EINVAL;
+    static volatile UInt32 busy = 0;
+    if (!OSCompareAndSwap(0, 1, &busy)) return EBUSY;
+    const int e = NVAccel::publishHeads();
+    OSCompareAndSwap(1, 0, &busy);
+    return e;
+}
+SYSCTL_PROC(_debug, OID_AUTO, phxheads, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN, NULL, 0, phxheads_sysctl, "I",
+            "write 1 (root): start a head for every monitor in the table of lit monitors, in order, stopping at the first that fails "
+            "(before the WindowServer restart; no way back but a reboot); reads how many of them are up, 0 = no such table");
 #include "phxhotplug.cpp"   // hot-plug A2: NMXAccel "phxHead1Hotplug" for PhxBringup b102 (the debug.phxhead2 path)
 #endif
 #define NVACCEL_CNT(nm, var, desc) SYSCTL_QUAD(_debug, OID_AUTO, nm, CTLFLAG_RD | CTLFLAG_LOCKED, (SInt64 *)&var, desc)
@@ -1885,6 +1961,7 @@ static void nvaccelInstallSysctl(void)
     sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_us_sum);
 #ifdef PHX_FB
     sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_us_sum_h1); sysctl_register_oid(&sysctl__debug_nvaccel_iop_copy_n_h1);
+    sysctl_register_oid(&sysctl__debug_phxheads);
     sysctl_register_oid(&sysctl__debug_phxhead2);   // M7 S3a: the phantom second head, armed at run time only
 #endif
     sysctl_register_oid(&sysctl__debug_nvaccel_iop_gap1);       sysctl_register_oid(&sysctl__debug_nvaccel_iop_gap2);

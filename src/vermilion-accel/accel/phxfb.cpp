@@ -28,6 +28,7 @@
 #include "phxhead.h"                    // M7 S3a: the second head's layout, mode rule, AGDC list, EDID fallback (host-tested)
 #include "phxrotate_k.h"                // rotation S1: rotated modes + the copy's angle (phxrotate_k.cpp, phxrotate.h), off by default
 #include "phxoffer.h"                   // head 0's offer gate: only the lit mode until the daemon's restart (host-tested)
+#include "phxheads.h"                   // up to four heads from the table of lit monitors (host-tested)
 #include "phxhp0.h"                     // hot-plug hp0: head 0 (the AOC on DP) offline / online on its HPD (host-tested)
 
 void phxAgdcInstall();   // phxagdc.cpp: the AppleGraphicsDeviceControl that reports this panel (debug.phxagdc)
@@ -73,19 +74,26 @@ SYSCTL_QUAD(_debug, OID_AUTO, phxfb_vbl_handlers, CTLFLAG_RD | CTLFLAG_LOCKED, &
 SYSCTL_QUAD(_debug, OID_AUTO, phxfb_vbl_procs, CTLFLAG_RD | CTLFLAG_LOCKED, &gVbl[0].procs, "VBL-tick proc invocations made so far");
 // M7 S3a: the second (phantom) head. Armed at run time only (NMXAccel's debug.phxhead2=1 publishes its nub); these are
 // registered with head 0's sysctls so its mode can be chosen before arming. Zero display-engine access for head 1.
-static int gHead1W = phxhead::kDefW, gHead1H = phxhead::kDefH, gHead1Force = 0, gHead1State = 0, gHead1EdidSrc = -1,
-           gHead1EdidWhy = -1, gHead1Online = 0;
+// Since phxheads.h (up to four heads): what a head does is kept per head, index = PhxAMDFB::fHead; the debug.phxfb1_* names
+// show head 1's, debug.phxfb_heads all. gHead1W / H / Force / Modes choose the mode of the reference PC's second monitor
+// (debug.phxhead2) and mean nothing to a head from the table.
+static int gHead1W = phxhead::kDefW, gHead1H = phxhead::kDefH, gHead1Force = 0;
+static int gHeadState[phxhead::kMaxHeads], gHeadEdidSrc[phxhead::kMaxHeads] = {-1, -1, -1, -1}, gHeadEdidWhy[phxhead::kMaxHeads] = {-1, -1, -1, -1};
+// The table of the monitors src/display-core lit (PhxDisplays.h), fetched when head 0 starts and fixed for the boot;
+// gTable = &gTableBuf when head 0 runs on it, NULL = as before: head 0, and head 1 only by debug.phxhead2.
+static struct phx_displays gTableBuf;
+static const struct phx_displays *volatile gTable;
 // hot-plug hp0 (phxhotplug0.cpp): head 0 reports a monitor (1, as always before hp0) or not (0, debug.phxhead0_online=0 /
 // debug.phxhotplug0=2 on an AOC unplug); gHead0SwBusy = head-0 setDisplayMode calls in flight (the policy holds meanwhile)
-static int gHead0Online = 1;
+static int gHeadOnline[phxhead::kMaxHeads] = {1, 0, 0, 0};
 static volatile SInt32 gHead0SwBusy = 0;
-static SInt64 gHead1VramOff = -1;
+static SInt64 gHeadVramOff[phxhead::kMaxHeads] = {-1, -1, -1, -1};
 // M7 S4a: per head (index = PhxAMDFB::fHead); head 0's are the debug.phxfb_flip* names as before, head 1's debug.phxfb1_flip*.
 static int gFlipOn[phxhead::kMaxHeads];
 static SInt64 gFlipN[phxhead::kMaxHeads], gFlipTimeouts[phxhead::kMaxHeads], gFlipWaitN, gFlipWaitUsSum, gFlipLatchUs, gFlipLatchLine;
 // M7 S3b: head 1 reads pipe 1 (OTG1 / HUBP1, read only): its refresh at start, its VBL tick's phase, whether HUBP1 scans it
-static int gHead1Scan = -1, gHead1PipeRefresh = 0;
-static SInt64 gHead1Locked = 0;
+static int gHeadScan[phxhead::kMaxHeads] = {-1, -1, -1, -1}, gHeadPipeRefresh[phxhead::kMaxHeads];
+static SInt64 gHeadLocked[phxhead::kMaxHeads];
 // Mode switch (the R0 rules of IOFramebuffer's setDisplayMode):
 // debug.phxfb1_modes=1 before head 1 starts = list the pipe-1 plans its monitor's EDID has (phxhead::head1ModeList) and
 // switch pipe 1 in setDisplayMode through PhxBringup; 0 (default) = the one mode as before.
@@ -129,13 +137,13 @@ SYSCTL_QUAD(_debug, OID_AUTO, phxfb_resyncs, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead
 // table IOFramebuffer sends and forwards it to PhxBringup b98+ "phxPipe2SetGamma" (MPCC_OGAM1; written only with the
 // kext's debug.phxgamma=1); Busy (a flip still latching) = retried every 4 ms by a thread call, at most 50 times per table;
 // re-sent after a head-1 mode switch and setOnline(true). Head 0 (the GOP's pipe 0) only counts: Success as before.
-static SInt64 gGamma0N, gGamma1N, gGamma1Pushes, gGamma1Busy, gGamma1Retries, gGamma1GiveUp, gGamma1Bad;
+static SInt64 gGammaN[phxhead::kMaxHeads], gGamma1Pushes, gGamma1Busy, gGamma1Retries, gGamma1GiveUp, gGamma1Bad;
 static int gGamma1Count = 0, gGamma1Width = 0, gGamma1Sync = -1, gGamma1E255 = -1, gGamma1E255Min = 0xffff, gGamma1E255Max = 0,
            gGamma1Identity = -1, gGamma1LastRes = -1, gGamma1Bank = -1, gGamma1Ctl = 0;
 static char gGamma1Why[64];
 static int phxfb1GammaStatSysctl SYSCTL_HANDLER_ARGS;
-SYSCTL_QUAD(_debug, OID_AUTO, phxfb_gamma_n, CTLFLAG_RD | CTLFLAG_LOCKED, &gGamma0N, "head 0: setGammaTable calls (counted only, nothing written)");
-SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_gamma_n, CTLFLAG_RD | CTLFLAG_LOCKED, &gGamma1N, "head 1: setGammaTable calls");
+SYSCTL_QUAD(_debug, OID_AUTO, phxfb_gamma_n, CTLFLAG_RD | CTLFLAG_LOCKED, &gGammaN[0], "head 0: setGammaTable calls (counted only, nothing written)");
+SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_gamma_n, CTLFLAG_RD | CTLFLAG_LOCKED, &gGammaN[1], "head 1: setGammaTable calls");
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_gamma_e255_min, CTLFLAG_RW | CTLFLAG_LOCKED, &gGamma1E255Min, 0,
            "head 1: the lowest entry 255 (largest channel) seen; write 65535 to restart");
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_gamma_e255_max, CTLFLAG_RW | CTLFLAG_LOCKED, &gGamma1E255Max, 0,
@@ -150,11 +158,17 @@ SYSCTL_INT(_debug, OID_AUTO, phxfb1_w, CTLFLAG_RW | CTLFLAG_LOCKED, &gHead1W, 0,
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_h, CTLFLAG_RW | CTLFLAG_LOCKED, &gHead1H, 0, "head 1 (phantom) height, read when it starts (default 1050)");
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_force, CTLFLAG_RW | CTLFLAG_LOCKED, &gHead1Force, 0,
            "1 = let head 1 start at 1920x1080 or more (the plugin's GPU present would then put its frames on head 0: S4b first)");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_state, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1State, 0,
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_state, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadState[1], 0,
            "head 1: 0 not started, 3 starting, 1 up, 2 up but disconnected (debug.phxhead2=0), <0 the start step that failed");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_online, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1Online, 0, "head 1 reports a connected monitor");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_edid_src, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1EdidSrc, 0, "head 1's EDID source (0x10 DDC1, 0x20+n AUX n; -1 none)");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_edid_why, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1EdidWhy, 0, "head 1's EDID: 0 live, else the phxedid::kWhy* reason the fallback is served");
+static int phxfbHeadsSysctl SYSCTL_HANDLER_ARGS;
+SYSCTL_PROC(_debug, OID_AUTO, phxfb_heads, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, phxfbHeadsSysctl, "A",
+            "every head: state (1 up, <0 the start step that failed), pipe, size, rate, scanned (1 = its pipe shows its picture), flips, time-outs, ticks");
+static int phxheadsFlipSysctl SYSCTL_HANDLER_ARGS;
+SYSCTL_PROC(_debug, OID_AUTO, phxheads_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, phxheadsFlipSysctl, "I",
+            "heads from the table: bit i (1 to 3) = head i's frames are flipped at its pipe's vblank (on from its start where it has a back buffer); root");
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_online, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadOnline[1], 0, "head 1 reports a connected monitor");
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_edid_src, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadEdidSrc[1], 0, "head 1's EDID source (0x10 DDC1, 0x20+n AUX n; -1 none)");
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_edid_why, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadEdidWhy[1], 0, "head 1's EDID: 0 live, else the phxedid::kWhy* reason the fallback is served");
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_modes, CTLFLAG_RW | CTLFLAG_LOCKED, &gHead1Modes, 0,
            "1 = head 1 lists the pipe-1 plans its EDID has (60 / 144) and switches pipe 1 in setDisplayMode; read when head 1 starts");
 SYSCTL_INT(_debug, OID_AUTO, phxfb1_mode, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1Mode, 0, "head 1's current mode id (1 = 60 Hz, 2 = 144 Hz, 0 = the single mode)");
@@ -163,12 +177,12 @@ SYSCTL_INT(_debug, OID_AUTO, phxfb1_switch_last, CTLFLAG_RD | CTLFLAG_LOCKED, &g
            "head 1's last switch: phx_pipe2_setmode.result (0 done, 2 refused, 3 fell back, 4 dark, -1 not run)");
 SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_switches, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1Switches, "head 1: setDisplayMode calls that asked PhxBringup to switch");
 SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_switch_fails, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1SwitchFails, "head 1: switches that did not end at the target");
-SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_vram_off, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1VramOff, "head 1's surface: VRAM byte offset (-1 none)");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_scan, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1Scan, 0,
+SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_vram_off, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadVramOff[1], "head 1's surface: VRAM byte offset (-1 none)");
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_scan, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadScan[1], 0,
            "head 1: 1 = HUBP1 scans its surface (unblanked, address = its VRAM), 0 = not, -1 = unknown (no MMIO view)");
-SYSCTL_INT(_debug, OID_AUTO, phxfb1_pipe_refresh, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1PipeRefresh, 0,
+SYSCTL_INT(_debug, OID_AUTO, phxfb1_pipe_refresh, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadPipeRefresh[1], 0,
            "head 1: OTG1's refresh measured at start, mHz (0 = OTG1 was not running: the 60 Hz synthetic tick)");
-SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_vbl_locked, CTLFLAG_RD | CTLFLAG_LOCKED, &gHead1Locked, "head 1 VBL ticks placed on OTG1's vblank start");
+SYSCTL_QUAD(_debug, OID_AUTO, phxfb1_vbl_locked, CTLFLAG_RD | CTLFLAG_LOCKED, &gHeadLocked[1], "head 1 VBL ticks placed on OTG1's vblank start");
 static int phxfb1FlipSysctl SYSCTL_HANDLER_ARGS;
 SYSCTL_PROC(_debug, OID_AUTO, phxfb1_flip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, phxfb1FlipSysctl, "I",
             "head 1: 1 = double-buffer its surface (B at VRAM 72 MiB) and flip HUBP1 at OTG1's vblank, 0 = copy into the scanned surface (default)");
@@ -226,7 +240,8 @@ static struct sysctl_oid *const kFbOids[] = { &sysctl__debug_phxfb_alias, &sysct
                                               &sysctl__debug_phxfb_switch_last, &sysctl__debug_phxfb_switch_flags,
                                               &sysctl__debug_phxfb_switches, &sysctl__debug_phxfb_switch_fails,
                                               &sysctl__debug_phxfb_resync, &sysctl__debug_phxfb_resyncs,
-                                              &sysctl__debug_phxfb0_offer, &sysctl__debug_phxfb0_offer_opens };
+                                              &sysctl__debug_phxfb0_offer, &sysctl__debug_phxfb0_offer_opens,
+                                              &sysctl__debug_phxfb_heads, &sysctl__debug_phxheads_flip };
 
 // The class name carries "AMD": CoreDisplay tells the GPU vendor from the framebuffer's class name (Intel, AMD, NVDA,
 // AppleParavirt), and for any other name it turns IOPresentment off, which left the panel on the software compositor
@@ -269,8 +284,10 @@ class PhxAMDFB : public IOFramebuffer {
     bool fOnline = true;       // false = reports no monitor (head 1: debug.phxhead2=0 / hot-plug A2; head 0: hot-plug hp0)
     // M6 step 2: the EDID getDDCBlock serves, chosen once in start() (loadEdid): the monitor's own, read live by
     // PhxBringup, when it validates; else kPhxEDID as before.
-    uint8_t fEdid[256] = {};
+    uint8_t fEdid[PHX_DISPLAY_EDID_MAX] = {};
     uint32_t fEdidLen = 0;
+    unsigned fPipe = 0;        // the OTG and HUBP this head drives: its number without a table, its entry's pipe with one
+    const struct phx_display *fEntry = nullptr;   // its entry in gTable; NULL = the paths of before
     IOMemoryMap *fSurfMap = nullptr;   // write-combined CPU view of the scan-out surface through the BAR
     // The same surface through its system-RAM address: the 780M's VRAM is a carve-out of system memory, and amdgpu maps
     // it there on APUs rather than through the BAR. Through the BAR a 2560x1600 frame took ~110 ms to copy (~7 fps, the
@@ -491,7 +508,7 @@ class PhxAMDFB : public IOFramebuffer {
         uint64_t period; nanoseconds_to_absolutetime(me->fFrameNs, &period);
         const uint64_t now = mach_absolute_time();
         me->fVblNext = (me->fVblNext && me->fVblNext + period > now) ? me->fVblNext + period : now + period;
-        if (me->fHead != 0) me->lockToPipe(now);   // M7 S3b: head 1's tick on OTG1's vblank start
+        if (me->fHead != 0) me->lockToPipe(now);   // M7 S3b: a later head's tick on its pipe's vblank start
         uint64_t lead; nanoseconds_to_absolutetime(1500000, &lead);
         thread_call_enter_delayed(me->fVblTimer, gVblStaged ? me->fVblNext - lead : me->fVblNext);
     }
@@ -501,9 +518,9 @@ class PhxAMDFB : public IOFramebuffer {
     // Read-only: OTG0's H/V totals (DCN 3.1.4: segment 2 base 0x34c0 + 0x1b2a / 0x1b2f) and its frame counter (+0x1b4c)
     // over ~200 ms, from one frame step to another (phxhead::measureFrames).
     void measureRefresh() {
-        const phxhead::PipeRegs P = phxhead::pipeRegs(fHead);   // M7 S3b: head n measures OTG n (head 0: OTG0 as before)
+        const phxhead::PipeRegs P = phxhead::pipeRegs(fPipe);   // M7 S3b: head n measures OTG n (head 0: OTG0 as before)
         IOMemoryMap *mm = fPCI ? fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5) : nullptr;
-        if (!mm || mm->getLength() < 0x5100u * 4) { OSSafeReleaseNULL(mm); PFBLOG("refresh: no MMIO view, 60 Hz assumed"); return; }
+        if (!mm || mm->getLength() < phxhead::kMinRegs * 4) { OSSafeReleaseNULL(mm); PFBLOG("refresh: no MMIO view, 60 Hz assumed"); return; }
         volatile uint32_t *r = (volatile uint32_t *)mm->getVirtualAddress();
         const uint32_t ctl = r[P.otgControl], ht = r[P.hTotal] + 1, vt = r[P.vTotal] + 1;
         uint32_t frames = 0; uint64_t ns = 0;
@@ -511,24 +528,33 @@ class PhxAMDFB : public IOFramebuffer {
             [] { uint64_t t; absolutetime_to_nanoseconds(mach_absolute_time(), &t); return t; },
             [](unsigned us) { IODelay(us); }, [](unsigned ms) { IOSleep(ms); }, &frames, &ns);
         mm->release();
-        if (!ran || !ns || frames < 4 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG%u not running (ctl 0x%x, %u frames), 60 Hz assumed", fHead, ctl, frames); return; }
+        if (!ran || !ns || frames < 4 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG%u not running (ctl 0x%x, %u frames), 60 Hz assumed", fPipe, ctl, frames); return; }
         const uint32_t mhz = phxhead::refreshMilliHz(frames, ns, (uint64_t)ht * vt);
-        if (!mhz) { PFBLOG("refresh: OTG%u %u frames in %llu us, out of range - 60 Hz assumed", fHead, frames, ns / 1000); return; }
+        if (!mhz) { PFBLOG("refresh: OTG%u %u frames in %llu us, out of range - 60 Hz assumed", fPipe, frames, ns / 1000); return; }
         fRefreshMilliHz = mhz; fHTotal = ht; fVTotal = vt;
         fFrameNs = 1000000000000ull / mhz;
-        PFBLOG("refresh: OTG%u %ux%u totals, %u frames in %llu us -> %u.%03u Hz", fHead, ht, vt, frames, ns / 1000, mhz / 1000, mhz % 1000);
+        PFBLOG("refresh: OTG%u %ux%u totals, %u frames in %llu us -> %u.%03u Hz", fPipe, ht, vt, frames, ns / 1000, mhz / 1000, mhz % 1000);
     }
 
-    // M7 S3b, head 1 only, read only: put the next tick (fVblNext, free-running one period on) on OTG n's next vblank
+    // A head from the table: its rate and totals are the entry's, which the boot kext compared with the pipe. No measurement.
+    void tableTiming() {
+        fRefreshMilliHz = phx_display_mhz(fEntry); fFrameNs = phxheads::frameNs(*fEntry);
+        fHTotal = fEntry->htotal; fVTotal = fEntry->vtotal;
+        const uint32_t one = 1;
+        fSingle = phxheads::modeOf(*fEntry); fSingleT = phxheads::timingOf(*fEntry);
+        fSingleOk = phxrot::rotatable(fSingleT, fHead, &one, 1, &fSingle);
+    }
+
+    // M7 S3b, heads after the first only, read only: put the next tick (fVblNext, free-running one period on) on OTG n's next vblank
     // start when that is within a quarter frame of it, and note whether HUBP n scans this head's surface. OTG n not
     // running (the ladder has not lit pipe 1, or undid it) = the free-running tick, exactly the S3a behaviour.
     void lockToPipe(uint64_t now) {
         if (!fMmio) return;
-        const phxhead::PipeRegs P = phxhead::pipeRegs(fHead);
+        const phxhead::PipeRegs &P = fPR;
         const uint32_t ctl = R(P.otgControl);
         const uint32_t hc = R(P.hubpCntl), lo = R(P.addrLo), hi = R(P.addrHi), fb = R(phxhead::kRegFbLocationBase);
         const uint64_t bOff = fFlipOk && fBmc ? fBmc - ((uint64_t)(fb & 0xffffff) << 24) : ~0ull;   // S4a: B counts too
-        gHead1Scan = phxhead::otgRunning(ctl) && (phxhead::scansSurface(hc, lo, hi, fb, (uint64_t)gHead1VramOff) ||
+        gHeadScan[fHead] = phxhead::otgRunning(ctl) && (phxhead::scansSurface(hc, lo, hi, fb, (uint64_t)gHeadVramOff[fHead]) ||
                                                   (bOff != ~0ull && phxhead::scansSurface(hc, lo, hi, fb, bOff))) ? 1 : 0;
         if (!phxhead::otgRunning(ctl) || fVblNext <= now) return;
         const uint64_t frameUs = fFrameNs / 1000;
@@ -538,7 +564,7 @@ class PhxAMDFB : public IOFramebuffer {
         if (us == candNs / 1000) return;
         uint64_t d; nanoseconds_to_absolutetime(us * 1000, &d);
         fVblNext = now + d;
-        OSAddAtomic64(1, &gHead1Locked);
+        OSAddAtomic64(1, &gHeadLocked[fHead]);
     }
 
     // The double buffer (gFlipOn[fHead]). Registers are absolute dwords in BAR5 (DCN 3.2 segment base 0x34c0 + dcn_3_2_0_offset.h).
@@ -611,13 +637,12 @@ class PhxAMDFB : public IOFramebuffer {
         }
         const uint64_t aVram = fBase - barStart, fbMc = (uint64_t)(R(kRegFbBase) & 0xffffff) << 24;
         fAmc = ((uint64_t)(R(fFR.addrHi) & 0xffff) << 32) | R(fFR.addrLo);
-        uint64_t bVram = (aVram + size + 0x1fffff) & ~0x1fffffull;
-        const phxhead::Range bw = phxhead::flipBRange(fHead);
-        if (bVram < bw.lo) bVram = bw.lo;
+        const phxheads::Back back = phxheads::backBuffer(fEntry ? gTable : nullptr, fHead, aVram, size);
+        const uint64_t bVram = back.off;
         const uint32_t pitchPx = (R(fFR.pitch) & 0x3fff) + 1;
         PFBLOG("flip: A at VRAM 0x%llx (MC 0x%llx, FB base 0x%llx), pitch %u px, B at VRAM 0x%llx, %llu bytes, BAR 0x%llx+0x%llx",
                aVram, fAmc, fbMc, pitchPx, bVram, size, barStart, barLen);
-        if (!barLen || fAmc - fbMc != aVram || pitchPx * 4 != fRowBytes || bVram + size > bw.hi || bVram + size > barLen) {
+        if (!barLen || fAmc - fbMc != aVram || pitchPx * 4 != fRowBytes || !back.end || back.end > barLen) {
             PFBLOG("flip: layout does not fit the double buffer - staying on the copy");
             return false;
         }
@@ -650,7 +675,7 @@ public:
         if (on) { if (flipSetupLocked()) gFlipOn[fHead] = 1; else err = EIO; }
         else { gFlipOn[fHead] = 0; flipHomeLocked(); }
         IOLockUnlock(fFlipLock);
-        PFBLOG("flip: head %u debug.phxfb%s_flip=%d (%s)", fHead, fHead ? "1" : "", gFlipOn[fHead], err ? "setup failed" : "ok");
+        PFBLOG("flip: head %u %s: %d (%s)", fHead, !fHead ? "debug.phxfb_flip" : fHead == 1 ? "debug.phxfb1_flip" : "debug.phxheads_flip", gFlipOn[fHead], err ? "setup failed" : "ok");
         return err;
     }
     int flipTest(int what) {
@@ -753,6 +778,10 @@ public:
     void stop(IOService *provider) override;
     bool startHead(IOService *provider, unsigned head);   // M7 S3a: the phantom second head (head >= 1)
     void setOnline(bool on);
+    void describe(char *b, size_t n) const {
+        snprintf(b, n, " pipe=%u %ux%u pitch=%u mhz=%u edid=%u", fPipe, fWidth, fHeight, fRowBytes, fRefreshMilliHz, fEdidLen);
+    }
+    void takeTable(uint64_t consoleOff, uint64_t barLen);
     int sample(uint32_t out[7]);
     int shot(struct sysctl_req *req);
     IOReturn enableController() override { return kIOReturnSuccess; }
@@ -838,7 +867,7 @@ public:
         // rotation S1: head 1's listed modes too while debug.phxfb_rotate names it (the EDID's DTD, phxRotPlanTiming)
         bool have = fNModes && (fHead ? phxRotPlanTiming(rotModes(), (uint32_t)mode, &t) : phxhead::detailedTiming(0, (uint32_t)mode, &t));
         // rot12: the one-mode head 0 reports its GOP mode's EDID timing while it may rotate (none before, as with gate 0)
-        if (!have && !fHead && !fNModes && fSingleOk && mode == 1 && phxRotGate(0)) { t = fSingleT; have = true; }
+        if (!have && (!fHead || fEntry) && !fNModes && fSingleOk && mode == 1 && phxRotGate(fHead)) { t = fSingleT; have = true; }
         if (have) {
             IODetailedTimingInformationV2 &d = info->detailedInfo.v2;
             d.pixelClock = d.minPixelClock = d.maxPixelClock = t.pixelHz;
@@ -894,7 +923,7 @@ public:
     }
     bool edidFromOtg() {       // reads OTG0 only; fEdid keeps the built-in EDID on false
         IOMemoryMap *mm = fPCI ? fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5) : nullptr;
-        if (!mm || mm->getLength() < 0x5100u * 4) { OSSafeReleaseNULL(mm); return false; }
+        if (!mm || mm->getLength() < phxhead::kMinRegs * 4) { OSSafeReleaseNULL(mm); return false; }
         volatile uint32_t *r = (volatile uint32_t *)mm->getVirtualAddress();
         const phxhead::OtgRegs R = phxhead::otgRegs(0);
         const phxedid::OtgTiming t = { r[R.r[0]], r[R.r[1]], r[R.r[2]], r[R.r[3]], r[R.r[4]], r[R.r[5]], r[R.r[6]], r[R.r[7]] };
@@ -906,6 +935,19 @@ public:
         return true;
     }
     void loadEdid() {
+        if (fEntry) {   // read by the program that lit the monitors
+            bool own = false;
+            fEdidLen = phxheads::edidOf(*fEntry, fEdid, &own);
+            const bool made = fEdidLen && !own;
+            if (!fEdidLen) { memcpy(fEdid, kPhxEDID, sizeof kPhxEDID); fEdidLen = sizeof kPhxEDID; }
+            if (OSData *d = OSData::withBytes(fEdid, fEdidLen)) { setProperty("phx-edid", d); d->release(); }
+            setProperty("phx-edid-live", own ? kOSBooleanTrue : kOSBooleanFalse);
+            setProperty("phx-edid-made", made ? kOSBooleanTrue : kOSBooleanFalse);
+            gHeadEdidWhy[fHead] = own ? phxedid::kLive : phxedid::kWhyReadFailed;
+            PFBLOG("head %u EDID: %s, serving %u bytes, mfg %02x%02x product %02x%02x", fHead, own ? "the monitor's" : made ? "made from its timing" : "static kPhxEDID",
+                   fEdidLen, fEdid[8], fEdid[9], fEdid[11], fEdid[10]);
+            return;
+        }
         const bool second = fHead != 0;
         uint8_t live[256] = {};
         uint32_t len = 0, src = second ? phxddc::kSrcOther : 0;
@@ -929,7 +971,7 @@ public:
         const uint8_t *fallback = aoc ? phxhead::kAocEdid : kPhxEDID;
         fEdidLen = (uint32_t)phxedid::choose(why, live, len, fallback, aoc ? sizeof phxhead::kAocEdid : sizeof kPhxEDID, fEdid, &why);
         const bool gen = why != phxedid::kLive && why != phxedid::kWhyDisabled && !second && !pipe0ModesArmed() && edidFromOtg();
-        if (second) { gHead1EdidSrc = phxddc::validSource(src) ? (int)src : -1; gHead1EdidWhy = why; }
+        if (second) { gHeadEdidSrc[fHead] = phxddc::validSource(src) ? (int)src : -1; gHeadEdidWhy[fHead] = why; }
         if (OSData *d = OSData::withBytes(fEdid, fEdidLen)) { setProperty("phx-edid", d); d->release(); }
         setProperty("phx-edid-live", why == phxedid::kLive ? kOSBooleanTrue : kOSBooleanFalse);
         setProperty("phx-edid-made", gen ? kOSBooleanTrue : kOSBooleanFalse);
@@ -1142,12 +1184,25 @@ unsigned phxFbCopyHeads(IOService **out, unsigned max)
     if (gHeads[0]) {
         for (unsigned i = 0; i < phxhead::kMaxHeads && n < max; i++) {
             PhxAMDFB *fb = gHeads[i];
-            if (!fb || (i && gHead1Online == 0)) continue;
+            if (!fb || (i && !gHeadOnline[i])) continue;   // heads from the table stay online for the boot: no place moves up
             fb->retain(); out[n++] = fb;
         }
     }
     if (l) IOLockUnlock(l);
     return n;
+}
+// Heads in the table of lit monitors when head 0 runs on it, 0 = no table (NMXAccel's debug.phxheads).
+unsigned phxFbTableHeads()
+{
+    const struct phx_displays *t = gTable;
+    return t ? t->n : 0;
+}
+// Head i's start: 0 not started, 3 starting, > 0 up, < 0 the step that failed. reset = forget the last try.
+int phxFbHeadState(unsigned i, bool reset)
+{
+    if (i >= phxhead::kMaxHeads) return -1;
+    if (reset) gHeadState[i] = 0;
+    return gHeadState[i];
 }
 // NMXAccel's debug.phxhead2=0: head 1 reports no monitor from now on (the connect interrupt tells IOFramebuffer).
 // hp0: head 0 too (phxhotplug0.cpp). A head goes offline only while the other one stays online (phxhp0::mayGoOffline,
@@ -1158,6 +1213,7 @@ int phxFbSetHeadOnline(unsigned i, bool on)
 {
     if (!gOnlineLock) { IOLock *n = IOLockAlloc(); if (n && !OSCompareAndSwapPtr(nullptr, n, (void *volatile *)&gOnlineLock)) IOLockFree(n); }
     if (!gOnlineLock) return ENOMEM;
+    if (gTable) return EPERM;   // the table is fixed for the boot: no hot-plug yet
     IOLock *l = headsLock();
     PhxAMDFB *fb = nullptr;
     IOLockLock(gOnlineLock);
@@ -1167,7 +1223,7 @@ int phxFbSetHeadOnline(unsigned i, bool on)
     if (l) IOLockUnlock(l);
     int err = 0;
     if (!fb) err = ENXIO;
-    else if (!on && !phxhp0::mayGoOffline(i, gHead0Online != 0, h1Started, gHead1Online != 0)) err = EBUSY;
+    else if (!on && !phxhp0::mayGoOffline(i, gHeadOnline[0] != 0, h1Started, gHeadOnline[1] != 0)) err = EBUSY;
     else fb->setOnline(on);
     IOLockUnlock(gOnlineLock);
     if (fb) fb->release();
@@ -1184,7 +1240,7 @@ int phxFbHeadInfo(unsigned i, int *online, uint8_t *edid, uint32_t max, uint32_t
     if (i && i < phxhead::kMaxHeads && (fb = gHeads[i])) fb->retain();
     if (l) IOLockUnlock(l);
     if (!fb) return ENXIO;
-    if (online) *online = gHead1Online;   // head 1 only (the one head >= 1 there is); setOnline / startHead keep it
+    if (online) *online = gHeadOnline[i];   // setOnline / startHead keep it
     if (len) *len = 0;
     if (edid && len && max)
         if (OSData *d = OSDynamicCast(OSData, fb->getProperty("phx-edid"))) {
@@ -1242,6 +1298,54 @@ static int phxfb1FlipSysctl SYSCTL_HANDLER_ARGS
     err = fb->flipEnable(v != 0);
     fb->release();
     return err;
+}
+static PhxAMDFB *headGet(unsigned i)   // retained, or NULL
+{
+    IOLock *l = headsLock();
+    if (l) IOLockLock(l);
+    PhxAMDFB *fb = i < phxhead::kMaxHeads ? gHeads[i] : nullptr;
+    if (fb) fb->retain();
+    if (l) IOLockUnlock(l);
+    return fb;
+}
+static int phxheadsFlipSysctl SYSCTL_HANDLER_ARGS
+{
+    int v = 0;
+    for (unsigned i = 1; i < phxhead::kMaxHeads; i++) if (gFlipOn[i]) v |= 1 << i;
+    const int was = v;
+    int err = sysctl_handle_int(oidp, &v, 0, req);
+    if (err || !req->newptr) return err;
+    if (proc_suser(req->p)) return EPERM;
+    const unsigned n = phxFbTableHeads();
+    if (v < 0 || (v & 1) || v >> n) return EINVAL;
+    for (unsigned i = 1; i < n; i++) {
+        if (!((v ^ was) >> i & 1)) continue;
+        PhxAMDFB *fb = headGet(i);
+        const int e = fb ? fb->flipEnable(v >> i & 1) : ENXIO;
+        if (fb) fb->release();
+        if (e) err = e;
+    }
+    return err;
+}
+static int phxfbHeadsSysctl SYSCTL_HANDLER_ARGS
+{
+    char b[1024];
+    const struct phx_displays *t = gTable;
+    snprintf(b, sizeof b, "table=%u\n", t ? t->n : 0);
+    size_t n = strlen(b);
+    for (unsigned i = 0; i < phxhead::kMaxHeads; i++) {
+        PhxAMDFB *fb = headGet(i);
+        if (fb || gHeadState[i]) {
+            snprintf(b + n, sizeof b - n, "%u: state=%d", i, gHeadState[i]);
+            n += strlen(b + n);
+            if (fb) { fb->describe(b + n, sizeof b - n); n += strlen(b + n); }
+            snprintf(b + n, sizeof b - n, " online=%d scan=%d flip=%d flips=%lld timeouts=%lld ticks=%lld locked=%lld handlers=%lld\n", gHeadOnline[i],
+                     gHeadScan[i], gFlipOn[i], gFlipN[i], gFlipTimeouts[i], gVbl[i].n, gHeadLocked[i], gVbl[i].handlers);
+            n += strlen(b + n);
+        }
+        if (fb) fb->release();
+    }
+    return SYSCTL_OUT(req, b, n + 1);
 }
 static int phxfbFlipTestSysctl SYSCTL_HANDLER_ARGS
 {
@@ -1383,6 +1487,13 @@ bool PhxAMDFB::start(IOService *provider)
         fSurfMap = sm->map(kIOMapWriteCombineCache); sm->release();
     }
     if (!fSurfMap) { PFBLOG("the console surface at 0x%llx would not map write-combined", (unsigned long long)fBase); return false; }
+    gTable = nullptr;
+    for (uint32_t i = 0; i < fPCI->getDeviceMemoryCount(); i++) {   // the BAR the console is in = the CPU's window into VRAM
+        IODeviceMemory *dm = fPCI->getDeviceMemoryWithIndex(i);
+        if (!dm || fBase < dm->getPhysicalAddress() || fBase - dm->getPhysicalAddress() >= dm->getLength()) continue;
+        takeTable(fBase - dm->getPhysicalAddress(), dm->getLength());
+        break;
+    }
     // IOFramebuffer::start makes the framebuffer's controller only from a dependent ID that is already set
     // (IOFBController::copyController(kDepIDCreate)); without one the controller stays NULL and the first power-change
     // callout dereferences it (IOFramebuffer::powerStateWillChangeTo, panic 2026-10-20)
@@ -1390,7 +1501,7 @@ bool PhxAMDFB::start(IOService *provider)
     setProperty("IOFBDependentIndex", 0ull, 32);
     loadEdid();   // before IOFramebuffer::start, so the first getDDCBlock already serves the chosen EDID
     fNModes = 0; gHead0NModes = 0; gHead0Mode = 0;
-    if (IOService *b = copyBringup("phx-pipe0-mode-fn")) {   // AOC at 144: the list must be complete before IOFramebuffer::start's first query (R0 D1)
+    if (IOService *b = fEntry ? nullptr : copyBringup("phx-pipe0-mode-fn")) {   // AOC at 144: the list must be complete before IOFramebuffer::start's first query (R0 D1)
         const bool armed = b->getProperty("phx-pipe0-modes") == kOSBooleanTrue;
         b->release();
         if (armed) {
@@ -1413,18 +1524,18 @@ bool PhxAMDFB::start(IOService *provider)
     poolInit();
     setProperty("built-in", kOSBooleanTrue);
     setProperty("PhxFBWidth", fWidth, 32); setProperty("PhxFBHeight", fHeight, 32);   // the AGDC's panel timing reads these
-    measureRefresh();
+    if (!fEntry) measureRefresh();
     head0ModeRate();   // with a mode list: the lit mode's exact period
-    if (!fNModes && fHTotal)   // rot12: no mode list -> the GOP mode may still rotate (the Acer alone on pipe 0)
+    if (!fEntry && !fNModes && fHTotal)   // rot12: no mode list -> the GOP mode may still rotate (the Acer alone on pipe 0)
         fSingleOk = phxrot::singleMode(fEdid, fEdidLen, fWidth, fHeight, fHTotal, fVTotal, &fSingle, &fSingleT);
-    head0SingleRate();
+    if (!fEntry) head0SingleRate();
     PFBLOG("head 0 single mode: %s (%ux%u totals %ux%u)", fSingleOk ? "rotatable" : "none", fWidth, fHeight, fHTotal, fVTotal);
     gHead0Refresh = (int)fRefreshMilliHz;
     setProperty("PhxFBRefreshMilliHz", fRefreshMilliHz, 32);
     if (fHTotal) { setProperty("PhxFBHTotal", fHTotal, 32); setProperty("PhxFBVTotal", fVTotal, 32); }   // the AGDC's panel timing
     nanoseconds_to_absolutetime(fFrameNs, &gPhxFrameAbs);
     fMmio = fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5);
-    if (fMmio && fMmio->getLength() < 0x5100u * 4) OSSafeReleaseNULL(fMmio);
+    if (fMmio && fMmio->getLength() < phxhead::kMinRegs * 4) OSSafeReleaseNULL(fMmio);
     fFlipLock = IOLockAlloc();
     gPhxFB = this;
     fVblTimer = thread_call_allocate(vblFire, this);
@@ -1439,12 +1550,14 @@ bool PhxAMDFB::start(IOService *provider)
     // (MetalPluginName not withheld), and the phxboot daemon does one clean WindowServer restart once armed. -phxfbhold
     // re-enables the old hold for debugging.
     { char a[8]; if (PE_parse_boot_argn("-phxfbhold", a, sizeof a)) phxHoldInit(this, kBootHoldSec); }
+    gHeadPipeRefresh[0] = (int)fRefreshMilliHz; gHeadVramOff[0] = 0;
     headsSet(0, this);   // M7 S3a: PhxAGDC's list (agdcWork finds head 0 here) and the second head; before the AGDC sysctl
     phxAgdcInstall();
     phxSurfMapInstall();
     phxRotInstall();
     phxRotPublish(this, 0);   // rot10: head 0's IOFBProbeOptions from start (the gate is on by default; startHead does head 1)
     if (!gAliasSysctl) { for (auto *o : kFbOids) sysctl_register_oid(o); gAliasSysctl = true; }
+    gHeadState[0] = 1;
     phxHp0Install();   // hot-plug hp0: sysctls only; the poll starts with debug.phxhotplug0 >= 1 (default 0)
     PFBLOG("panel published: %ux%u row %u at 0x%llx (vbl timer %s)", fWidth, fHeight, fRowBytes,
            (unsigned long long)fBase, fVblTimer ? "running" : "MISSING");
@@ -1454,22 +1567,45 @@ bool PhxAMDFB::start(IOService *provider)
 // M7 S3a: the phantom second head. Its surface is VRAM at phxhead::kHead1SurfOff in the BAR head 0's console sits in,
 // written only by the CPU (the display pipe's copy, the clear below). Since S3b it READS pipe 1 (OTG1 / HUBP1, never a
 // write): OTG1's refresh at start, its tick's phase, debug.phxfb1_scan; with pipe 1 dark its VBL is the 60 Hz timer. Its EDID is the other monitor's (kext b81 phxddc::kSrcOther).
+// Head 0 asks the boot kext for the table of the monitors src/display-core lit. Taken only when entry 0 is the console this
+// head found; anything else = one head on the paths of before (logged).
+void PhxAMDFB::takeTable(uint64_t consoleOff, uint64_t barLen)
+{
+    IOService *b = copyBringup("phx-edid-fn");
+    if (!b) return;
+    const IOReturn r = b->callPlatformFunction("phxDisplays", false, &gTableBuf, nullptr, nullptr, nullptr);
+    b->release();
+    if (r != kIOReturnSuccess) { PFBLOG("no table of lit monitors (0x%x): one head, as the firmware lit it", r); return; }
+    if (const char *why = phxheads::unusable(gTableBuf, fWidth, fHeight, fRowBytes, consoleOff, barLen)) {
+        PFBLOG("the table of lit monitors is not used: %s", why);
+        return;
+    }
+    __atomic_store_n(&gTable, &gTableBuf, __ATOMIC_RELEASE);
+    fEntry = &gTableBuf.d[0];
+    tableTiming();   // before IOFramebuffer::start's first query
+    PFBLOG("table of %u lit monitor(s): head 0 is entry 0; the others start with debug.phxheads=1", gTableBuf.n);
+}
+
 bool PhxAMDFB::startHead(IOService *provider, unsigned head)
 {
+    const struct phx_displays *t = gTable;
+    if (head >= phxhead::kMaxHeads || head >= (t ? t->n : 2u)) { PFBLOG("head %u: %s", head, t ? "not in the table of lit monitors" : "only one extra head is supported"); return false; }
     fHead = head;
-    gHead1State = 3;   // starting (T2 10-29: a transient -1 here read as a failure to the arm script)
-    if (head != 1) { gHead1State = -1; PFBLOG("head %u: only one extra head is supported", head); fHead = 0; return false; }
+    fEntry = t ? &t->d[head] : nullptr;
+    fPipe = fEntry ? fEntry->pipe : head;
+    int &state = gHeadState[head];
+    state = 3;   // starting (T2 10-29: a transient -1 here read as a failure to the arm script)
     fPCI = provider ? OSDynamicCast(IOPCIDevice, provider->getProvider()) : nullptr;
     IOLock *l = headsLock();
     uint64_t aBase = 0, aBytes = 0;
     if (l) IOLockLock(l);
     if (PhxAMDFB *h0 = gHeads[0]) { aBase = h0->fBase; aBytes = (uint64_t)h0->fRowBytes * h0->fHeight; }
-    const bool taken = gHeads[1] != nullptr;
+    const bool taken = gHeads[head] != nullptr, hole = !gHeads[head - 1];
     if (l) IOLockUnlock(l);
-    if (!fPCI || !aBase || taken) { gHead1State = -2; PFBLOG("head 1: %s", taken ? "already up" : "head 0 is not up"); return false; }
-    const uint32_t w = (uint32_t)gHead1W, h = (uint32_t)gHead1H;
-    if (!phxhead::pluginSafe(w, h) && !gHead1Force) {
-        gHead1State = -3;
+    if (!fPCI || !aBase || taken || hole) { state = -2; PFBLOG("head %u: %s", head, taken ? "already up" : "the head before it is not up"); return false; }
+    const uint32_t w = fEntry ? fEntry->width : (uint32_t)gHead1W, h = fEntry ? fEntry->height : (uint32_t)gHead1H;
+    if (!fEntry && !phxhead::pluginSafe(w, h) && !gHead1Force) {
+        state = -3;
         PFBLOG("head 1: %ux%u is at least 1920x1080: the plugin's GPU present would show its frames on head 0 (debug.phxfb1_force=1 overrides)", w, h);
         return false;
     }
@@ -1481,12 +1617,14 @@ bool PhxAMDFB::startHead(IOService *provider, unsigned head)
         }
     }
     phxhead::Layout L {};
-    const int pr = barLen ? phxhead::planSurface(w, h, barLen, aBase - barStart, aBytes, &L) : phxhead::kErrBar;
-    if (pr != phxhead::kOk) { gHead1State = -4; PFBLOG("head 1: no surface for %ux%u (plan %d, BAR 0x%llx+0x%llx)", w, h, pr, barStart, barLen); return false; }
+    // an entry's place was checked against the VRAM map, the BAR and the pipe before it was believed (phx_displays_wrong)
+    if (fEntry) L = phxhead::Layout{fEntry->a, phx_display_bytes(fEntry), phx_display_bytes(fEntry), w, h, fEntry->pitch};
+    const int pr = fEntry ? (barLen && L.off + L.bytes <= barLen ? phxhead::kOk : phxhead::kErrBar) : barLen ? phxhead::planSurface(w, h, barLen, aBase - barStart, aBytes, &L) : phxhead::kErrBar;
+    if (pr != phxhead::kOk) { state = -4; PFBLOG("head %u: no surface for %ux%u (plan %d, BAR 0x%llx+0x%llx)", head, w, h, pr, barStart, barLen); return false; }
     fBase = (IOPhysicalAddress)(barStart + L.off);
     fWidth = L.w; fHeight = L.h; fRowBytes = L.pitch;
     if (IODeviceMemory *sm = IODeviceMemory::withRange(fBase, (IOPhysicalLength)L.region)) { fSurfMap = sm->map(kIOMapWriteCombineCache); sm->release(); }
-    if (!fSurfMap) { gHead1State = -5; PFBLOG("head 1: VRAM 0x%llx would not map write-combined", L.off); return false; }
+    if (!fSurfMap) { state = -5; PFBLOG("head %u: VRAM 0x%llx would not map write-combined", head, L.off); return false; }
     {   // a known picture until WindowServer draws: dark grey, then the posted writes are flushed
         volatile uint64_t *p = (volatile uint64_t *)fSurfMap->getVirtualAddress();
         for (uint64_t i = 0; i < L.bytes / 8; i++) p[i] = 0xff202020ff202020ull;
@@ -1495,10 +1633,12 @@ bool PhxAMDFB::startHead(IOService *provider, unsigned head)
     }
     setProperty("IOFBDependentID", 0x50485846ull << 32 | 1, 64);   // the same controller as head 0 ('PHXF')
     setProperty("IOFBDependentIndex", (unsigned long long)head, 32);
-    fOnline = true; gHead1Online = 1;
+    fOnline = true; gHeadOnline[head] = 1;
+    if (fEntry) tableTiming();   // before IOFramebuffer::start's first query
     loadEdid();
-    fNModes = 0; gHead1NModes = 0; gHead1Mode = 0;
-    if (gHead1Modes) {   // the list must be complete before IOFramebuffer::start's first query (R0 D1)
+    fNModes = 0;
+    if (head == 1) gHead1NModes = gHead1Mode = 0;
+    if (gHead1Modes && !fEntry) {   // the list must be complete before IOFramebuffer::start's first query (R0 D1)
         measureRefresh();
         uint32_t ids[phxhead::kNHead1Modes];
         const unsigned n = phxhead::head1ModeList(fEdid, fEdidLen, fWidth, fHeight, ids);
@@ -1506,29 +1646,34 @@ bool PhxAMDFB::startHead(IOService *provider, unsigned head)
         if (n && cur) { memcpy(fModeIds, ids, sizeof ids); fNModes = n; fModeId = fBootModeId = cur; gHead1NModes = (int)n; gHead1Mode = (int)cur; }
         PFBLOG("head 1 modes: %u listed for %ux%u, lit %u mHz -> id %u%s", n, fWidth, fHeight, fRefreshMilliHz, cur, fNModes ? "" : " (single mode kept)");
     }
+    if (!fEntry) {   // a head from the table counts gamma tables only, as head 0: the pipe's gamma is Display Core's
     setProperty(kIOFBGammaCountKey, (unsigned long long)phxgamma::kN, 32);   // IOFB resamples every table to 3 x 256 x 16 bit
     setProperty(kIOFBGammaWidthKey, 16ull, 32);
     fGammaLock = IOLockAlloc();
     fGammaRetry = thread_call_allocate(gammaRetryFire, this);
+    }
     if (!IOFramebuffer::start(provider)) {
-        gHead1State = -6; gHead1Online = 0; OSSafeReleaseNULL(fSurfMap);
+        state = -6; gHeadOnline[head] = 0; OSSafeReleaseNULL(fSurfMap);
         if (fGammaRetry) { thread_call_free(fGammaRetry); fGammaRetry = nullptr; }
         if (fGammaLock) { IOLockFree(fGammaLock); fGammaLock = nullptr; }
         return false;
     }
-    fRefreshMilliHz = phxhead::kRefreshMilliHz; fFrameNs = phxhead::framePeriodNs(fRefreshMilliHz); fHTotal = fVTotal = 0;
-    measureRefresh();   // M7 S3b: OTG1's rate when the ladder already lit pipe 1, else the 60 Hz above stays
-    gHead1PipeRefresh = fHTotal ? (int)fRefreshMilliHz : 0;
+    if (!fEntry) {
+        fRefreshMilliHz = phxhead::kRefreshMilliHz; fFrameNs = phxhead::framePeriodNs(fRefreshMilliHz); fHTotal = fVTotal = 0;
+        measureRefresh();   // M7 S3b: OTG1's rate when the ladder already lit pipe 1, else the 60 Hz above stays
+    }
+    gHeadPipeRefresh[head] = fHTotal ? (int)fRefreshMilliHz : 0;
     fMmio = fPCI->mapDeviceMemoryWithRegister(kIOPCIConfigBaseAddress5);   // OTG1 / HUBP1: reads (lockToPipe), HUBPREQ1 flips (S4a, debug.phxfb1_flip)
-    if (fMmio && fMmio->getLength() < 0x5100u * 4) OSSafeReleaseNULL(fMmio);
-    fFR = phxhead::flipRegs(head); fPR = phxhead::pipeRegs(head);
+    if (fMmio && fMmio->getLength() < phxhead::kMinRegs * 4) OSSafeReleaseNULL(fMmio);
+    fFR = phxhead::flipRegs(fPipe); fPR = phxhead::pipeRegs(fPipe);
     fFlipLock = IOLockAlloc();
     setProperty("PhxFBWidth", fWidth, 32); setProperty("PhxFBHeight", fHeight, 32);
     setProperty("PhxFBRefreshMilliHz", fRefreshMilliHz, 32);
+    if (fEntry) { setProperty("PhxFBHTotal", fHTotal, 32); setProperty("PhxFBVTotal", fVTotal, 32); setProperty("phx-pipe", fPipe, 32); }
     setProperty("phx-head", head, 32);
     phxRotPublish(this, head);   // rotation S1: only while debug.phxfb_rotate names this head
     setProperty("phx-vram-off", L.off, 64);
-    gHead1VramOff = (SInt64)L.off;
+    gHeadVramOff[head] = (SInt64)L.off;
     fVblTimer = thread_call_allocate(vblFire, this);
     if (fVblTimer) { uint64_t d; clock_interval_to_deadline((uint32_t)(fFrameNs / 1000), kMicrosecondScale, &d); fVblNext = d; thread_call_enter_delayed(fVblTimer, d); }
     static IOPMPowerState states[2] = {
@@ -1537,11 +1682,12 @@ bool PhxAMDFB::startHead(IOService *provider, unsigned head)
     };
     registerPowerDriver(this, states, 2);
     headsSet(head, this);
-    gHead1State = 1;
-    PFBLOG("head 1 published: %ux%u pitch %u at VRAM 0x%llx (phys 0x%llx), %u mHz timer %s (OTG1 %s), EDID src 0x%x why %d",
-           fWidth, fHeight, fRowBytes, L.off, (unsigned long long)fBase, fRefreshMilliHz, fVblTimer ? "running" : "MISSING",
-           gHead1PipeRefresh ? "measured" : "not running",
-           (unsigned)gHead1EdidSrc, gHead1EdidWhy);
+    if (fEntry && fEntry->b) flipEnable(1);   // no back buffer, or the pipe does not agree: frames are copied into the picture on screen
+    state = 1;
+    PFBLOG("head %u published: pipe %u, %ux%u pitch %u at VRAM 0x%llx (phys 0x%llx), %u mHz timer %s (OTG %s), EDID src 0x%x why %d",
+           head, fPipe, fWidth, fHeight, fRowBytes, L.off, (unsigned long long)fBase, fRefreshMilliHz, fVblTimer ? "running" : "MISSING",
+           fEntry ? "from the table" : gHeadPipeRefresh[head] ? "measured" : "not running",
+           (unsigned)gHeadEdidSrc[head], gHeadEdidWhy[head]);
     return true;
 }
 
@@ -1549,8 +1695,8 @@ void PhxAMDFB::setOnline(bool on)
 {
     if (fOnline == on) return;
     fOnline = on;
-    if (fHead == 0) gHead0Online = on ? 1 : 0;   // hp0: no hardware action (the GOP firmware owns DP B's link; OTG0 keeps scanning)
-    else { gHead1Online = on ? 1 : 0; if (gHead1State > 0) gHead1State = on ? 1 : 2; }
+    gHeadOnline[fHead] = on ? 1 : 0;   // hp0: no hardware action (the GOP firmware owns DP B's link; OTG0 keeps scanning)
+    if (fHead && gHeadState[fHead] > 0) gHeadState[fHead] = on ? 1 : 2;
     const IOFBInterruptProc proc = fConnect.proc;
     PFBLOG("head %u: %s (connect handler %s)", fHead, on ? "connected" : "disconnected", proc ? "called" : "not registered");
     if (proc) proc(fConnect.target, fConnect.ref);
@@ -1561,8 +1707,8 @@ void PhxAMDFB::setOnline(bool on)
 // VBL tick). Head 0: counted, Success as before (its pipe is the GOP's; MPCC_OGAM0 stays outside every allow-list).
 IOReturn PhxAMDFB::gammaSet(UInt32 channels, UInt32 count, UInt32 width, void *data, bool sync)
 {
-    if (fHead == 0) { OSAddAtomic64(1, &gGamma0N); return kIOReturnSuccess; }
-    OSAddAtomic64(1, &gGamma1N);
+    OSAddAtomic64(1, &gGammaN[fHead]);
+    if (fHead == 0 || fEntry) return kIOReturnSuccess;
     if (!fGammaLock) return kIOReturnSuccess;
     IOLockLock(fGammaLock);
     if (!phxgamma::resample(data, channels, count, width, fGamma)) {
@@ -1636,7 +1782,7 @@ static int phxfb1GammaStatSysctl SYSCTL_HANDLER_ARGS
     char b[400];
     int len = snprintf(b, sizeof b, "n=%lld head0_n=%lld bad=%lld count=%d width=%d sync=%d e255=0x%04x min=0x%04x max=0x%04x identity=%d "
                        "pushes=%lld busy=%lld retries=%lld giveup=%lld last=%d bank=%d ctl=0x%x why=%s",
-                       gGamma1N, gGamma0N, gGamma1Bad, gGamma1Count, gGamma1Width, gGamma1Sync, gGamma1E255 < 0 ? 0 : gGamma1E255,
+                       gGammaN[1], gGammaN[0], gGamma1Bad, gGamma1Count, gGamma1Width, gGamma1Sync, gGamma1E255 < 0 ? 0 : gGamma1E255,
                        gGamma1E255Min, gGamma1E255Max, gGamma1Identity, gGamma1Pushes, gGamma1Busy, gGamma1Retries, gGamma1GiveUp,
                        gGamma1LastRes, gGamma1Bank, gGamma1Ctl, gGamma1Why);
     if (len < 0) len = 0;
@@ -1681,7 +1827,7 @@ IOReturn PhxAMDFB::switchHead1Mode(IODisplayModeID id)
         const uint32_t now = fHTotal ? (phxhead::head1ModeForTotals(fHTotal, fVTotal, fModeIds, fNModes) ?: phxhead::head1ModeFor(fRefreshMilliHz, fModeIds, fNModes)) : 0;
         if (now) fModeId = now;
         gHead1Mode = (int)fModeId;
-        gHead1PipeRefresh = fHTotal ? (int)fRefreshMilliHz : 0;
+        gHeadPipeRefresh[1] = fHTotal ? (int)fRefreshMilliHz : 0;
         setProperty("PhxFBRefreshMilliHz", fRefreshMilliHz, 32);
         if (fHTotal) { setProperty("PhxFBHTotal", fHTotal, 32); setProperty("PhxFBVTotal", fVTotal, 32); }
         ret = act == phxhead::kActDone && now == (uint32_t)id ? kIOReturnSuccess : kIOReturnIOError;
@@ -1788,7 +1934,7 @@ int PhxAMDFB::shot(struct sysctl_req *req)
 {
     if (!fSurfMap || !fRowBytes || !fHeight) return ENXIO;
     const uint64_t rowBytes = fRowBytes;
-    const uint32_t hdr[4] = { 0x54485350u, fRowBytes / 4, fHeight, (uint32_t)gHead1VramOff };
+    const uint32_t hdr[4] = { 0x54485350u, fRowBytes / 4, fHeight, (uint32_t)gHeadVramOff[fHead] };
     if (!req->oldptr) return SYSCTL_OUT(req, nullptr, sizeof hdr + rowBytes * fHeight);
     int err = SYSCTL_OUT(req, hdr, sizeof hdr);
     uint64_t *row = (uint64_t *)IOMalloc(rowBytes);
@@ -1823,7 +1969,7 @@ void PhxAMDFB::stop(IOService *provider)
     if (fHead != 0) {   // M7 S3a: head 1 owns only its timer and its surface mapping
         headsSet(fHead, nullptr);
         if (fVblTimer) { thread_call_cancel(fVblTimer); while (!thread_call_free(fVblTimer)) { thread_call_cancel(fVblTimer); IOSleep(5); } fVblTimer = nullptr; }
-        gHead1State = 0; gHead1Online = 0; gHead1VramOff = -1; gHead1Scan = -1; gHead1PipeRefresh = 0;
+        gHeadState[fHead] = 0; gHeadOnline[fHead] = 0; gHeadVramOff[fHead] = -1; gHeadScan[fHead] = -1; gHeadPipeRefresh[fHead] = 0;
         if (fGammaRetry) { thread_call_cancel(fGammaRetry); while (!thread_call_free(fGammaRetry)) { thread_call_cancel(fGammaRetry); IOSleep(5); } fGammaRetry = nullptr; }
         if (fGammaLock) { IOLockLock(fGammaLock); OSSafeReleaseNULL(fGammaSvc); IOLockUnlock(fGammaLock); IOLockFree(fGammaLock); fGammaLock = nullptr; }
         if (fFlipLock) {   // HUBP1 back on A (the surface the ladder programmed) before B goes
@@ -1836,6 +1982,7 @@ void PhxAMDFB::stop(IOService *provider)
         IOFramebuffer::stop(provider);
         return;
     }
+    gHeadState[0] = 0;
     phxHp0Remove();   // hot-plug hp0: no poll reads fMmio after this
     headsSet(0, nullptr);
     phxAgdcRemove();

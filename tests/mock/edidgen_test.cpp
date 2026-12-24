@@ -59,7 +59,7 @@ enum { kIOPCIConfigBaseAddress5 = 0x24 };
 #define OSSafeReleaseNULL(x) do { if (x) (x)->release(); (x) = nullptr; } while (0)
 #define PFBLOG(...) do { if (0) printf(__VA_ARGS__); } while (0)
 struct Fb {
-    IOPCIDevice *fPCI = &gPci; unsigned fHead = 0;
+    IOPCIDevice *fPCI = &gPci; unsigned fPipe = 0;
     uint8_t fEdid[256]; uint32_t fEdidLen = 256;
     uint64_t fFrameNs = 16666667; uint32_t fRefreshMilliHz = 60000, fHTotal = 0, fVTotal = 0;
     phxhead::HeadMode fSingle = {}; bool fSingleOk = false;
@@ -96,7 +96,7 @@ static void driver() {
     { Fb f; auto t = hdmi; t.hSync = 0; card(0, t, 60); check(!f.edidFromOtg() && still(f) && untouched(), "driver: unusable timing, built-in EDID kept"); }
     { Fb f; card(0, hdmi, 60, 0x1000); check(!f.edidFromOtg() && still(f) && untouched(), "driver: a short register window, built-in EDID kept"); }
     { Fb f; card(0, hdmi, 60, 0); check(!f.edidFromOtg() && still(f) && untouched(), "driver: no register window, built-in EDID kept"); }
-    { Fb f; f.fHead = 1; card(1, dvi, 106.5e6 / (1904 * 934)); f.measureRefresh(); check(f.fRefreshMilliHz == 59887 && f.fHTotal == 1904 && untouched(), "driver: head 1 measures OTG1"); }
+    { Fb f; f.fPipe = 1; card(1, dvi, 106.5e6 / (1904 * 934)); f.measureRefresh(); check(f.fRefreshMilliHz == 59887 && f.fHTotal == 1904 && untouched(), "driver: a head on pipe 1 measures OTG1"); }
     const auto adopt = [](uint32_t measured, uint32_t named, bool ok) { Fb f; f.fRefreshMilliHz = measured; f.fFrameNs = 1; f.fSingle.milliHz = named; f.fSingleOk = ok; f.head0SingleRate(); return f; };
     check(adopt(59951, 59950, true).fRefreshMilliHz == 59950 && adopt(59951, 59950, true).fFrameNs == 1000000000000ull / 59950, "driver: the EDID timing's own rate is reported");
     check(adopt(75000, 60000, true).fRefreshMilliHz == 75000 && adopt(60000, 75000, true).fFrameNs == 1, "driver: not when the panel runs at another rate");

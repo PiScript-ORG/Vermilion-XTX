@@ -280,19 +280,24 @@ static int phxRotGateSysctl SYSCTL_HANDLER_ARGS
 }
 static int phxRotStatSysctl SYSCTL_HANDLER_ARGS
 {
-    char b[512];
+    char b[768], h[256];
     const SInt64 c = gRotCopies;
-    snprintf(b, sizeof b, "gate 0x%x | h0 id 0x%x angle %d plan %u inst %u | h1 id 0x%x angle %d plan %u inst %u | sets %lld "
+    size_t at = 0;
+    h[0] = 0;
+    for (unsigned i = 0; i < phxhead::kMaxHeads; i++) {
+        snprintf(h + at, sizeof h - at, "h%u id 0x%x angle %d plan %u inst %u | ", i, gRotCurId[i], gRotAngle[i], gRotPlanId[i], gRotInstalledN[i]);
+        at += strlen(h + at);
+    }
+    snprintf(b, sizeof b, "gate 0x%x | %ssets %lld "
              "validate ok %lld notrot %lld mirror %lld flags %lld inset %lld scaled %lld noplan %lld interlaced %lld badsize %lld | "
              "copies %lld us_avg %lld refused %lld straight %lld opts 0x%x accel %lld",
-             gRotGate, gRotCurId[0], gRotAngle[0], gRotPlanId[0], gRotInstalledN[0], gRotCurId[1], gRotAngle[1], gRotPlanId[1],
-             gRotInstalledN[1], gRotSets, gRotWhy[phxrot::kOk], gRotWhy[phxrot::kWhyNotRotated], gRotWhy[phxrot::kWhyMirror],
+             gRotGate, h, gRotSets, gRotWhy[phxrot::kOk], gRotWhy[phxrot::kWhyNotRotated], gRotWhy[phxrot::kWhyMirror],
              gRotWhy[phxrot::kWhyFlags], gRotWhy[phxrot::kWhyInset], gRotWhy[phxrot::kWhyScaled], gRotWhy[phxrot::kWhyNoPlan],
              gRotWhy[phxrot::kWhyInterlaced], gRotBadSize, c, c ? gRotCopyUs / c : 0, gRotRefusedN, gRotStraight, gRotOpts, gRotAccel);
     return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
 SYSCTL_PROC(_debug, OID_AUTO, phxfb_rotate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, phxRotGateSysctl, "I",
-            "rotation: heads that offer rotation (bit 0 = head 0, bit 1 = head 1; default 3 since rot10; 0 = none)");
+            "rotation: heads that offer rotation (bit i = head i; default all; 0 = none)");
 SYSCTL_INT(_debug, OID_AUTO, phxfb_rotate_opts, CTLFLAG_RW | CTLFLAG_LOCKED, &gRotOpts, 0,
            "rotation: bit 0 = the kernel turns raster-sized frames at 180, bit 1 = a gated head flags its current mode Default, bit 2 = head 0 too while any head is gated, bit 3 = head 0 offers only its current mode as the default while any head is gated, bit 4 = rotated modes are AcceleratorBacked so CoreDisplay turns the desktop, bit 5 = head 1 too offers only its current mode as the default while any head is gated, bit 6 = those marks only while a head is rotated (default 126)");
 SYSCTL_PROC(_debug, OID_AUTO, phxfb_rotate_stat, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, phxRotStatSysctl, "A",

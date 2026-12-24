@@ -93,19 +93,20 @@ IOReturn PhxDeviceControl::vendor_doDeviceAttribute(unsigned int cmd, unsigned l
         if (!out || !outSize || *outSize != sizeof(PhxAGDCGPUCapability)) return kIOReturnBadArgument;
         PhxAGDCGPUCapability *c = (PhxAGDCGPUCapability *)out;
         bzero(c, sizeof *c);
-        // M7 S3a: head 0 (gFB) and, when it is up and connected, head 1. One head = the reply as before (agdcCaps(1)).
+        // Head 0 (gFB), then every later head that is up and connected, in order. One head = the reply as before (agdcCaps(1)).
         IOService *heads[phxhead::kMaxHeads] = {};
         const unsigned got = phxFbCopyHeads(heads, phxhead::kMaxHeads);
-        const unsigned n = (got >= 2 && heads[0] == gFB) ? 2 : 1;
+        const unsigned n = (got >= 2 && heads[0] == gFB) ? got : 1;
         const phxhead::GpuCaps caps = phxhead::agdcCaps(n);
         c->portMask = caps.portMask;
         c->countA = caps.countA; c->countB = caps.countB; c->countC = caps.countC; c->countD = caps.countD;
         c->maxFramebuffers = caps.maxFramebuffers; c->pciDevice = gPci; c->framebuffer[0] = gFB;
-        if (n == 2) c->framebuffer[1] = heads[1];
+        for (unsigned i = 1; i < n; i++) c->framebuffer[i] = heads[i];
         gLastFbCount = (int)n;
-        if (OSAddAtomic64(1, &gFbReplies) < 4 || (n == 2 && gTwoLogged++ < 4))
-            AGLOG("0x980: %u framebuffer(s) (PhxFB id %#llx%s%#llx)", n, gFB ? gFB->getRegistryEntryID() : 0ull,
-                  n == 2 ? ", head 1 id " : "", n == 2 ? heads[1]->getRegistryEntryID() : 0ull);
+        if (OSAddAtomic64(1, &gFbReplies) < 4 || (n >= 2 && gTwoLogged++ < 4)) {
+            AGLOG("0x980: %u framebuffer(s) (PhxFB id %#llx)", n, gFB ? gFB->getRegistryEntryID() : 0ull);
+            for (unsigned i = 1; i < n; i++) AGLOG("0x980: head %u id %#llx", i, heads[i]->getRegistryEntryID());
+        }
         for (unsigned i = 0; i < got; i++) OSSafeReleaseNULL(heads[i]);
         return kIOReturnSuccess;
     }
@@ -118,18 +119,19 @@ IOReturn PhxDeviceControl::vendor_doDeviceAttribute(unsigned int cmd, unsigned l
         // one timing per listed head; with one head this is nvk5_answer as before
         IOService *heads[phxhead::kMaxHeads] = {};
         const unsigned got = phxFbCopyHeads(heads, phxhead::kMaxHeads);
-        const unsigned n = (got >= 2 && heads[0] == gFB) ? 2 : 1;
+        const unsigned n = (got >= 2 && heads[0] == gFB) ? got : 1;
         uint32_t t[phxhead::kMaxHeads][NVK5_TIMING_WORDS];
         panelTiming(gFB, t[0]);
-        if (n == 2) panelTiming(heads[1], t[1]);
+        for (unsigned i = 1; i < n; i++) panelTiming(heads[i], t[i]);
         for (unsigned i = 0; i < got; i++) OSSafeReleaseNULL(heads[i]);
-        struct nvk5_head hv[phxhead::kMaxHeads] = { { t[0], sizeof t[0] }, { t[1], sizeof t[1] } };
+        struct nvk5_head hv[phxhead::kMaxHeads];
+        for (unsigned i = 0; i < phxhead::kMaxHeads; i++) hv[i] = { t[i], sizeof t[i] };   // only the first n are read
         int why = 0;
         int32_t idx = -1;
         const int r = nvk5_answer_heads(cmd, in, inSize, out, outSize ? *outSize : 0, hv, n, &why, &idx);
         if (r == NVK5_R_LINK || r == NVK5_R_CAPS) {
-            if (idx == 1) OSAddAtomic64(1, &gK5Head1);
-            if (OSAddAtomic64(1, &gK5) < 8 || (idx == 1 && gK5Head1 <= 4))
+            if (idx >= 1) OSAddAtomic64(1, &gK5Head1);
+            if (OSAddAtomic64(1, &gK5) < 8 || (idx >= 1 && gK5Head1 <= 4))
                 AGLOG("command %#x answered (%s, endpoint %d)", cmd, r == NVK5_R_LINK ? "link config" : "plane scaler", (int)idx);
             return kIOReturnSuccess;
         }
@@ -206,7 +208,7 @@ SYSCTL_QUAD(_debug, OID_AUTO, phxagdc_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &gRe
 SYSCTL_QUAD(_debug, OID_AUTO, phxagdc_k5, CTLFLAG_RD | CTLFLAG_LOCKED, &gK5, "link-config and plane-capability queries answered");
 SYSCTL_INT(_debug, OID_AUTO, phxagdc_last_refused, CTLFLAG_RD | CTLFLAG_LOCKED, &gLastRefused, 0, "last AGDC command refused");
 SYSCTL_INT(_debug, OID_AUTO, phxagdc_fbs, CTLFLAG_RD | CTLFLAG_LOCKED, &gLastFbCount, 0, "framebuffers in the last 0x980 reply (M7 S3a)");
-SYSCTL_QUAD(_debug, OID_AUTO, phxagdc_k5_h1, CTLFLAG_RD | CTLFLAG_LOCKED, &gK5Head1, "link-config / plane-capability queries answered for endpoint 1 (head 1)");
+SYSCTL_QUAD(_debug, OID_AUTO, phxagdc_k5_h1, CTLFLAG_RD | CTLFLAG_LOCKED, &gK5Head1, "link-config / plane-capability queries answered for endpoints 1 to 3 (heads after the first)");
 
 // GPUWrangler records each framebuffer's accelerator (the IOAccelIndex IOAcceleratorFamily publishes when it is
 // probed) only when it probes the GPU after the PCI device goes quiet. At boot that is before NMXAccel exists, so

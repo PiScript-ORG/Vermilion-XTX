@@ -18,7 +18,7 @@ mkdir "$T/a" "$T/dump" && cp "$B/PhxEdid.h" "$A"/phx*.h "$FB" "$T/a/" && fns "$F
 build "$T/a" && "$T/a/t" "$T/dump" >"$T/out" 2>&1; rc=$?; sed 's/^/  /' "$T/out"
 ok unit_all_pass '[ $rc = 0 ] && grep -q "RESULT: [0-9]* passed, 0 failed" "$T/out"'
 ok only_when_not_read 'grep -q "const bool gen = why != phxedid::kLive && why != phxedid::kWhyDisabled && !second && !pipe0ModesArmed() && edidFromOtg();" "$FB"'
-ok single_rate_used 'grep -A1 "fSingleOk = phxrot::singleMode(" "$FB" | grep -A1 "fSingleT);" | grep -q "^    head0SingleRate();"'
+ok single_rate_used 'grep -A1 "fSingleOk = phxrot::singleMode(" "$FB" | grep -A1 "fSingleT);" | grep -q "^    if (!fEntry) head0SingleRate();"'
 ok one_measurement '[ "$(grep -c "phxhead::measureFrames(" "$FB")" = 1 ] && [ "$(grep -c "phxhead::refreshMilliHz(" "$FB")" = 1 ]'
 if command -v edid-decode >/dev/null; then
   for f in "$T"/dump/*.edid; do ok "edid_decode_$(basename "$f" .edid)" 'edid-decode --check "$f" >"$T/ed" 2>&1; ! grep -qi "FAIL\|checksum.*invalid" "$T/ed" || { cat "$T/ed"; false; }'; done
