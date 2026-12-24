@@ -58,8 +58,10 @@ mut keeps_hotplug     "disp_no_old"          'if old_displays; then
 hotplug_boot' 'if true; then
 hotplug_boot'
 mut keeps_b15         "disp_no_old"          '! old_displays || b15_boot' 'b15_boot'
-mut gpu_present_two   "disp_gpu_present"     'GPUPRESENT=/var/empty/none; fi' 'fi'
-mut gpu_present_one   "disp_gpu_present_one" '[ "$HEADS" -gt 1 ] && [ -e' '[ "$HEADS" -gt 0 ] && [ -e'
+mut gpu_present_shut  "disp_gpu_present disp_gpu_present_one" '[ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1' 'old_displays && [ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1'
+mut gpu_present_open  "disp_gpu_present_off" '[ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1' '{ sysctl -w debug.phxscan=1'
+mut no_cpu_flip       "disp_gpu_present"     'if old_displays && [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off' 'if [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off'
+mut two_flips_old     "gpu_present_old"      'if old_displays && [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off' 'if false; then echo "phxfb flip left off'
 mut_end; rm -rf "$TMP"
 echo "RESULT: $CAUGHT caught, $MISSED missed, $BAD bad"
 [ $((MISSED + BAD)) = 0 ]

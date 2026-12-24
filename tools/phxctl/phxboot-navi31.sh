@@ -693,11 +693,10 @@ if [ $DESK = 1 ]; then
   if who 2>/dev/null | grep -q . ; then m2_fail "a user logged in during arm -- refusing the WindowServer restart"; fi
   # 5a) GPU present (2026-10-25): with $GPUPRESENT the plugin copies WindowServer's frames into VRAM slots on the GPU
   #     and flips HUBP0 itself (PhxBringup scanout, debug.phxscan); it needs the scanout allowed before WindowServer
-  #     comes back, and phxfb's own flip left off (both would program HUBP0)
+  #     comes back, and phxfb's own flip left off (both would program HUBP0). With displays_light every screen has its own:
+  #     there the kext alone writes the addresses, and the CPU's flips are on for whatever the GPU does not show
   GPUPRESENT=${PHXBOOT_GPUPRESENT:-/Library/GPUBundles/nvmtl/ws-gpu-present}
-  # it knows one screen only: with more, debug.phxscan stays 0 (the kext lets the plugin near no pipe) and frames are copied
-  if [ "$HEADS" -gt 1 ] && [ -e "$GPUPRESENT" ]; then echo "gpu present: off with $HEADS screens"; GPUPRESENT=/var/empty/none; fi
-  [ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1 >/dev/null 2>&1 && echo "gpu present allowed (debug.phxscan=1)"; }
+  [ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1 >/dev/null 2>&1 && echo "gpu present allowed (debug.phxscan=1)$(old_displays || echo " on $HEADS screen(s)")"; }
   WS1=$(wspid)
   if [ -n "$WS0" ] && [ "$WS1" != "$WS0" ]; then echo "first WindowServer died before the restart (pid $WS0 -> ${WS1:-none}; usually no .ips)"
   else echo "first WindowServer survived to the restart (pid ${WS0:-none})"; fi
@@ -713,7 +712,7 @@ if [ $DESK = 1 ]; then
   #     $G/phxboot-noflip keeps the copy into the scanned surface; GPU present replaces it
   #     with GPU present the display pipe's copy into A is skipped while HUBP0 scans a slot (PhxAccel with
   #     debug.nvaccel_iop_skipforeign; an older PhxAccel has no such sysctl and keeps copying)
-  if [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off (GPU present owns HUBP0)"
+  if old_displays && [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off (GPU present owns HUBP0)"
     sysctl -w debug.nvaccel_iop_skipforeign=1 >/dev/null 2>&1 && echo "display pipe copy skipped while GPU present scans (debug.nvaccel_iop_skipforeign=1)"
   elif [ ! -e "$G/phxboot-noflip" ]; then sysctl -w debug.phxfb_flip=1 >/dev/null 2>&1 && echo "flip on (debug.phxfb_flip=1)"; fi
   before=$(ls "$DR" 2>/dev/null | grep -c '^WindowServer[-_]')   # baseline AFTER the clean restart: earlier crashes don't count
