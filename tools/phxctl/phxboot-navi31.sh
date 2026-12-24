@@ -128,7 +128,9 @@ shader_check(){ local td out p end rc last
   while kill -0 $p 2>/dev/null && [ "$(date +%s)" -lt $end ]; do nap 1; done
   if kill -0 $p 2>/dev/null; then pkill -9 -P $p 2>/dev/null; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; rc=none   # -P: metaltest below sudo
   else wait $p; rc=$?; fi
-  last=$(tail -1 "$out" | cut -c1-300); grep -q 'running it on the GPU' "$out" && [ $rc = none ] && rc=hung; rm -rf "$td"
+  last=$(grep -E 'COMPUTE RESULT|FAILED|EXEC ERROR' "$out" | tail -1 | cut -c1-300)   # the plugin and RADV may log after it
+  [ -n "$last" ] || last=$(tail -1 "$out" | cut -c1-300)
+  grep -q 'running it on the GPU' "$out" && [ $rc = none ] && rc=hung; rm -rf "$td"
   case $rc in
     0) echo "shader check: ${last##*COMPUTE RESULT: }";;
     4|5|hung) echo "shader check: $last"; m2_fail "the card does not compute right (metaltest: $rc)";;

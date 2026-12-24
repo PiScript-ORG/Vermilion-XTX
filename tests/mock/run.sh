@@ -52,13 +52,13 @@ if [ "$claimed" != 1 ] || [ "${SIM_METAL:-1}" != 1 ]; then echo "metaltest: Meta
 echo "metaltest: Metal devices: 1" >&2
 # SIM_SHADER: how the compute check ends (the real tool's exit codes), or where it hangs
 case "${SIM_SHADER:-0}" in
-  2) echo "metaltest: LIBRARY COMPILE FAILED: mock" >&2; exit 2;; 3) echo "metaltest: PIPELINE FAILED: mock" >&2; exit 3;;
+  2) echo "metaltest: LIBRARY COMPILE FAILED: mock" >&2; echo "nvmtl: some other line" >&2; exit 2;; 3) echo "metaltest: PIPELINE FAILED: mock" >&2; exit 3;;
   hang_compile) exec /bin/sleep 12;; esac
 echo "metaltest: shader compiled, running it on the GPU" >&2
 case "${SIM_SHADER:-0}" in
   4) echo "metaltest: GPU EXEC ERROR: mock" >&2; exit 4;; 5) echo "metaltest: COMPUTE RESULT: 4000/4096 correct  (c[100]=0.0 expect 300)" >&2; exit 5;;
   hang_gpu) exec /bin/sleep 12;; esac
-echo "metaltest: COMPUTE RESULT: 4096/4096 correct  (c[100]=300.0 expect 300)" >&2
+echo "metaltest: COMPUTE RESULT: 4096/4096 correct  (c[100]=300.0 expect 300)" >&2; echo "nvmtl: some other line" >&2
 exit 0
 EOF
   cat >"$BIN/mesboot" <<'EOF'
@@ -964,10 +964,11 @@ sc_shader_ok(){         world; expect_log 'shader check: 4096/4096 correct'; exp
 sc_shader_gpu_error(){  bad_card shader_gpu_error 4 4; }
 sc_shader_wrong(){      bad_card shader_wrong 5 5; }
 sc_shader_hang(){       bad_card shader_hang hang_gpu hung; }
-no_compile(){ world; SIM_SHADER=$2; SHADERWAIT=2; expect_log "shader check: NOT PASSED \\(metaltest: $3\\)"; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go "$1"; }
-sc_shader_no_compile(){ no_compile shader_no_compile 2 2; }
-sc_shader_no_pipeline(){ no_compile shader_no_pipeline 3 3; }
-sc_shader_compiler_hang(){ no_compile shader_compiler_hang hang_compile none; }
+no_compile(){ # no_compile <name> <SIM_SHADER> <what the log names> <the line it quotes>
+  world; SIM_SHADER=$2; SHADERWAIT=2; expect_log "shader check: NOT PASSED \\(metaltest: $3\\): metaltest: $4"; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go "$1"; }
+sc_shader_no_compile(){ no_compile shader_no_compile 2 2 'LIBRARY COMPILE FAILED: mock'; }
+sc_shader_no_pipeline(){ no_compile shader_no_pipeline 3 3 'PIPELINE FAILED: mock'; }
+sc_shader_compiler_hang(){ no_compile shader_compiler_hang hang_compile none 'Metal devices: 1'; }
 sc_guard_left_alone(){  world; NOWATCH=0; WATCHMAX=2; expect_log 'SUCCESS'; expect_nolog 'guard is gone'; expect_cmd '[ ! -e "$ST/guard.log" ]'; expect_no_reboot; go guard_left_alone; }
 sc_guard_gone(){        world; NOWATCH=0; WATCHMAX=2; SIM_GUARD_DIES=1; expect_log 'the temperature guard is gone: starting it again'; expect_cmd '[ "$(cat "$ST/guard.log")" = "guard start light=no" ]'; go guard_gone; }
 sc_guard_m7(){          world; m7_stub; touch "$FR/gpu/phxboot-m7"; expect_log 'SUCCESS'; expect_nolog 'NOTHING WATCHES'
