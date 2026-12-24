@@ -103,17 +103,29 @@ static void nvfwd_build_index(void)
     gIndexBuilt = 1;
     int nclass = 0, nproto = 0;
 
-    unsigned n = 0;
-    Class *all = objc_copyClassList(&n);
-    for (unsigned i = 0; i < n; i++) {
-        const char *cn = class_getName(all[i]);
-        if (!cn) continue;
-        if (strncmp(cn, "MTL", 3) && strncmp(cn, "AGX", 3) && strncmp(cn, "AMD", 3) &&
-            strncmp(cn, "IOAccel", 7) && strncmp(cn, "CA", 2) && strncmp(cn, "Apple", 5)) continue;
-        nvfwd_index_class(all[i]);
-        nclass++;
+    // Only the classes of the frameworks that know these selectors, by the names their images list. objc_copyClassList
+    // makes the runtime set up every class of the process, and that runs other people's class initializers here, on an
+    // encoder's thread and under gFwdLock (Messages crashed at launch in NullMoth's plugin from such a list, 3.4, #708).
+    static const char *const from[] = { "MTLIOAccelDevice", "_MTLDevice", "MTLTextureDescriptor", "CAMetalLayer" };
+    const char *done[sizeof from / sizeof from[0]] = { 0 };
+    for (unsigned f = 0; f < sizeof from / sizeof from[0]; f++) {
+        const Class k = objc_getClass(from[f]);
+        const char *image = k ? class_getImageName(k) : NULL;
+        for (unsigned g = 0; g < f && image; g++) if (done[g] && !strcmp(done[g], image)) image = NULL;
+        if (!image) continue;
+        done[f] = image;
+        unsigned n = 0;
+        const char **names = objc_copyClassNamesForImage(image, &n);
+        for (unsigned i = 0; names && i < n; i++) {
+            const char *cn = names[i];
+            if (strncmp(cn, "MTL", 3) && strncmp(cn, "IOAccel", 7) && strncmp(cn, "CA", 2)) continue;
+            const Class c = objc_getClass(cn);
+            if (!c) continue;
+            nvfwd_index_class(c);
+            nclass++;
+        }
+        free(names);
     }
-    free(all);
 
     unsigned np = 0;
     Protocol *__unsafe_unretained *ps = objc_copyProtocolList(&np);
