@@ -166,6 +166,7 @@ static int phxHotplugSysctl SYSCTL_HANDLER_ARGS {
     if (PE_parse_boot_argn("-phxhotplugoff", a, sizeof a)) return EPERM;
     if (v < phxhpd::kLvlOff || v > phxhpd::kLvlMax) return EINVAL;   // 3 (head 0) is a later step
     if (!gPhx || !hotSetup()) return ENXIO;
+    if (v == phxhpd::kLvlHead1 && gPhx->displayCoreOwns()) return EPERM;   // b134: head 1 need not be the HDMI connector then
     int r = 0;
     if (v == phxhpd::kLvlHead1) {
         IOLockLock(gHotLock);   // hotHead1Call's buffer: never at the same time as a poll

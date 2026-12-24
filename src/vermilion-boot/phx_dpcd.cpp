@@ -37,7 +37,7 @@ static int phxDpcdSysctl SYSCTL_HANDLER_ARGS {
     const int err = sysctl_handle_int(oidp, &v, 0, req);
     if (err || !req->newptr) return err;
     if (proc_suser(req->p)) return EPERM;   // it drives an AUX engine
-    if (!gPhx || !gPhx->p2Ready()) return ENXIO;
+    if (!gPhx || !gPhx->p2Ready() || gPhx->displayCoreOwns()) return ENXIO;
     gDpcdLast = v;
     if (!p2I2cLock(gPhx, 1)) { dpcdStore("busy: the EDID/AUX lock is held (an EDID read or an I2C plan step)\n"); return EBUSY; }
     const phxddc::Io io{gPhx, p2IoRd, p2IoWr, p2IoDelay};

@@ -84,6 +84,7 @@ static int phxDpWatchSysctl SYSCTL_HANDLER_ARGS {
     if (PE_parse_boot_argn("-phxdpwatchoff", a, sizeof a)) return EPERM;
     if (v < 0 || v > 2) return EINVAL;   // b121: 2 = observe + the DP B fix
     if (!gPhx || !dpwSetup()) return ENXIO;
+    if (v == 2 && gPhx->displayCoreOwns()) return EPERM;   // b134: its fix replays the reference monitor's stream
     IOLockLock(gDpwLock);
     const int was = gDpwLevel;
     if (v && !was) { gDpw = phxdpw::Watch{}; gDpf = phxdpf::Fix{}; }

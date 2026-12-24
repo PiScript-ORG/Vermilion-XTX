@@ -147,7 +147,10 @@ static phxp2::Env p2Env() {
     e.i2cLock = p2I2cLock;
     return e;
 }
-static bool p2Up() { return gPhx && gPhx->p2Ready() && gMmIdxLock && gPhx->p2VramBytes(); }
+// Every command of the engines below, of phx_gamma, phx_pipe0, phx_dplink, phx_dpstream and the fix of phx_dpwatch asks this
+// before its first register access. b134: not while or after src/display-core lights the monitors: their register plans and
+// DMUB commands belong to the reference PC's two monitors and to the firmware's own state of the display controller.
+static bool p2Up() { return gPhx && !gPhx->displayCoreOwns() && gPhx->p2Ready() && gMmIdxLock && gPhx->p2VramBytes(); }
 
 static int phxPipe2Sysctl SYSCTL_HANDLER_ARGS {
     int v = gP2.level;
@@ -341,7 +344,7 @@ static int phxScdcSysctl SYSCTL_HANDLER_ARGS {
     (void)oidp; (void)arg1; (void)arg2;
     if (req->newptr) return EPERM;
     if (proc_suser(req->p)) return EPERM;   // it drives the DC_I2C engine
-    if (!gPhx || !gPhx->p2Ready()) return ENXIO;
+    if (!gPhx || !gPhx->p2Ready() || gPhx->displayCoreOwns()) return ENXIO;
     if (!p2I2cLock(gPhx, 1)) return EBUSY;
     phxp2::Env e{};
     e.io = {gPhx, p2IoRd, p2IoWr, p2IoMmRd, p2IoMmWr, p2IoDelay};

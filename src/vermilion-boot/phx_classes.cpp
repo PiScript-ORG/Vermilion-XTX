@@ -35,6 +35,7 @@ public:
     bool displayTable(struct phx_displays *out);
     bool displaysLit() const;
     bool displaySession() const;
+    bool displayCoreOwns() const { return displaysLit() || displaySession(); }   // b134: src/display-core drives the outputs: hands off for every older engine
     bool displayProcessor() const;   // our firmware runs in it
     IOReturn loadIpFw(uint32_t fwType, uint32_t fwBufOffset, uint32_t size, uint64_t out[4]);
     IOReturn pspCtl(uint32_t op, uint32_t arg, uint64_t out[4]);
@@ -214,7 +215,7 @@ public:
     int edidRead(struct sysctl_req *req, unsigned src) {
         enum { kHdr = 32, kOut = kHdr + 256 };
         if (!req->oldptr) return SYSCTL_OUT(req, nullptr, kOut);            // size query: no hardware access
-        if (!mmio) return ENXIO;
+        if (!mmio || displayCoreOwns()) return ENXIO;
         if (!OSCompareAndSwap(0, 1, &edidBusy)) return EBUSY;
         phxddc::Io io{this, [](void *c, uint32_t r) { return static_cast<PhxBringup *>(c)->rreg(r); },
                       [](void *c, uint32_t r, uint32_t v) { static_cast<PhxBringup *>(c)->wreg(r, v); },
@@ -238,7 +239,7 @@ public:
     IOReturn edidFetch(uint8_t out[256], uint32_t *len, int32_t *rc, uint32_t src) {
         if (!out || !len || !rc) return kIOReturnBadArgument;
         *len = 0; *rc = phxddc::kErrArg;
-        if (!mmio) return kIOReturnNotReady;
+        if (!mmio || displayCoreOwns()) return kIOReturnNotReady;   // b134: the AUX and I2C engines are its; the EDIDs are in its table
         bool got = false;
         for (unsigned i = 0; i < 20 && !(got = OSCompareAndSwap(0, 1, &edidBusy)); i++) IOSleep(5);
         if (!got) return kIOReturnBusy;
