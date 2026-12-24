@@ -1,17 +1,17 @@
 # Checking the fork without a Mac
 
-The tools the fork's changes were checked with, so anyone (or any agent) can run the same checks again. They need
+The tools the fork's changes were checked with, so anyone can run the same checks again. They need
 Linux (or macOS) with clang, python3 and bash. No GPU, nothing is installed on a Mac.
 
 | Script | What it checks |
 |---|---|
 | `kcheck.sh [repo]` | Compiles every translation unit of both kexts for `x86_64-apple-macos11` against [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK) headers, with the flags of the kexts' `build.sh`. Nothing is linked: that needs Apple's `ld64`. `EXTRA=-DPHX_VKBD` checks the opt-in keyboard build. Expected: every unit `ok`, `warnings=0` |
 | `mock.sh [repo] [scenarios]` | Runs a `tests/mock` suite on Linux (`SUITE=run.sh`, `b15test.sh`, `m7test.sh`, `dettest.sh`, `wm144_guard_test.sh`, `unsafe_mut.sh`, the other `*_mut.sh`). Needs `sudo ./install-shims.sh` once |
-| `alltest.sh [repo]` | 11 scenarios of `scripts/build/all.sh` with stand-ins for the macOS tools and for every component build script |
+| `alltest.sh [repo]` | 14 scenarios of `scripts/build/all.sh` with stand-ins for the macOS tools and for every component build script |
 | `hostsuite.sh [repo]` | Runs the suites that build host C++ with `xcrun clang++` and ASan/UBSan (`SUITE=recover_test.sh`, `faultdef_test.sh`), with `xcrun` as a pass-through. Needs the sanitizer runtimes (Ubuntu 24.04: `sudo apt-get install -y libclang-rt-18-dev`) |
 | `install-shims.sh` | Linux only, as root: puts `shim/PlistBuddy`, `shim/plutil` and `shim/md5` (Python / shell stand-ins with only the verbs the suites use) at `/usr/libexec/PlistBuddy`, `/usr/bin/plutil`, `/usr/bin/md5`, never over an existing file |
 
-Results at the time of the handoff (December 2026, Linux, clang 18):
+Results (December 2026, Linux, clang 18):
 
 | Check | Result |
 |---|---|
@@ -21,7 +21,7 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=m7test.sh` | 62/62 |
 | `SUITE=dettest.sh` | 11/11 |
 | `SUITE=wm144_guard_test.sh` | 16/16 |
-| `SUITE=unsafe_mut.sh` | 43/43 caught, and `acl_test.sh` (which it runs where present) 421/421 |
+| `SUITE=unsafe_mut.sh` | 43/43 caught |
 | `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` mutations | all caught |
 | `bootrate_mut.sh` | 52/56: the same 4 `p0pf` misses as upstream (they need a register dump of the target) |
 | `SUITE=recover_test.sh hostsuite.sh` | 47/47, before and after the kernel audit fixes |
@@ -31,9 +31,10 @@ Results at the time of the handoff (December 2026, Linux, clang 18):
 | `SUITE=ptcap_test.sh hostsuite.sh` | 10/10: K-07, one process holds at most half the page-table pool (allocator extracted + model with the real pool, source checks, 5 mutations) |
 | `SUITE=vmflush_test.sh hostsuite.sh` | 19/19: K-11, no submission on a VMID with an unacknowledged TLB invalidation (model + 5 mutations); K-08, no busy-wait under `gpuLock` (source checks) |
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
-| `SUITE=edidsrc_test.sh hostsuite.sh` | 7/7: K-18 (in part), the pipe-0 EDID source follows the board connector table (reference board exhaustively the same as before, another wiring follows the table); the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 1 mutation |
+| `SUITE=edidsrc_test.sh hostsuite.sh` | 10/10: K-18, the pipe-0 EDID source follows the board connector table, also for a DVI/HDMI monitor on a DP port; the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 4 mutations |
+| `SUITE=edidgen_test.sh hostsuite.sh` | 28/28: the EDID made from the scanned-out timing, and the refresh measurement (known timings, random register files, the driver glue on simulated registers); 19 mutations |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
-| `alltest.sh` | 11/11 |
+| `alltest.sh` | 14/14 |
 
 **Never run `tests/mock/*.sh` directly on Linux without a scratch dir.** Upstream's `run.sh` wrote its fake `sleep`,
 `sync`, `who`, `pgrep`, `killall`, `sysctl`, `shutdown`, ... into `/bin` when `mktemp -d /private/tmp/...` failed (no

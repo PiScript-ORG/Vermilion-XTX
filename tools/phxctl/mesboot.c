@@ -131,7 +131,7 @@ static void gart(void)
    // SYSTEM_APERTURE LOW/HIGH = the VRAM MC range, as gfxhub_v3_0_init_system_aperture_regs (vram start / end >> 18).
    // XTX fork: taken from the GC hub's FB location (GCMC_VM_FB_LOCATION_BASE/TOP, 16 MiB units, set before us by the
    // VBIOS) instead of the 20 GiB constant of the XT trace: 0x00200000..0x00213fbf on the 20 GiB RX 7900 XT (the
-   // trace's values, unchanged), 0x00200000..0x00217fbf on the 24 GiB XTX. Anything unexpected keeps the XT values.
+   // trace's values, unchanged), 0x00200000..0x00217fff on the 24 GiB XTX (measured). Anything unexpected keeps the XT values.
    {
       uint32_t ap_lo = 0x00200000, ap_hi = 0x00213fbf;
       const uint32_t fb_base = rd(SEG0(0x1678)) & 0x00FFFFFFu, fb_top = rd(SEG0(0x1679)) & 0x00FFFFFFu;

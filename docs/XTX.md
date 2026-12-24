@@ -7,9 +7,11 @@ an RX 7900 XT with its two 1080p monitors. This fork does two things:
    screen or run code as root. Those are fixed here.
 2. **It prepares it for the RX 7900 XTX.** The XTX is the same Navi 31 chip as the XT with nothing disabled.
 
-**Nobody has run this fork on real hardware yet, including the person who made it.** Every change below was checked as
-far as it can be checked without a Mac and a 7900 XTX. That covers compiling, the upstream test suites, and new tests.
-It does not prove the stack runs on your machine. Read [What is still unknown](#what-is-still-unknown) before you start.
+**Only the first half has run on real hardware.** On 24 December 2026, one RX 7900 XTX got through GPU start-up, a compute
+queue and a graphics queue ([results](VALIDATION.md#first-hardware-test)). The accelerated desktop, Metal and power saving
+have not been tested on hardware. Everything below was also checked as far as that goes without a GPU: compiling, the
+upstream test suites, and new tests. None of this proves the stack runs on your machine. Read
+[What is still unknown](#what-is-still-unknown) before you start.
 
 ## What changed
 
@@ -28,8 +30,7 @@ It does not prove the stack runs on your machine. Read [What is still unknown](#
 
 A deep audit of upstream's two kexts found bugs that **any app using the GPU** could hit, by accident or on purpose:
 the GPU or the kernel using memory that had already been freed (memory corruption or a kernel panic), and one app
-wiring all of your RAM until the machine hangs. The critical and high ones are fixed here, each in its own commit.
-The full report, with the ones still open, is kept in the project's private development notes.
+wiring all of your RAM until the machine hangs. All 19 findings are in the table; the fixes that are only partial say so.
 
 | Finding | Upstream | This fork |
 |---|---|---|
@@ -50,8 +51,7 @@ The full report, with the ones still open, is kept in the project's private deve
 
 ### Boot-path bugs found by the second audit
 
-The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch. Its report is kept in the
-project's private development notes.
+The second audit covered the boot daemon, the GPU start-up scripts and the Mesa patch.
 
 | Finding | Upstream | This fork |
 |---|---|---|
@@ -78,11 +78,11 @@ starts up), the next boot treats that as a failed start-up and turns the GPU pat
 
 ## How it was checked
 
-All of this ran on Linux. No Mac, no GPU.
+Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
 - **Both kexts compile** for `x86_64-apple-macos11` against [MacKernelSDK](https://github.com/acidanthera/MacKernelSDK)
   with the same flags as `build.sh`. That's every translation unit, with and without `PHX_VKBD`, with no errors and no
-  warnings. Nothing was linked: `ld64` only exists on macOS.
+  warnings. The real build, with linking, ran on macOS 26.7.1 on 24 December 2026.
 - **Upstream's mock suites pass on the changed scripts.** The macOS tools they call (PlistBuddy, plutil, md5, BSD
   sed) were shimmed:
 
@@ -95,24 +95,23 @@ All of this ran on Linux. No Mac, no GPU.
   | `wm144_guard_test.sh` | 16/16 |
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
-  | New `unsafe_mut.sh` | 43/43 (and `acl_test.sh`, where present, 421/421) |
+  | New `unsafe_mut.sh` | 43/43 |
   | New `upfail_mut.sh` (the bring-up mark) | 6/6 |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
   context. The darwin files it touches were rebuilt from patches 0001-0017. The new device entry compiles against
   Linux's `amdgpu_drm.h` structs, and its CU bitmap counts 96.
-  **The Darwin code itself could not be compiled here:** that needs the macOS SDK. Its new IOKit call was checked only
-  against stand-in declarations.
+  The Darwin code itself was compiled for the first time in the build on macOS 26.7.1 (24 December 2026). It has not run.
 - **The `mesboot` aperture math was tested by itself.** It gives the XT's FB location exactly the XT trace's value
-  (`0x00213fbf`) and gives a 24 GiB FB location `0x00217fbf`.
+  (`0x00213fbf`). The first XTX it ran on got `0x00217fff`: that card's FB location spans the full 24 GiB.
 - **The XTX claims were checked against Linux's `amdgpu` source** (December 2026): the kicker firmware list, the
   per-revision firmware choices, and the absence of any XT/XTX difference in the GC 11.0.0, PSP 13.0.0, SMU 13.0.0 and
   DCN 3.2 code paths this stack replays.
 
 ## What is still unknown
 
-- **Whether anything works on an XTX.** The bring-up replays a sequence Linux sent to *one* XT. The firmware and the IP
-  blocks are the same on the XTX, and the VBIOS, memory dies and fuses do the rest. That is a well-founded guess, not a
-  test.
+- **Whether the desktop works on an XTX.** The bring-up replays a sequence Linux sent to *one* XT, and it has worked on
+  *one* XTX. Drawing (the accelerator kext, RADV with its XTX entry, the Metal plugin) and the power-saving steps have not
+  been tested on an XTX with this fork.
 - **The second monitor.** Upstream lights its second monitor (`phxboot-m7`) with register and DMUB command tables
   captured from Linux for *its* Acer, on *its* HDMI port, at 1080p. The capture tool isn't in the repository. Another
   monitor, resolution, port or board needs new captures, and nothing in this fork can make them for you.
@@ -161,17 +160,15 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
      (firmware, rings, then the GPU page tables at 164-240 MiB), and RADV's CPU-visible VRAM budget is 256 MiB.
      Upstream measured 256 MiB on an XT and an XTX with Resizable BAR on.
      If yours is smaller, don't arm the desktop: check Resizable BAR and OpenCore's `ResizeAppleGpuBars` (leave it -1).
-2. **Build on that machine.** Install the Command Line Tools, Homebrew (`brew install meson ninja glslang`), Rust
-   (rustup) and `python3 -m pip install --user mako pyyaml markupsafe packaging`. Then, in the repository:
+2. **Build on that machine.** Install the tools listed in [BUILD.md](BUILD.md#prerequisites). Then, in the repository:
 
    ```sh
    scripts/build/all.sh --check   # lists anything still missing, changes nothing
    scripts/build/all.sh           # fetches MacKernelSDK, Mesa f5cb8ee0 (+ patches 0001-0018) and the AMD firmware, builds everything
    ```
 
-   Everything lands in `build/`. The single scripts in [BUILD.md](BUILD.md) still work one by one. `all.sh` was
-   tested here only with stand-ins for the macOS tools and for each component build (the order, the checks, what it
-   fetches and when it stops). Its first real run will be yours.
+   Everything lands in `build/`. The single scripts in [BUILD.md](BUILD.md) still work one by one. `all.sh` has built
+   everything on macOS 26.7.1 (24 December 2026).
 3. **Install** following [INSTALL.md](INSTALL.md). Sections 6 and 7 now use `/Library/Vermilion`.
 4. **Pick the monitor and its resolution in OpenCore.** Connect only the monitor you want macOS on while you set this
    up: the GPU firmware (GOP) lights one display at boot, and that is the one Vermilion drives. In `config.plist`, set
@@ -189,7 +186,7 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
 6. **Check the XTX-specific parts** after `done` shows up in `/var/log/phxboot.log`:
    - `ioreg -l | grep '"model"'` names an `AMD Radeon RX 7900 XTX`.
    - `sudo /Library/Vermilion/sbin/phxctl regs 0x28dd 0x28de` (the GC system aperture, read-only) shows
-     `0x00200000` and `0x00217fbf`. An XT would show `0x00213fbf`.
+     `0x00200000` and `0x00217fff`. An XT would show `0x00213fbf`.
    - `/Library/Vermilion/metaltest` prints `Metal devices: 1` and `COMPUTE RESULT: 4096/4096 correct`.
 7. **Turn on the accelerated desktop** (INSTALL.md 8.2) only after step 6 looks right. If the desktop attempt fails,
    the daemon falls back to the firmware framebuffer on the next boot. If the **bring-up** itself fails (or the box

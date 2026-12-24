@@ -25,7 +25,7 @@ Target operating system: macOS Tahoe 26.7.1 (x86_64).
 - Improved GPU initialization failure handling and boot recovery.
 - Driver changes reviewed against Linux amdgpu and Mesa RADV.
 
-The project has undergone offline compilation checks and regression testing, but has not yet been validated on physical XTX hardware. The goal is reliable hardware acceleration and Metal support, not just GPU detection.
+The project has undergone offline compilation checks and regression testing. In the [first hardware test](docs/VALIDATION.md#first-hardware-test) (24 December 2026), one RX 7900 XTX got through GPU start-up, a compute queue and a graphics queue. Desktop acceleration, Metal and power saving have not been tested on hardware yet. The goal is reliable hardware acceleration and Metal support, not just GPU detection.
 
 ## Availability
 

@@ -3,17 +3,17 @@
 # unsafe_mut.sh (XTX fork): mutation check of the daemon's unsafe-install refusal (unsafe_install / UNSAFE in
 # tools/phxctl/phxboot-navi31.sh). Each mutation breaks one property on a copy of the daemon; run.sh must then FAIL at
 # least one of the named unsafe_* scenarios. A mutation whose text is not found is an error. Exit 0 iff all are caught.
-# It also runs acl_test.sh (the ACL patterns, entry by entry; kept in the private development repository at
-# docs/audit/hosttests/, or ACL_TEST=<path>; skipped when absent) and checks that the daemon lists ACLs with /bin/ls
-# when PHXBOOT_LS is not set. As root only: run.sh skips the unsafe_* / acl_* scenarios otherwise.
+# It also checks that the daemon lists ACLs with /bin/ls when PHXBOOT_LS is not set. ACL_TEST=<path> runs one more test
+# first: acl_test.sh, the ACL patterns entry by entry, which is not part of this repository. As root only: run.sh skips
+# the unsafe_* / acl_* scenarios otherwise.
 #   PAR=1 nice -n 19 sudo bash tests/mock/unsafe_mut.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${DAEMON:-$HERE/../../tools/phxctl/phxboot-navi31.sh}
 [ "$(id -u)" = 0 ] || { echo "unsafe_mut: the scenarios it runs need a root-owned fake root: run it as root (sudo)" >&2; exit 2; }
 PRE=0
-ACL_TEST=${ACL_TEST:-$HERE/../../docs/audit/hosttests/acl_test.sh}
-if ! [ -e "$ACL_TEST" ]; then echo "SKIP    acl_test.sh (not in this checkout; ACL_TEST=<path> runs it)"
+ACL_TEST=${ACL_TEST:-}
+if [ -z "$ACL_TEST" ]; then echo "SKIP    acl_test.sh (ACL_TEST=<path> runs it)"
 elif out=$(DAEMON=$SRC bash "$ACL_TEST" 2>&1); then echo "OK      ${out##*$'\n'}"
 else echo "$out" | tail -20; echo "BAD     acl_test.sh failed"; PRE=1; fi
 if grep -qx 'LSACL=${PHXBOOT_LS:-/bin/ls}' "$SRC"; then echo "OK      LSACL defaults to /bin/ls"

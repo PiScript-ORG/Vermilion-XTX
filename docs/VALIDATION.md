@@ -4,7 +4,7 @@
 
 The RX 7900 XTX is the only hardware target for Vermilion-XTX. The RX 7900 XT may continue to work, but testing it is not part of the fork's current scope.
 
-No XTX hardware results have been recorded in this repository. This document describes acceptance criteria, not completed tests.
+The first XTX hardware results are [at the end of this document](#first-hardware-test). Everything else here describes acceptance criteria, not completed tests.
 
 ## 1. Static review and offline tests
 
@@ -37,3 +37,22 @@ Progress one subsystem at a time. Check device discovery and firmware initializa
 For every run, record the commit, macOS build, exact board model/revision, firmware versions, test environment, monitor configuration, observed results and logs. Mark each feature as not tested, failed or passed. Do not promote a feature to working merely because it worked upstream or compiled successfully.
 
 Passing a test on one XTX board does not establish compatibility with every XTX variant.
+
+## First hardware test
+
+24 December 2026, commit `914ba93`, macOS Tahoe 26.7.1 (25G241), one RX 7900 XTX (PCI `1002:744c`, revision `0xc8`). SIP was fully on and no boot argument weakened AMFI. Only `VermilionBoot.kext` was loaded (`phxdebug=1`). After a cold boot, the normal start-up was run by hand, one stage at a time.
+
+| Step | Result |
+|---|---|
+| Boot kext | passed: build 127, BAR0 256 MiB |
+| PSP ring, `LOAD_TOC`, `SETUP_TMR` | passed: the PSP asks for a TMR of `0x1300000`, as on the reference XT |
+| SMU firmware | passed: version `0x004e8200`, driver interface `0x40` |
+| Every `LOAD_IP_FW`, RLC autoload, GFX power-up | passed, watchdog cancelled |
+| `mesboot gart` | passed: system aperture `0x00200000`..`0x00217fff` (FB location `0x8000`..`0x85ff`) |
+| MES and its KIQ | passed |
+| One compute queue and one graphics queue, added through MES | passed: both ran their test packets |
+| Power saving (`phxboot-sdma`, `phxboot-cg`, `phxboot-uclk`) | not tested |
+| Temperatures, clocks, power | not measured |
+| `VermilionAccel.kext`, RADV, Metal, the accelerated desktop | not tested |
+
+The power-saving steps were left out of this test and the fans sped up. [INSTALL.md 7.3](INSTALL.md#73-flag-files) says why: without them the card idles at about 250 W with a 110 °C hotspot. Run them as soon as the start-up is done.
