@@ -6,8 +6,13 @@
 //
 // The card model is only as deep as the scripts look. The PSP bootloader takes four commands, then the secure OS runs;
 // the power controller answers once its firmware is loaded; the graphics core is up after AUTOLOAD_RLC and
-// EnableAllSmuFeatures; it counts as idle (little power) once clock gating is on and both SDMA engines report idle.
-// The state lives in $FAKE (card, vram: mapped files), so every phxctl process sees the same card.
+// EnableAllSmuFeatures; it draws little power once clock gating is on and both SDMA engines are idle (their status
+// registers; RLC_RLCS_SDMA_INT_STAT stays at 0x300, as on a real RX 7900 XTX). The state lives in $FAKE (card, vram:
+// mapped files), so every phxctl process sees the same card.
+//
+// Time: phxctl's waits (PHX_NAP) take a fiftieth of what they say, and its clock (PHX_NOW) counts what they say, plus the
+// four seconds the kext spends on a power controller that does not answer. No phxctl, a guard left behind included, lives
+// longer than SIM_ALARM (120) real seconds.
 //
 // $FAKE/log gets one line for everything that reached the card, in order:
 //   wreg <reg> <value> | smn <dword> <value> | raw <cmd> <6 words> | loadfw <type> <fw_buf offset> <size> | autoload |
@@ -22,14 +27,19 @@
 //   SIM_FAIL=<log line>      the call with this log line (a prefix is enough) fails: no answer from the PSP / the power
 //                            controller, a wreg ends with an IOKit error
 //   SIM_FEATURES="<hi> <lo>" running features after EnableAllSmuFeatures (default as measured on the 7900 XTX)
-//   SIM_TEMPS="a b c"        hotspot per metrics read in C, the last one repeats (default 45); SIM_TMR=<size of the TMR>
+//   SIM_TEMPS="a b c"        hotspot per metrics read in C, the last one repeats (default 45); - = answered OK, but the
+//                            card wrote no table; SIM_MEM=<C> memory temperature (default: 8 below the hotspot)
+//   SIM_FAN_STUCK=1          the fan never turns (else: 40 % from a hotspot of 70 C on); SIM_WATTS=<W> board power, always
 //   SIM_SHUTDOWN=<C>         software_shutdown_temp in the card's power table (default 118; 0 = an empty table)
 //   SIM_SMU_DEAD_AFTER=<n>   the power controller answers n messages, then never again
+//   SIM_SMU_NO=<log line>    the message with this log line (a prefix is enough) is answered, with "Failed"
+//   SIM_TMR=<size of the TMR>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <string>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "IOKit/IOKitLib.h"
@@ -58,10 +68,11 @@ struct Card {
     uint32_t sos, smuUp, smuMsgs, featuresOn, autoload, metricsReads;
     uint64_t ringMc;
     // what the kext keeps between calls
-    uint32_t smnIndex; phxguard::SmuFirmware smuFw; SInt32 refused; uint32_t why, what, value;
+    uint32_t smnIndex; phxguard::SmuFirmware smuFw; phxguard::SmuTables smuTables; SInt32 refused; uint32_t why, what, value;
 };
 static Card *card;
 static uint8_t *vram;
+static uint64_t fcClock = 1000;                                             // ms, this process' own
 
 static uint32_t envHex(const char *name, uint32_t dflt) { const char *v = getenv(name); return v && *v ? static_cast<uint32_t>(strtoul(v, nullptr, 0)) : dflt; }
 static const char *dir() { const char *d = getenv("FAKE"); if (!d || !*d) { fprintf(stderr, "fakecard: FAKE is not set\n"); exit(99); } return d; }
@@ -113,10 +124,9 @@ static uint32_t cardRead(uint32_t r) {
     case 0x021A0: return 0;                                                 // CP_STAT
     case 0x0EE82: return gfxUp ? 0xC000001Fu : 0;                           // RLC_RLCS_BOOTLOAD_STATUS
     case 0x0E068: return gfxUp ? 0x0B1F4B00u : 0;                           // IMU firmware version
-    case 0x0EEF5: {                                                         // RLC_RLCS_SDMA_INT_STAT
-        const bool idle = (card->reg[0x12E0] & 1) && card->reg[0xF89A] == 0x08084000u && (card->reg[0x18E0] & 1) && card->reg[0xF8BA] == 0x08084000u;
-        return idle ? 0x003u : 0x300u;
-    }
+    case 0x01285: return (card->reg[0x12E0] & 1) && card->reg[0xF89A] == 0x08084000u ? 0x46DEE557u : 0;   // SDMA0_STATUS_REG, bit 0 idle
+    case 0x01885: return (card->reg[0x18E0] & 1) && card->reg[0xF8BA] == 0x08084000u ? 0x46DEE557u : 0;   // SDMA1_STATUS_REG
+    case 0x0EEF5: return 0x300u;                                            // RLC_RLCS_SDMA_INT_STAT
     case 0x0A980: return card->reg[r] & ~1u;                                // RLC_SAFE_MODE: taken at once
     default: return card->reg[r];
     }
@@ -128,21 +138,21 @@ static void cardWrite(uint32_t r, uint32_t v) {
     if (r == 0x16063 && v == 0x00020000u && !getenv("SIM_NO_SOS")) card->sos = 0x000EB03Fu;
 }
 static void metrics() {   // SmuMetrics_t, smu13_driver_if_v13_0_0.h
-    int t = 45;
-    const char *s = getenv("SIM_TEMPS");
-    if (s && *s) {
-        uint32_t i = card->metricsReads;
-        char *end = nullptr;
-        for (long v = strtol(s, &end, 10); end != s; s = end, v = strtol(s, &end, 10)) { t = static_cast<int>(v); if (!i--) break; }
-    }
-    card->metricsReads++;
-    const bool idle = (card->reg[0xEC49] & 1) && cardRead(0xEEF5) == 3;
+    std::string word = "45", list = getenv("SIM_TEMPS") ? getenv("SIM_TEMPS") : "";
+    uint32_t n = card->metricsReads++;
+    for (char *w = strtok(&list[0], " "); w; w = strtok(nullptr, " ")) { word = w; if (!n--) break; }
+    if (word == "-") return;
+    const int t = atoi(word.c_str());
+    const bool idle = (card->reg[0xEC49] & 1) && (cardRead(0x1285) & cardRead(0x1885) & 1), fan = t >= 70 && !getenv("SIM_FAN_STUCK");
     memset(vram + kSmuTable, 0, 392);
+    put16(kSmuTable + 80, card->metricsReads);                              // MetricsCounter
     put16(kSmuTable + 104, idle ? 1 : 100);                                 // AverageGfxActivity
     put16(kSmuTable + 116, idle ? 54 : 230);                                // AverageSocketPower
-    put16(kSmuTable + 118, idle ? 66 : 250);                                // AverageTotalBoardPower
+    put16(kSmuTable + 118, envHex("SIM_WATTS", idle ? 66 : 250));           // AverageTotalBoardPower
     for (uint32_t i = 0; i < 13; i++) put16(kSmuTable + 120 + 2 * i, static_cast<uint32_t>(i == 1 ? t : t > 8 ? t - 8 : 0));
-    vram[kSmuTable + 150] = t >= 60 ? 40 : 0;                               // AvgFanPwm
+    put16(kSmuTable + 128, envHex("SIM_MEM", static_cast<uint32_t>(t > 8 ? t - 8 : 0)));
+    vram[kSmuTable + 150] = fan ? 40 : 0;                                   // AvgFanPwm
+    put16(kSmuTable + 152, fan ? 1450 : 0);                                 // AvgFanRpm
 }
 static void powerTable() {   // smu_v13_0_0_pptable.h with PPTable_t from byte 832
     const uint32_t shut = envHex("SIM_SHUTDOWN", 118);
@@ -150,8 +160,11 @@ static void powerTable() {   // smu_v13_0_0_pptable.h with PPTable_t from byte 8
     if (!shut) return;
     put16(kSmuTable, 4804); vram[kSmuTable + 2] = 15;
     put16(kSmuTable + 29, shut);
-    static const uint32_t lim[13] = {100, 110, 110, 110, 108, 115, 115, 115, 115, 115, 0, 0, 0};
-    for (uint32_t i = 0; i < 13; i++) put16(kSmuTable + 882 + 2 * i, lim[i]);
+    put16(kSmuTable + 832, 0x2B);                                           // Version; the values are a real RX 7900 XTX's
+    static const uint32_t lim[13] = {100, 110, 110, 110, 108, 115, 115, 115, 115, 115, 0, 0, 0}, trip[13] = {105, 118, 118, 118, 113, 125, 125, 125, 125, 125, 0, 0, 0};
+    for (uint32_t i = 0; i < 13; i++) { put16(kSmuTable + 882 + 2 * i, lim[i]); put16(kSmuTable + 2208 + 2 * i, trip[i]); }   // TemperatureLimit, FwCtfLimit
+    put16(kSmuTable + 848, 290); put16(kSmuTable + 908, 120);               // SocketPowerLimitAc, HwCtfTempLimit
+    put16(kSmuTable + 2102, 60); put16(kSmuTable + 2104, 70);               // FanStartTemp: edge, hotspot
 }
 
 // ------------------------------------------------------------------------------------- the kext around the card
@@ -163,6 +176,7 @@ static void OSIncrementAtomic(SInt32 *p) { ++*p; }
 static IOSimpleLock gSimpleLock, *gMmIdxLock = &gSimpleLock;
 #define gSmnIndex card->smnIndex
 #define gSmuFw card->smuFw
+#define gSmuTables card->smuTables
 #define gGuardRefused card->refused
 #define gGuardWhy card->why
 #define gGuardWhat card->what
@@ -218,16 +232,16 @@ struct PhxBringup {
         snprintf(line, sizeof(line), "%s 0x%x 0x%x", kind, msg, arg);
         logLine("%s", line);
         *resp = 0; *after = 0;
-        const char *dead = getenv("SIM_SMU_DEAD_AFTER");
+        const char *dead = getenv("SIM_SMU_DEAD_AFTER"), *no = getenv("SIM_SMU_NO");
         card->smuMsgs++;
-        if (!card->smuUp || simFail(line) || (dead && *dead && card->smuMsgs > strtoul(dead, nullptr, 0))) return kIOReturnTimeout;
-        *resp = 1;
+        if (!card->smuUp || simFail(line) || (dead && *dead && card->smuMsgs > strtoul(dead, nullptr, 0))) { fcClock += 4000; return kIOReturnTimeout; }
+        *resp = no && *no && !strncmp(line, no, strlen(no)) ? 0xFF : 1;
         return kIOReturnSuccess;
     }
     IOReturn dalMessage(uint32_t msg, uint32_t arg, uint32_t *resp, uint32_t *after) { return answer("dal", msg, arg, resp, after); }
     IOReturn smuMessage(uint32_t msg, uint32_t arg, uint32_t *resp, uint32_t *after) {
         IOReturn r = answer("smu", msg, arg, resp, after);
-        if (r) return r;
+        if (r || *resp != 1) return r;
         unsigned hi = 0x0003EBB8u, lo = 0x71FFFFFFu;                        // read on a 7900 XTX, SMU 78.130.0
         const char *f = getenv("SIM_FEATURES");
         if (f && *f) sscanf(f, "%x %x", &hi, &lo);
@@ -255,7 +269,15 @@ struct IOAccelPhxNativeClient {
 extern "C" {
 CFMutableDictionaryRef_ IOServiceMatching(const char *name) { return name; }
 io_service_t IOServiceGetMatchingService(mach_port_t, CFMutableDictionaryRef_) { return getenv("SIM_NO_KEXT") ? 0 : 1; }
-kern_return_t IOServiceOpen(io_service_t, mach_port_t, uint32_t, io_connect_t *c) { cardOpen(); *c = 1; return 0; }
+kern_return_t IOServiceOpen(io_service_t, mach_port_t, uint32_t, io_connect_t *c) { cardOpen(); alarm(envHex("SIM_ALARM", 120)); *c = 1; return 0; }
+const char *fc_path(const char *name) {
+    static char p[4][400]; static int n;
+    char *b = p[n++ % 4];
+    snprintf(b, sizeof(p[0]), "%s/%s", dir(), name);
+    return b;
+}
+void fc_nap(unsigned ms) { fcClock += ms; usleep(ms * 20); }
+uint64_t fc_now(void) { return fcClock; }
 kern_return_t IOServiceClose(io_connect_t) { return 0; }
 kern_return_t IOObjectRelease(io_object_t) { return 0; }
 kern_return_t IOConnectCallMethod(io_connect_t, uint32_t sel, const uint64_t *in, uint32_t nin, const void *sin, size_t sinsz, uint64_t *out,

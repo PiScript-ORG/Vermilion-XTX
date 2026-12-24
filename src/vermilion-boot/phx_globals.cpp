@@ -34,10 +34,12 @@ static volatile UInt32 gSysctlUp;
 static IOSimpleLock *gMmIdxLock;
 static inline bool phxMmIdxDword(uint64_t first, uint64_t count) { return first <= 6 && count; }
 // b128: the card guard (PhxRegGuard.h). gSmnIndex: the last SMN index it let through (under gMmIdxLock). gSmuFw: whether
-// the power controller's firmware may be loaded. The rest is telemetry: `sysctl debug.phxregguard` (refusals so far, and
-// the last one: why, register or command, value or first argument).
+// the power controller's firmware may be loaded. gSmuTables (b129): whether it knows where to put a table. The rest is
+// telemetry: `sysctl debug.phxregguard` (refusals so far, and the last one: why, register or command, value or first
+// argument).
 static uint32_t gSmnIndex;
 static phxguard::SmuFirmware gSmuFw;
+static phxguard::SmuTables gSmuTables;
 static volatile SInt32 gGuardRefused;
 static volatile uint32_t gGuardWhy, gGuardWhat, gGuardValue;
 static IOReturn phxGuardRefuse(uint32_t why, uint32_t what, uint32_t value) {

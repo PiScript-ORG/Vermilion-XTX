@@ -16,8 +16,8 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
     if (!shape(a, 2, 2, 0, 0) || a->scalarInput[1] > 0xFFFFFFFFull)
         return kIOReturnBadArgument;
     // b128: whatever the tools do not send ends in refuse(), with a line for `sysctl debug.phxregguard`
-    const auto refuse = [a] {
-        return phxGuardRefuse(phxguard::kSmuMessage, static_cast<uint32_t>(a->scalarInput[0]), static_cast<uint32_t>(a->scalarInput[1]));
+    const auto refuse = [a](uint32_t why = phxguard::kSmuMessage) {
+        return phxGuardRefuse(why, static_cast<uint32_t>(a->scalarInput[0]), static_cast<uint32_t>(a->scalarInput[1]));
     };
     if (a->scalarInput[0] & 0x10000u) {   // b75: DAL mailbox, DALSMC id in the low byte
         const uint32_t id = static_cast<uint32_t>(a->scalarInput[0] & 0xFFFFu);
@@ -66,8 +66,8 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
     case PHX_PPSMC_RunDcBtc:
         break;
     case PHX_PPSMC_TransferTableSmu2Dram:   // b128: the arguments, as the clock limits below: PhxRegGuard.h
-        if (phxguard::smuTable(a->scalarInput[1]) != phxguard::kOk)
-            return refuse();
+        if (const uint32_t why = gSmuTables.ask(a->scalarInput[1]))
+            return refuse(why);
         break;
     case 0x19u: case 0x1Au: case 0x1Bu: case 0x1Cu: case 0x1Du: case 0x1Eu: case 0x1Fu:   // b71 clock limits
         if (phxguard::smuClock(a->scalarInput[0], a->scalarInput[1]) != phxguard::kOk)
@@ -99,6 +99,8 @@ IOReturn IOAccelPhxNativeClient::doDbgSmu(IOExternalMethodArguments *a) {
     uint32_t resp = 0, after = 0;
     IOReturn r = owner->smuMessage(static_cast<uint32_t>(a->scalarInput[0]), static_cast<uint32_t>(a->scalarInput[1]),
                                    &resp, &after);
+    if (r == kIOReturnSuccess && resp == 1)
+        gSmuTables.answered(static_cast<uint32_t>(a->scalarInput[0]));
     a->scalarOutput[0] = resp;
     a->scalarOutput[1] = after;
     return r;

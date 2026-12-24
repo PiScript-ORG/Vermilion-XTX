@@ -33,7 +33,8 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=vcnstuck_test.sh hostsuite.sh` | 19/19: K-13, a slow VCN job's memory is not released under it; GC work and fence waits do not wait for a stuck VCN (retirement extracted + model, source checks, 4 mutations) |
 | `SUITE=edidsrc_test.sh hostsuite.sh` | 10/10: K-18, the pipe-0 EDID source follows the board connector table, also for a DVI/HDMI monitor on a DP port; the VBIOS connector parser on a synthesized image + 300k corrupted ones under ASan; 4 mutations |
 | `SUITE=edidgen_test.sh hostsuite.sh` | 28/28: the EDID made from the scanned-out timing, and the refresh measurement (known timings, random register files, the driver glue on simulated registers); 19 mutations |
-| `SUITE=regguard_test.sh hostsuite.sh` | 99/99: the card guard of kext b128 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 54 mutations; about 45 s |
+| `SUITE=regguard_test.sh hostsuite.sh` | 104/104: the card guard of kext b128 / b129 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 59 mutations; about 45 s |
+| `SUITE=tempguard_test.sh hostsuite.sh` | 113/113: the temperature guard (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 57 mutations; about 75 s |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
 | `alltest.sh` | 14/14 |
 

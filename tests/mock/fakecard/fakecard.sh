@@ -1,18 +1,23 @@
 # SPDX-License-Identifier: MIT
 # shellcheck shell=bash disable=SC2034
-# fakecard.sh: sourced by the tests of the start-up path (regguard_test.sh, bringup_test.sh). Builds the real
-# tools/phxctl/phxctl.c on the simulated card (fakecard.cpp) and runs the real scripts of tools/phxctl on it.
-#   fc_build <dir> [<src/vermilion-boot>]   <dir>/phxctl and <dir>/mesboot.real; the second argument is a changed copy of
-#                                           the kext source
+# fakecard.sh: sourced by the tests of the start-up path (regguard_test.sh, tempguard_test.sh, bringup_test.sh). Builds the
+# real tools/phxctl/phxctl.c on the simulated card (fakecard.cpp) and runs the real scripts of tools/phxctl on it.
+#   fc_build <dir> [<src/vermilion-boot> [<tools/phxctl>]]   <dir>/phxctl and <dir>/mesboot.real; the arguments after it
+#                                           are changed copies of the kext source and of phxctl's
 #   fc_world                                a new cold card and a fake PHX_ROOT: sets W, exports FAKE
 #   fc <script> [args]                      runs a script of tools/phxctl there: sets OUT (its output) and RC
+#   fc_ctl <args>                           runs phxctl itself there: sets OUT and RC
+#   fc_end                                  ends the temperature guard that a test left behind
 # Nothing can reach the machine the tests run on: the scripts are copied with /sbin/shutdown and /usr/bin/killall turned
-# into recorders (a copy that still names a real one stops the test), sudo runs only files of the fake world, and
-# mesboot, pgrep, sleep are stand-ins (the simulated card does not work through queues, so the real mesboot, mesboot.real,
-# only shows which registers it writes). Needs $T, the test's own scratch directory.
+# into recorders (a copy that still names a real one stops the test), phxctl is built with recorders in place of shutdown
+# and halt (a build that still names a real one is refused), sudo runs only files of the fake world, and mesboot, pgrep,
+# sleep are stand-ins (the simulated card does not work through queues, so the real mesboot, mesboot.real, only shows
+# which registers it writes). Needs $T, the test's own scratch directory.
 FC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); FC_REPO=$(cd "$FC_DIR/../../.." && pwd)
 [ -n "${T:-}" ] && [ -d "$T" ] || { echo "fakecard.sh: no scratch directory" >&2; exit 1; }
 FC_ARCH=; [ "$(uname)" = Darwin ] && FC_ARCH="-arch x86_64"   # the kext code has x86 instructions in it
+FC_WORLD='-DPHX_SHUTDOWN=fc_path("../bin/shutdown") -DPHX_HALT=fc_path("../bin/halt") -DPHX_GUARD_LOCK=fc_path("guard.lock")
+  -DPHX_GUARD_LOG=fc_path("guard.log") -DPHX_NAP=fc_nap -DPHX_NOW=fc_now'
 
 fc_body() { awk -v f="$1" 'index($0, f) == 1 {p = 1} p {print} p && /^}/ {exit}' "$2"; }   # <first words> <file>: one function
 fc_extract() {   # fc_extract <src> <dir>: the kext functions fakecard.cpp needs -> <dir>/kext_fn.inc
@@ -24,14 +29,16 @@ fc_extract() {   # fc_extract <src> <dir>: the kext functions fakecard.cpp needs
     fc_body "IOReturn IOAccelPhxNativeClient::doDbgSmu(" "$1/phx_debug.cpp"; } > "$2/kext_fn.inc"
   [ "$(grep -c '^[a-zA-Z].*(.*{$' "$2/kext_fn.inc")" = 8 ] || { echo "fakecard.sh: the kext functions were not all found" >&2; return 1; }; }
 fc_build() {
-  local src=${2:-$FC_REPO/src/vermilion-boot}
+  local src=${2:-$FC_REPO/src/vermilion-boot} ctl=${3:-$FC_REPO/tools/phxctl}
   mkdir -p "$1" && fc_extract "$src" "$1" || return 1
   { xcrun clang++ $FC_ARCH -std=c++17 -O1 -Wall -Wextra -I"$1" -I"$FC_DIR" -I"$src" -c -o "$1/fakecard.o" "$FC_DIR/fakecard.cpp" &&
-    xcrun clang $FC_ARCH -O1 -Wall -I"$FC_DIR" -c -o "$1/phxctl.o" "$FC_REPO/tools/phxctl/phxctl.c" &&
+    xcrun clang $FC_ARCH -O1 -Wall -Wextra $FC_WORLD -I"$FC_DIR" -c -o "$1/phxctl.o" "$ctl/phxctl.c" &&
     xcrun clang $FC_ARCH -O1 -Wall -Wno-unused-function -I"$FC_DIR" -c -o "$1/mesboot.o" "$FC_REPO/tools/phxctl/mesboot.c" &&
     xcrun clang++ $FC_ARCH -o "$1/phxctl" "$1/fakecard.o" "$1/phxctl.o" &&
     xcrun clang++ $FC_ARCH -o "$1/mesboot.real" "$1/fakecard.o" "$1/mesboot.o"; } 2> "$1/cc.log" || { cat "$1/cc.log"; return 1; }
-  [ ! -s "$1/cc.log" ] || { cat "$1/cc.log"; return 1; }; }   # a warning is a failure too
+  [ ! -s "$1/cc.log" ] || { cat "$1/cc.log"; return 1; }   # a warning is a failure too
+  if grep -qaE '/sbin/|/var/(run|log)/' "$1/phxctl"; then
+    rm -f "$1/phxctl"; echo "fakecard.sh: this phxctl names a real system command or file: refusing to run it"; return 1; fi; }
 
 fc_copy() {   # fc_copy <script>: into the fake world, with the two absolute commands redirected
   local d=$W/root/phxctl/$1
@@ -49,8 +56,10 @@ fc_world() {
   cat > "$W/bin/shutdown" <<EOS
 #!/bin/sh
 echo "shutdown \$*" >> "$FAKE/log"
-case " \$* " in *" -h "*) : > "$FAKE/off";; *) : > "$FAKE/timer";; esac
+[ -z "\${SIM_NO_SHUTDOWN:-}" ] || exit 0
+case " \$* " in *" now "*) : > "$FAKE/off";; *) : > "$FAKE/timer";; esac
 EOS
+  printf '#!/bin/sh\necho "halt $*" >> "%s/log"\n: > "%s/off"\n' "$FAKE" "$FAKE" > "$W/bin/halt"
   cat > "$W/bin/killall" <<EOS
 #!/bin/sh
 echo "killall \$*" >> "$FAKE/log"
@@ -76,3 +85,5 @@ fc() {
   local s=$1; shift
   OUT=$(cd "$W/root/phxctl" && HOME=$W PATH="$W/bin:$PATH" PHX_ROOT=$W/root PHX_SBIN=$W/sbin bash "$W/root/phxctl/$s" "$@" 2>&1); RC=$?; }
 fc_ctl() { OUT=$(HOME=$W "$T/phxctl" "$@" 2>&1); RC=$?; }
+fc_end() {   # it may be on its way to switch the PC off, and then it ignores the polite signal
+  local p; p=$("$T/phxctl" guard status 2>/dev/null | sed -n 's/^guard: running, pid \([0-9]*\)$/\1/p'); [ -z "$p" ] || kill -9 "$p"; }

@@ -9,16 +9,36 @@
  *   phxctl psp status|create <off>|destroy  PSP 13.0.4 KM ring in the UMA carve-out at byte offset <off> (root, phxdebug=1)
  *   phxctl serve                          read server for a watchdog (b15_boot.sh): one process, one connection, for the
  *                                         many reads a long-running script would otherwise make one process each (root)
+ * Heat (gputemp.h; root, phxdebug=1, the card started by navi31_up.sh):
+ *   phxctl temps [<max C>]                temperatures, power and fan now; exit 1 = not readable, 3 = at or above <max C>
+ *   phxctl idle [<s>]                     waits (15 s) until the idle card draws little power; exit 1 = it does not, 3 = hot
+ *   phxctl limits                         the limits the card has of its own, from its power table
+ *   phxctl guard [<max C>]                stays behind and switches the PC off when the card gets hotter than that (105),
+ *                                         stops answering, or gets hot with its fan standing still. Replaces an older one
+ *   phxctl guard stop | status
  *
  * Absolute offsets = IP discovery segment base + Linux register offset (hardware/dumps/firebat_u6c/ip_discovery.txt):
  * GC segment 0 = 0x1260, segment 1 = 0xA000.
  */
 #include <IOKit/IOKitLib.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+#include "gputemp.h"
 
 #define UC_TYPE 0x4E34384Eu
 #define SEL_HELLO 0
@@ -165,6 +185,283 @@ static int serve(void)
    return 0;
 }
 
+// ---- the card's temperature: gputemp.h has the layouts and the rule, this is the way to the card and to the power switch
+#ifndef PHX_SHUTDOWN   // tests/mock/fakecard replaces all of these: no test may switch a PC off
+#define PHX_SHUTDOWN "/sbin/shutdown"
+#define PHX_HALT "/sbin/halt"
+#define PHX_GUARD_LOCK "/var/run/phxguard.lock"
+#define PHX_GUARD_LOG "/var/log/phxguard.log"
+#define PHX_NAP nap
+#define PHX_NOW now_ms
+static void nap(unsigned ms)
+{
+   const struct timespec t = {.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000};
+   nanosleep(&t, NULL);
+}
+static uint64_t now_ms(void)
+{
+   struct timespec t;
+   clock_gettime(CLOCK_MONOTONIC, &t);
+   return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+#endif
+#define SMU_TABLE_OFF 0x9000000u       // where message 0x12 puts a table (PhxNativeABI.h PHX_VRAM_SMU_OFF)
+#define NO_TABLE (-2)                  // answered OK, but there is no new table, or its numbers cannot be true
+
+static int vram_read(uint32_t off, uint32_t *w, uint32_t n)
+{
+   int kr = 0;
+   for (uint32_t i = 0; i < n && !kr; i += 256) {
+      uint64_t in[2] = {off + i * 4, n - i > 256 ? 256 : n - i};
+      size_t sz = in[1] * 4;
+      kr = IOConnectCallMethod(conn, SEL_DBG_VRAM_READ, in, 2, NULL, 0, NULL, NULL, w + i, &sz);
+   }
+   return kr;
+}
+
+// One table from the SMU (TransferTableSmu2Dram). The marker goes over one of its words first, flushed as mesboot's
+// hdp_flush does, so that a table of an earlier read cannot pass for a new one.
+static int smu_table(uint32_t id, uint32_t mark, uint32_t *w, uint32_t n)
+{
+   uint64_t put[2] = {SMU_TABLE_OFF + mark, GPU_MARKER}, flush[2] = {0, 0}, out[1];
+   uint32_t remap = 0, resp = 0, after = 0, one = 1;
+   int kr = IOConnectCallScalarMethod(conn, SEL_DBG_VRAM_WRITE, put, 2, NULL, NULL);
+   if (!kr)
+      kr = read_reg(0xE4D, &remap);
+   if (!kr && remap && remap != 0xFFFFFFFFu && !(remap & 3)) {
+      flush[0] = remap >> 2;
+      kr = IOConnectCallScalarMethod(conn, SEL_DBG_WRITE_REG, flush, 2, out, &one);
+   }
+   if (!kr)
+      kr = smu(0x12, id, &resp, &after);
+   if (!kr && resp != 1)
+      kr = -1;
+   return kr ? kr : vram_read(SMU_TABLE_OFF, w, n);
+}
+
+// 0, the kernel's error, -1 (not answered OK) or NO_TABLE; *r keeps the last good reading
+static int read_temps(struct gpu_reading *r, int tries)
+{
+   int kr = NO_TABLE;
+   for (int i = 0; i < tries && kr; i++) {
+      uint32_t w[GPU_METRICS_WORDS];
+      struct gpu_reading now;
+      if (i)
+         PHX_NAP(250);
+      kr = smu_table(5, GPU_METRICS_MARK, w, GPU_METRICS_WORDS);
+      if (!kr && !gpu_parse_metrics(w, &now))
+         kr = NO_TABLE;
+      if (!kr)
+         *r = now;
+   }
+   return kr;
+}
+
+static const char *temps_text(const struct gpu_reading *r)
+{
+   static char b[160];
+   snprintf(b, sizeof b, "hotspot %d C, edge %d C, memory %d C, board %d W, chip %d W, fan %d %% (%d rpm), busy %d %%",
+            r->hot, r->edge, r->mem, r->board, r->chip, r->fan, r->rpm, r->busy);
+   return b;
+}
+
+static int idle(int seconds)   // 0, 1 = still at full power, 3 = too hot, or read_temps' errors
+{
+   struct gpu_reading r;
+   const uint64_t end = PHX_NOW() + (uint64_t)seconds * 1000u;
+   for (int calm = 0;;) {
+      int kr = read_temps(&r, 3);
+      if (kr)
+         return kr;
+      const bool hot = r.hot >= GPU_START_MAX_C;
+      calm = r.board <= GPU_IDLE_W ? calm + 1 : 0;
+      if (hot || calm == 2 || PHX_NOW() >= end) {
+         printf("idle: %s: %s\n", hot ? "TOO HOT" : calm == 2 ? "ok" : "NOT idle, the card still draws full power", temps_text(&r));
+         return hot ? 3 : calm == 2 ? 0 : 1;
+      }
+      PHX_NAP(500);
+   }
+}
+
+static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void say(const char *fmt, ...)   // a line for the guard's log
+{
+   char when[32];
+   time_t t = time(NULL);
+   va_list ap;
+   strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&t));
+   printf("%s ", when);
+   va_start(ap, fmt);
+   vprintf(fmt, ap);
+   va_end(ap);
+   printf("\n");
+   fflush(stdout);
+}
+
+// Apple's shutdown(8) can end without shutting anything down, and still exit 0 (its log line then: "couldn't lock for
+// reboot"). So it is asked again every 30 s; after two minutes the kernel is asked itself (halt -q: no launchd, but the
+// disks are still written back).
+static void power_off(void) __attribute__((noreturn));
+static void power_off(void)
+{
+   extern char **environ;
+   char *soft[] = {"shutdown", "-h", "now", NULL}, *hard[] = {"halt", "-q", NULL};
+   signal(SIGTERM, SIG_IGN);
+   for (int i = 0;; i++) {
+      pid_t p;
+      const int e = i < 4 ? posix_spawn(&p, PHX_SHUTDOWN, NULL, NULL, soft, environ) : posix_spawn(&p, PHX_HALT, NULL, NULL, hard, environ);
+      if (e)
+         say("cannot run %s: %s", i < 4 ? PHX_SHUTDOWN : PHX_HALT, strerror(e));
+      fsync(1);
+      PHX_NAP(30000);
+      while (waitpid(-1, NULL, WNOHANG) > 0) { }
+   }
+}
+
+// The guard that runs holds a lock on this file; the kernel lets go of it however the guard ends, and says whose it is.
+static pid_t guard_pid(int fd)   // 0 = none runs
+{
+   struct flock l = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+   return fd >= 0 && !fcntl(fd, F_GETLK, &l) && l.l_type != F_UNLCK ? l.l_pid : 0;
+}
+
+static int guard_lock(void)   // ends the guard that runs, if any, and takes its place
+{
+   const int fd = open(PHX_GUARD_LOCK, O_RDWR | O_CREAT | O_NOFOLLOW, 0644);
+   for (int i = 0; fd >= 0 && i < 100; i++) {   // up to 10 s: a silent SMU keeps the old one in the kernel for 4
+      struct flock l = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+      if (!fcntl(fd, F_SETLK, &l))
+         return fd;
+      const pid_t p = guard_pid(fd);
+      if (p > 1)
+         kill(p, SIGTERM);
+      PHX_NAP(100);
+   }
+   if (fd >= 0)
+      close(fd);
+   return -1;
+}
+
+static volatile sig_atomic_t guard_told_to_stop;
+static void on_term(int sig)
+{
+   (void)sig;
+   guard_told_to_stop = 1;
+}
+
+// The guard itself, in a session of its own. stdout = the pipe to the phxctl that started it, stderr = the log.
+static int guard_run(int max)
+{
+   struct gpu_guard g = {.max = max};
+   struct gpu_reading r;
+   char why[120];
+   signal(SIGPIPE, SIG_IGN);
+   signal(SIGHUP, SIG_IGN);
+   if (open_kext() || read_temps(&r, 5)) {
+      printf("guard: NOT running, the card's temperature cannot be read\n");
+      return 1;
+   }
+   if (guard_lock() < 0) {
+      printf("guard: NOT running, cannot take over from the one that runs (%s)\n", PHX_GUARD_LOCK);
+      return 1;
+   }
+   signal(SIGTERM, on_term);
+   setpriority(PRIO_PROCESS, 0, -10);
+   printf("guard: on, the PC goes off at %d C. Now: %s\n", max, temps_text(&r));
+   fflush(stdout);
+   dup2(2, 1);   // the starter has all it waits for
+   say("on, limit %d C: %s", max, temps_text(&r));
+   for (int top = r.hot; !guard_told_to_stop;) {
+      const bool got = !read_temps(&r, 1), was_silent = g.silent_reads >= GPU_SILENT_READS;
+      const enum gpu_next next = gpu_guard_step(&g, got ? &r : NULL, PHX_NOW(), why, sizeof why);
+      if (next == GPU_OFF) {
+         say("SWITCHING THE PC OFF: %s. Last reading: %s", why, temps_text(&r));
+         power_off();
+      }
+      if (got && r.hot >= top + 5) {
+         top = r.hot;
+         say("new maximum: %s", temps_text(&r));
+      }
+      if (got && was_silent)
+         say("the card answers again: %s", temps_text(&r));
+      if (!got && g.silent_reads == GPU_SILENT_READS)
+         say("the card does not answer. Before: %s", temps_text(&r));
+      PHX_NAP(next == GPU_CLOSER ? 250 : 1000);
+   }
+   say("told to stop");
+   return 0;
+}
+
+static const char *own_path(void)
+{
+   static char p[1024];
+#ifdef __APPLE__
+   uint32_t n = sizeof p;
+   return _NSGetExecutablePath(p, &n) ? NULL : p;
+#else
+   const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 1);
+   return n < 0 ? NULL : p;
+#endif
+}
+
+static int guard(int argc, char **argv)
+{
+   const char *arg = argc >= 3 ? argv[2] : "";
+   if (!strcmp(arg, "status")) {
+      const pid_t p = guard_pid(open(PHX_GUARD_LOCK, O_RDONLY | O_NOFOLLOW));
+      p ? printf("guard: running, pid %d\n", (int)p) : printf("guard: not running\n");
+      return p ? 0 : 1;
+   }
+   if (!strcmp(arg, "stop")) {
+      const bool ran = guard_pid(open(PHX_GUARD_LOCK, O_RDONLY | O_NOFOLLOW)) != 0;
+      const bool off = guard_lock() >= 0;
+      printf("guard: %s\n", !off ? "cannot stop it" : ran ? "stopped" : "was not running");
+      return off ? 0 : 1;
+   }
+   const int max = *arg ? atoi(arg) : GPU_MAX_C;
+   if (!gpu_between(max, 50, 108)) {   // 108 = where the card's memory slows itself down
+      fprintf(stderr, "phxctl guard: the limit is a temperature from 50 to 108 C\n");
+      return 2;
+   }
+   if (argc >= 4 && !strcmp(argv[3], "run"))
+      return guard_run(max);
+   // A process of its own, started afresh: IOKit does not work in a child that only forked, and with setsid nothing that
+   // ends the start-up script, its terminal or the boot service ends the guard.
+   const char *self = own_path();
+   char limit[8], text[400];
+   int fd[2], null = open("/dev/null", O_RDWR), log = open(PHX_GUARD_LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644);
+   snprintf(limit, sizeof limit, "%d", max);
+   if (!self || null < 0 || log < 0 || pipe(fd)) {
+      perror("phxctl guard");
+      return 1;
+   }
+   const pid_t p = fork();
+   if (!p) {
+      setsid();
+      dup2(null, 0);
+      dup2(fd[1], 1);
+      dup2(log, 2);
+      for (int i = 3; i < 1024; i++)
+         close(i);
+      execl(self, "phxctl", "guard", limit, "run", (char *)NULL);
+      _exit(1);
+   }
+   close(fd[1]);
+   size_t n = 0;
+   for (struct pollfd w = {.fd = fd[0], .events = POLLIN}; p > 0 && n < sizeof text - 1 && poll(&w, 1, 60000) > 0;) {
+      const ssize_t got = read(fd[0], text + n, sizeof text - 1 - n);
+      if (got <= 0)
+         break;
+      n += (size_t)got;
+   }
+   text[n] = 0;
+   if (n)
+      printf("%s", text);
+   else
+      printf("guard: NOT running, it did not start (%s)\n", PHX_GUARD_LOG);
+   return strncmp(text, "guard: on,", 10) ? 1 : 0;
+}
+
 struct named_reg {
    const char *name;
    uint32_t reg;
@@ -197,6 +494,8 @@ static int failed(const char *what, kern_return_t kr)
       fprintf(stderr, "phxctl %s: refused by the kext, nothing was sent (sysctl debug.phxregguard has the card guard's reason)\n", what);
    else if (kr == -1)
       fprintf(stderr, "phxctl %s: the power controller did not answer OK\n", what);
+   else if (kr == NO_TABLE)
+      fprintf(stderr, "phxctl %s: the power controller answered, but its table is missing or its numbers cannot be true\n", what);
    else
       fprintf(stderr, "phxctl %s: failed, kr 0x%08x\n", what, kr);
    IOServiceClose(conn);
@@ -207,9 +506,12 @@ int main(int argc, char **argv)
 {
    if (argc < 2) {
       fprintf(stderr, "usage: phxctl regs <dword>... | gc | smu <msg> [arg] | smuinfo | "
-                      "psp status|create <off>|destroy | vram <off> [count] | serve\n");
+                      "psp status|create <off>|destroy | vram <off> [count] | serve | "
+                      "temps [max C] | idle [s] | limits | guard [max C]|stop|status\n");
       return 2;
    }
+   if (!strcmp(argv[1], "guard"))
+      return guard(argc, argv);
    if (open_kext())
       return 1;
 
@@ -408,6 +710,28 @@ int main(int argc, char **argv)
          return failed("raw", kr);
    } else if (!strcmp(argv[1], "serve")) {
       return serve();
+   } else if (!strcmp(argv[1], "temps")) {
+      struct gpu_reading r;
+      const int kr = read_temps(&r, 3), max = argc >= 3 ? atoi(argv[2]) : 1000;
+      if (kr)
+         return failed("temps", kr);
+      const bool hot = r.hot >= max || r.mem >= max;
+      printf("temps: %s%s\n", hot ? "TOO HOT: " : "", temps_text(&r));
+      if (hot)
+         return 3;
+   } else if (!strcmp(argv[1], "idle")) {
+      const int kr = idle(argc >= 3 ? atoi(argv[2]) : 15);
+      return kr < 0 || kr > 3 ? failed("idle", kr) : kr;
+   } else if (!strcmp(argv[1], "limits")) {
+      static uint32_t w[GPU_LIMITS_WORDS];
+      struct gpu_limits l;
+      const int kr = smu_table(1, GPU_LIMITS_MARK, w, GPU_LIMITS_WORDS);
+      if (kr)
+         return failed("limits", kr);
+      const bool known = gpu_parse_limits(w, &l);
+      printf("limits: %sthe card slows itself down at hotspot %d C, memory %d C; its firmware switches it off at %d C, its "
+             "hardware at %d C, the driver should at %d C; fan from %d C, %d W\n", known ? "" : "NOT AS EXPECTED: ",
+             l.hot, l.mem, l.firm, l.hard, l.soft, l.fan_start, l.watts);
    } else if (!strcmp(argv[1], "smuinfo")) {
       // navi31: SMU 13.0.0 ids (smu_v13_0_0_ppsmc.h); 0x12 is TransferTableSmu2Dram here
       do_smu(0x01, 0x1234, "TestMessage");

@@ -35,6 +35,10 @@ kern_return_t IOObjectRelease(io_object_t o);
 kern_return_t IOConnectCallMethod(io_connect_t conn, uint32_t sel, const uint64_t *in, uint32_t nin, const void *sin, size_t sinsz,
                                   uint64_t *out, uint32_t *nout, void *sout, size_t *soutsz);
 kern_return_t IOConnectCallScalarMethod(io_connect_t conn, uint32_t sel, const uint64_t *in, uint32_t nin, uint64_t *out, uint32_t *nout);
+// for phxctl.c's PHX_* macros (fakecard.sh fc_build): files of the fake world, its clock and its waits
+const char *fc_path(const char *name);
+void fc_nap(unsigned ms);
+uint64_t fc_now(void);
 #ifdef __cplusplus
 }
 #endif

@@ -92,7 +92,7 @@ static bool smuPriv(uint64_t msg, uint64_t arg, bool root) {
     uint64_t in[2] = {msg, arg}, o[2] = {0, 0}; IOExternalMethodArguments a{}; a.scalarInput = in; a.scalarInputCount = 2; a.scalarOutput = o; a.scalarOutputCount = 2;
     IOAccelPhxNativeClient c; c.privileged = root; snap(); const IOReturn r = c.doDbgSmu(&a);
     const std::string s = sent(); const bool went = s.compare(0, 4, "smu ") == 0 || s.compare(0, 4, "dal ") == 0;
-    if (r == kIOReturnNotPermitted) ok("smu: a refusal has its reason", card->why == phxguard::kSmuMessage && card->what == static_cast<uint32_t>(msg) && card->value == static_cast<uint32_t>(arg));
+    if (r == kIOReturnNotPermitted) ok("smu: a refusal has its reason", (card->why == phxguard::kSmuMessage || card->why == phxguard::kSmuNoAddress) && card->what == static_cast<uint32_t>(msg) && card->value == static_cast<uint32_t>(arg));
     ok("smu: refused means nothing was sent", went || (r != kIOReturnSuccess && untouched())); return went;
 }
 static bool smu(uint64_t msg, uint64_t arg) { return smuPriv(msg, arg, true); }
@@ -167,8 +167,10 @@ int main(int argc, char **argv) {
     ok("boot: running, with the ready bit set", refused(0x16063, 0x00080000u, phxguard::kBootloader) && refused(0x16064, 0x80080, phxguard::kBootloader));
     cold(); setenv("SIM_BL", "0x00080000", 1);
     ok("boot: bootloader busy", refused(0x16063, 0x00080000u, phxguard::kBootloader) && refused(0x16064, 0x80080, phxguard::kBootloader));
-    setenv("SIM_BL", "0xFFFFFFFF", 1);
-    ok("boot: a card that reads all ones", refused(0x16063, 0x00080000u, phxguard::kBootloader));
+    for (const char *v : {"0xFFFFFFFF", "0x80000001", "0x800000FF", "0x80080000", "0xC0000000"}) {   // all ones; ready, but an error or something else with it
+        setenv("SIM_BL", v, 1);
+        okv("boot: not exactly ready", static_cast<uint32_t>(strtoul(v, nullptr, 0)), refused(0x16063, 0x00080000u, phxguard::kBootloader) && refused(0x16064, 0x80080, phxguard::kBootloader));
+    }
     cold(); card->sos = 0xFFFFFFFFu;
     ok("boot: C2PMSG_81 reads all ones", refused(0x16063, 0x00080000u, phxguard::kBootloader));
     cold(); gKext.fwBufMc = 0;
@@ -215,7 +217,17 @@ int main(int argc, char **argv) {
     cold(); setenv("SIM_BL", "0", 1); gKext.ringMc = 1;
     ok("a refused start command does not count", wr(0x16063, 0x00020000u) == kIOReturnNotPermitted && !loadfw(18));
 
-    // 8. power controller messages (smu_v13_0_0_ppsmc.h, dalsmc.h)
+    // 8. power controller messages (smu_v13_0_0_ppsmc.h, dalsmc.h); first: no table before both halves of its address were taken
+    const auto early = [] { return !smu(0x12, 1) && card->why == phxguard::kSmuNoAddress && !smu(0x12, 5) && card->why == phxguard::kSmuNoAddress && !smu(0x12, 9) && card->why == phxguard::kSmuMessage; };
+    cold(); card->smuUp = 1; ok("table without an address", early());
+    ok("table with half an address: high", smu(0x0E, 0x80) && early());
+    cold(); card->smuUp = 1; ok("table with half an address: low", smu(0x0F, 0x09000000) && early());
+    for (const char *how : {"SIM_FAIL", "SIM_SMU_NO"}) {   // no answer; the answer "Failed"
+        cold(); card->smuUp = 1; ok("the high half", smu(0x0E, 0x80));
+        setenv(how, "smu 0xf", 1); ok("the low half was not taken", smu(0x0F, 0x09000000)); unsetenv(how);
+        ok("table with an address that was not taken", early() && smu(0x0F, 0x09000000) && smu(0x12, 5));
+    }
+    cold(); card->smuUp = 1; ok("tools table address only", smu(0x10, 0x80) && smu(0x11, 0x09100000) && early());
     cold(); card->smuUp = 1;
     static const struct { uint32_t msg, arg; } send[] = {{1, 0x1234}, {2, 0}, {3, 0}, {6, 0}, {0xC, 0}, {0xD, 0}, {0xE, 0x80}, {0xF, 0x09000000}, {0x10, 0x80}, {0x11, 0x09100000}, {0x12, 1}, {0x12, 5}, {0x36, 0}, {0x2A, 0}, {0x2A, 0x10000},
         {0x2B, 0}, {0x1B, 2 << 16 | 456}, {0x1B, 2 << 16}, {0x1B, 2 << 16 | 1300}, {0x1F, 2 << 16 | 0xFF}, {0x1F, 3 << 16}, {0x1D, 2 << 16}, {0x10009, 8 << 16 | 0x14B}, {0x10009, 9 << 16 | 0x187}, {0x10011, 0}, {0x10011, 1}, {0x10002, 0},

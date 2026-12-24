@@ -21,7 +21,8 @@
 //   0x16C00-0x173FF, 0x1B000-0x1B5FF  clock generators; 0x17400 fuses
 //
 // The C2PMSG_35 / 36 pair is open for exactly the four commands that start the secure OS from the driver's own staging
-// buffer, and only while the bootloader waits for one (Linux psp_v13_0_bootloader_load_component checks the same).
+// buffer, and only while the bootloader waits for one (Linux psp_v13_0_bootloader_load_component checks the same: the
+// register has to read exactly 0x80000000).
 //
 // What this is not: a wall against a program that runs as root and wants to do harm. Such a program can write command
 // packets into VRAM and let the GPU execute them. The guard is there for typos, wrong scripts and wrong cards.
@@ -44,6 +45,7 @@ enum Why : uint32_t {
     kFirmware,      // a firmware type the scripts never load
     kSmuFirmware,   // power controller firmware for a card this driver did not start cold, or a second time
     kSmuMessage,    // a power controller message the tools never send, or an argument they never use
+    kSmuNoAddress,  // a table from the power controller before this driver told it where to put one
     kWhyCount
 };
 constexpr const char *kWhyText[kWhyCount] = {
@@ -58,6 +60,7 @@ constexpr const char *kWhyText[kWhyCount] = {
     "a firmware type the scripts never load",
     "power controller firmware into a card not started cold by this driver, or a second time",
     "a power controller message or argument the tools never use",
+    "the power controller has no address for a table yet: the card was not started in this boot",
 };
 constexpr const char *whyText(uint32_t w) { return w < kWhyCount ? kWhyText[w] : "?"; }
 
@@ -108,7 +111,7 @@ constexpr bool mayBeHdpFlush(uint32_t reg) { return inAny(kHdpFlushRoom, reg); }
 
 // PSP bootloader mailbox (psp_v13_0.c): C2PMSG_36 takes the buffer's address >> 20, C2PMSG_35 the command
 constexpr uint32_t kC2pmsg35 = 0x16063, kC2pmsg36 = 0x16064;
-constexpr uint32_t kBlReady = 0x80000000u;            // C2PMSG_35 bit 31: the bootloader waits for a command
+constexpr uint32_t kBlReady = 0x80000000u;            // C2PMSG_35: the bootloader waits for a command, the last one went well
 constexpr uint32_t kBlLoadKdb = 0x00080000u, kBlLoadSpl = 0x10000000u, kBlLoadSysDrv = 0x00010000u, kBlLoadSos = 0x00020000u;
 constexpr bool isBootMailbox(uint32_t reg) { return reg == kC2pmsg35 || reg == kC2pmsg36; }
 
@@ -127,7 +130,7 @@ inline Why regWrite(uint32_t reg, uint32_t value, const State &s) {
     if (reg == kSmnDataReg)
         return isDoorbellEntry(s.smnIndex) ? kOk : kSmnTarget;
     if (isBootMailbox(reg)) {
-        if (s.sosAlive != 0 || !(s.bootMailbox & kBlReady) || s.bootMailbox == 0xFFFFFFFFu)
+        if (s.sosAlive != 0 || s.bootMailbox != kBlReady)   // b129: exactly, as Linux; an error bit used to pass
             return kBootloader;
         if (reg == kC2pmsg36)
             return s.stageBuf1M && value == s.stageBuf1M ? kOk : kBootCommand;
@@ -195,9 +198,15 @@ struct SmuFirmware {
 };
 
 // Arguments of the power controller messages that take a table or a clock (phx_debug.cpp doDbgSmu lists the messages).
-// 0x12 TransferTableSmu2Dram: the tables below 9 of smu13_driver_if_v13_0_0.h; 9 is the I2C command table.
-constexpr uint32_t kSmuTables = 9;
-inline Why smuTable(uint64_t arg) { return arg < kSmuTables ? kOk : kSmuMessage; }
+// 0x12 TransferTableSmu2Dram: the tables below 9 of smu13_driver_if_v13_0_0.h; 9 is the I2C command table. The controller
+// writes the table to the address 0x0E and 0x0F gave it (the kext lets only its own buffer through). b129: before both
+// were answered OK in this boot that address is unknown, so the message waits for them.
+constexpr uint32_t kSmuAddrHigh = 0x0E, kSmuAddrLow = 0x0F;
+struct SmuTables {
+    bool high, low;
+    void answered(uint32_t msg) { if (msg == kSmuAddrHigh) high = true; if (msg == kSmuAddrLow) low = true; }   // with OK
+    Why ask(uint64_t table) const { return table >= 9 ? kSmuMessage : high && low ? kOk : kSmuNoAddress; }
+};
 // 0x19-0x1C set a soft or hard clock limit, 0x1D-0x1F only ask; argument = clock << 16 | MHz. Set: the memory clock only,
 // up to just above the top level of these cards (1249 MHz). Ask: memory and fabric clock.
 constexpr uint32_t kClkUclk = 2, kClkFclk = 3, kUclkMaxMHz = 1300;
