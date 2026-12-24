@@ -86,6 +86,8 @@ mut bios_ranges $H 'if (r.lo < r.hi && r.lo < kSlotsEnd && r.hi > kSlotsLo)' 'if
 mut bios_end $H 'if (f.bios.atEnd > f.vramBytes || f.vramBytes - f.bios.atEnd < kSlotsEnd)' 'if (0)'
 mut bios_flags $H 'a0 &= 0x3FFFFFFFu; a1 &= 0x3FFFFFFFu;' ''
 mut bios_driver $H 'a1 = a0 >= s1 ? a0 - s1 : 0;' 'a1 = 0;'
+mut bios_no_ranges $H '    if (!usage) { c.known = true; return c; }' ''
+mut bios_no_info $H '&usage) || !info) return c;' '&usage)) return c;'
 mut bios_revision $H ' || (b[info + 3] != 4 && b[info + 3] != 5)' ''
 H=PhxScanHead.h
 mut hubp_step $H '0xDCu * pipe' '0xD0u * pipe'

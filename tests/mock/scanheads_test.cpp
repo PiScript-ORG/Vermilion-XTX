@@ -71,6 +71,11 @@ static void memory() {
     check(!with(bios(2, 0, 0, 0, 0, 512 * 1024)) && with(bios(2, 0, 0, 0, 0, 23100u * 1024)) && with(bios(2, 0, 0, 0, 0, 0xFFFFFFFF)), "what it keeps at the end: far away, or down to the slots");
     check(!with(bios(2, 0, 0, 0, 0, 0, 4)) && with(bios(2, 0, 0, 0, 0, 0, 3)) && with(bios(3, 0, 0, 0, 0, 0)), "tables of a layout not known: none");
     for (size_t n = 0; n < none.size(); n++) { std::vector<uint8_t> cut(none.begin(), none.begin() + static_cast<long>(n)); const Claims k = claims(cut.data(), n); if (n < 0x314 && k.known) { check(false, "a cut image is not known"); break; } }
+    { std::vector<uint8_t> b = bios(2, G, 64, 0, 0, 0, 5), e = bios(2, 0, 0, 0, 0, 0xFFFFFFFF), i = none; const size_t m = b[0x80 + 32] | b[0x80 + 33] << 8;   // the ROM header is at 0x80
+      b[m + 26] = b[m + 27] = 0; e[m + 26] = e[m + 27] = 0; i[m + 12] = i[m + 13] = 0;
+      const Claims k = claims(b.data(), b.size());
+      check(k.known && k.r[0].lo == k.r[0].hi && k.r[1].lo == k.r[1].hi && !with(b), "no table of ranges: no range is claimed");
+      check(with(e), "but what it keeps at the end counts"); check(with(i), "no firmwareinfo: not known"); }
     none[0x84] = 'X'; check(!claims(none.data(), none.size()).known && !claims(nullptr, 0).known, "no ATOM image: not known");
 }
 

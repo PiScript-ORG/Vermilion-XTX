@@ -34,8 +34,9 @@ constexpr bool inOneSlot(uint64_t off, uint64_t size) {
 }
 
 // ---- what the card's own BIOS keeps for itself (Linux: amdgpu_atomfirmware.c, atomfirmware.h). Two tables of the image:
-// vram_usagebyfirmware names ranges in KiB, firmwareinfo 3.4 / 3.5 an amount at the end of the memory. An image without one
-// of them, or with a layout not known here, is an answer nobody can read: known = false.
+// vram_usagebyfirmware names ranges in KiB, firmwareinfo 3.4 / 3.5 an amount at the end of the memory. An image that does not
+// have the first one claims no range (Linux reads it so too). No firmwareinfo, or a layout not known here, is an answer nobody
+// can read: known = false.
 struct Claims {
     struct { uint64_t lo, hi; } r[2];                 // bytes, empty when lo == hi
     uint64_t atEnd;
@@ -57,11 +58,12 @@ inline Claims claims(const uint8_t *b, size_t n) {
     uint32_t rom = 0, master = 0, usage = 0, info = 0, len = 0;
     if (!b || !get16(b, n, 0x48, &rom) || rom + 8 > n || memcmp(b + rom + 4, "ATOM", 4)) return c;
     if (!get16(b, n, rom + 32, &master) || !master) return c;
-    if (!get16(b, n, master + 4 + 2 * 4, &info) || !get16(b, n, master + 4 + 2 * 11, &usage) || !info || !usage) return c;
+    if (!get16(b, n, master + 4 + 2 * 4, &info) || !get16(b, n, master + 4 + 2 * 11, &usage) || !info) return c;
     // firmwareinfo: format 3, content 4 or 5: fw_reserved_size_in_kb at 84 in both
     uint32_t kb = 0;
     if (!get16(b, n, info, &len) || len < 88 || !get32(b, n, info + 84, &kb) || b[info + 2] != 3 || (b[info + 3] != 4 && b[info + 3] != 5)) return c;
     c.atEnd = static_cast<uint64_t>(kb) << 10;
+    if (!usage) { c.known = true; return c; }
     // vram_usagebyfirmware 2.1: start, 16 bit firmware, 16 bit driver (the driver's lies below the start, or at the end: the
     // comment in atomfirmware.h). 2.2: a start and a size for each. The top two bits of a start are flags.
     if (!get16(b, n, usage, &len) || usage + 4 > n || b[usage + 2] != 2) return c;
