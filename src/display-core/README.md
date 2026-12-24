@@ -36,6 +36,8 @@ A monitor's EDID chip is only ever read. When anything is refused, the program e
 - No SubVP (`force_disable_subvp`): macOS swaps its pictures without Display Core, which SubVP cannot take. With fast monitors
   (1440p144 next to another one, for example) the memory then stays at full speed, which costs some power.
 - The boot monitor keeps the timing the PC's firmware gave it.
+- The accelerator kext makes a framebuffer for every monitor of the table: `sysctl debug.phxheads=1` after head 0 is up and
+  before WindowServer is restarted; `sysctl debug.phxfb_heads` shows them. One mode per monitor, no gamma, frames copied by the CPU.
 - No hot-plug yet: a monitor plugged in later stays dark until the next start.
 
 ## Building and testing
