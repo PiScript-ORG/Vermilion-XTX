@@ -137,6 +137,21 @@ static char g_name[256];
 static VkPhysicalDeviceLimits g_lim;
 static uint32_t g_sm_count;
 static _Atomic int g_state;
+/* This process has lost the GPU for good: a submission failed, or a fence came back with an error or not at all. Vulkan
+   offers no way back but a new device, and every buffer and texture made so far belongs to the old one. An app goes on
+   with dead command buffers (NVMTLDeadEncoder.m) and shows its error. WindowServer would go on too, with a desktop that
+   never changes again: nothing ends it, the start-up daemon sees a process that is alive, and only the power button helps.
+   So it ends here, where the log says why. launchd starts a new one, with a new connection to the GPU, and the daemon
+   counts the crash as it does any other (phxboot-navi31.sh: a GPU that keeps failing means giving the desktop up).
+   NVMTL_WS_STAY=1 keeps it running, to look at it. */
+static void nvmtl_backend_lost(void)
+{
+    if (atomic_exchange(&g_state, -1) == -1) return;
+    const char *me = getprogname();
+    if (!me || strcmp(me, "WindowServer") || getenv("NVMTL_WS_STAY")) return;
+    nvlog("vk: WindowServer cannot draw any more without the GPU connection it lost - ending it, so that a new one starts");
+    abort();
+}
 static _Atomic long g_slow_submit_ms;
 static _Atomic uint64_t g_submit_wait_ns, g_submit_waits;
 void nvmtl_vk_submit_wait_stats(uint64_t *total_ns, uint64_t *waits)
@@ -6112,8 +6127,8 @@ int nvmtl_vk_submit_begin_at(nvk_cmdbuf *c, nvmtl_inflight *f, const char *who)
     pt[4] = nvmtl_perf_now();
     g_cmd_submitted++;
     if (result != VK_SUCCESS) {
-        g_state = -1;
         nvlog("vk: queue submit -> %d; disabling backend and retaining uncertain in-flight resources", result);
+        nvmtl_backend_lost();
         return -2;
     }
     f->fence = fence;
@@ -6158,8 +6173,8 @@ int nvmtl_vk_submit_finish(nvmtl_inflight *f)
             nvlog("vk: slowest submit so far %ld ms (budget %ld ms) - this is the wait the old 5 s watchdog called a dead device", waited_ms, budget_ms);
     }
     if (wr != VK_SUCCESS || g_state != 1) {
-        g_state = -1;
         nvlog("vk: fence wait -> %d after %ld ms (budget %ld ms); the device is lost, disabling backend without retiring in-flight resources", wr, waited_ms, budget_ms);
+        nvmtl_backend_lost();
         return -2;
     }
     if (c->wseq && c->wseq != NVMTL_WSEQ_BLIND) {
