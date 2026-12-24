@@ -122,10 +122,14 @@ for s in kext accel tools metaltest translator radv plugin; do
   say "$s"
   sh "$B/$s.sh" || die "$s.sh failed: fix the error above, then run all.sh again"
 done
+# nothing else needs this one: without it the monitors stay as the PC's firmware lights them
+say "display (AMD's display code from Linux, about 140 MB to load the first time)"
+DISPLAY_OK=1; sh "$B/display.sh" || DISPLAY_OK=0
 
 say "done: $OUT"
-for f in "$OUT"/*.kext "$OUT"/NVMTLDriver "$OUT"/*.dylib "$OUT"/phxctl "$OUT"/mesboot "$OUT"/metaltest; do
+for f in "$OUT"/*.kext "$OUT"/NVMTLDriver "$OUT"/*.dylib "$OUT"/phxctl "$OUT"/mesboot "$OUT"/metaltest "$OUT"/phxdisplay; do
   if [ -e "$f" ]; then echo "  ${f##*/}"; fi
 done
+[ $DISPLAY_OK = 1 ] || { rm -f "$OUT/phxdisplay"; echo "NOT built: phxdisplay (more monitors, src/display-core): see the error above. Everything else is complete."; }
 echo "Next: docs/INSTALL.md sections 3-7 (and docs/XTX.md for the RX 7900 XTX)."
 [ -f "$OUT/air-runtime/libLLVM.dylib" ] || echo "Not built here, but the accelerated desktop needs it: the shader reader, sh scripts/build/llvm.sh (about 12 GB, 30 to 90 minutes; docs/INSTALL.md 5.2)."

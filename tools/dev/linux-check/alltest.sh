@@ -8,7 +8,7 @@ mkworld() {   # a copy of the build scripts with every component script replaced
   W=$(mktemp -d /tmp/alltest.XXXXXX) && [ -d "$W" ] || exit 1
   mkdir -p "$W/repo/scripts/build" "$W/repo/tools/firmware" "$W/bin" "$W/home"
   cp "$R/scripts/build/all.sh" "$R/scripts/build/lib.sh" "$W/repo/scripts/build/"
-  for s in kext accel tools metaltest translator radv plugin; do
+  for s in kext accel tools metaltest translator radv plugin display; do
     printf '#!/bin/sh\necho "STEP %s $*" >> "%s/calls"\n[ "${FAIL_STEP:-}" = %s ] && exit 3\nexit 0\n' "$s" "$W" "$s" > "$W/repo/scripts/build/$s.sh"
   done
   printf '#!/bin/sh\necho "FETCHFW $*" >> "%s/calls"\nmkdir -p "$1"; : > "$1/dcn_3_2_0_dmcub.bin"; : > "$1/psp_13_0_0_sos.bin"\n' "$W" > "$W/repo/tools/firmware/fetch_firmware.sh"
@@ -42,8 +42,9 @@ mkworld; oldpy; ARG=--check run; check check_old_python '[ "$(cat $W/rc)" = 1 ] 
 mkworld; oldpy; printf '#!/bin/sh\nexit 0\n' > "$W/bin/python3.13"; ARG=--check run; check check_newer_python '[ "$(cat $W/rc)" = 0 ] && grep -q "prerequisites: ok" $W/out'
 mkworld; oldpy; printf '#!/bin/sh\ncase "$*" in *mako*) exit 1;; esac\nexit 0\n' > "$W/bin/python3.13"; ARG=--check run; check check_no_mako '[ "$(cat $W/rc)" = 1 ] && grep -q "Python 3.10 or newer with mako" $W/out'
 mkworld; printf '#!/bin/sh\necho Linux\n' > "$W/bin/uname"; ARG=--check run; check check_not_mac '[ "$(cat $W/rc)" = 1 ] && grep -q "macOS:" $W/out'
-mkworld; run; check full_order '[ "$(cat $W/rc)" = 0 ] && [ "$(grep -c ^STEP $W/calls)" = 7 ] && [ "$(awk "{print \$2}" $W/calls | tr "\n" " ")" = "kext accel tools metaltest translator radv plugin " ] && grep -q "already applied" $W/out'
+mkworld; run; check full_order '[ "$(cat $W/rc)" = 0 ] && [ "$(grep -c ^STEP $W/calls)" = 8 ] && [ "$(awk "{print \$2}" $W/calls | tr "\n" " ")" = "kext accel tools metaltest translator radv plugin display " ] && grep -q "already applied" $W/out'
 mkworld; FAIL_STEP=translator run; check step_fails '[ "$(cat $W/rc)" = 1 ] && grep -q "translator.sh failed" $W/out && ! grep -q "STEP radv" $W/calls && ! grep -q "STEP plugin" $W/calls'
+mkworld; mkdir -p "$W/repo/build"; : > "$W/repo/build/phxdisplay"; FAIL_STEP=display run; check display_fails '[ "$(cat $W/rc)" = 0 ] && grep -q "NOT built: phxdisplay" $W/out && [ ! -e $W/repo/build/phxdisplay ] && grep -q "Next: docs/INSTALL" $W/out'
 mkworld; rm "$W/home/gpu/fw/navi31/psp_13_0_0_sos.bin"; run; check fetch_fw '[ "$(cat $W/rc)" = 0 ] && grep -q "^FETCHFW $W/home/gpu/fw/navi31" $W/calls'
 mkworld; : > "$W/repo/deps/mesa/src/amd/common/darwin/ac_darwin_drm.c"; commit mesa; run; check old_series '[ "$(cat $W/rc)" = 1 ] && grep -q "another patch series" $W/out && [ ! -e $W/calls ]'
 mkworld; echo "mine" >> "$W/repo/deps/mesa/src/amd/common/darwin/ac_darwin_iokit.c"; run; check local_change '[ "$(cat $W/rc)" = 1 ] && grep -q "has local changes" $W/out && [ ! -e $W/calls ]'

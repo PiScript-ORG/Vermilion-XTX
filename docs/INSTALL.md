@@ -378,6 +378,7 @@ sudo cp tools/phxctl/vcn/vcn0_area.bin tools/phxctl/vcn/vcn0_ram.bin tools/phxct
 sudo cp build/phxctl $V/phxctl.bin
 sudo cp build/metaltest $V/metaltest
 sudo cp build/phxctl build/mesboot $V/sbin/
+sudo cp build/phxdisplay $V/phxctl/          # when it was built (flag phxboot-displays, 7.3)
 sudo cp -R ~/gpu/fw/navi31 $V/fw/
 sudo chown -R root:wheel $V
 sudo chmod -R go-w $V
@@ -396,6 +397,7 @@ Anything you add later (flags, a rebuilt binary) goes in with `sudo` too, so it 
 | `$V/sbin/phxctl` | the daemon, `navi31_up.sh`, `bringup_navi31.sh`, `ptwalk.sh`; it is also the temperature guard (`phxctl guard`) |
 | `$V/sbin/mesboot` | `navi31_up.sh` (GART, MES, KIQ, queues), `vcn_up.sh` |
 | `$V/phxctl.bin` | `b15_boot.sh` and its helpers, `m7_boot.sh`, `vcn_up.sh`, and `gfx_cg.sh`, `sdma_idle.sh`, `uclk.sh` when you run them by hand |
+| `$V/phxctl/phxdisplay` | every monitor on any socket (flag `phxboot-displays`, [src/display-core](../src/display-core/README.md)) |
 | `$V/gfx_cg.sh`, `sdma_idle.sh` | the power saving: part of the bring-up, which refuses to start the card when one of them is missing |
 | `$V/uclk.sh` (+ `smumetrics.py` for `uclk.sh show`), `ptwalk.sh` | the daemon's memory clock pin and hang dump |
 | `$V/m7_boot.sh`, `m7_phase.sh` | the second monitor at boot (`m7_boot.sh` finds `phxctl.bin` and `m7_phase.sh` next to itself) |
@@ -521,6 +523,7 @@ stated.
 | `phxboot-b21guard` | start | the login-window guard (7.4). Absent or anything but `0` = on (default); `0` = the daemon never touches `SHOWFULLNAME` |
 | `phxboot-uclk` (value: MHz, e.g. `456`) | after the bring-up and after `done` | memory clock hard minimum, against a picture that glitches when the memory clock switches under GPU load. It costs power at idle and has nothing to do with heat |
 | `phxboot-m7-aocmodes` or `phxboot-m7-aoc144` | before the claim | head 0 lists the DisplayPort monitor's 60 and 144 Hz modes |
+| `phxboot-displays` (empty, or `boot` = only the monitor with the boot picture) | after the bring-up, desktop boots | **never run on a real card yet.** `phxdisplay` lights up to four monitors with AMD's own display code, before macOS uses the card; its output is in `phxdisplay.log`. `phxboot-uclk`, `-m7*`, `-aoc-rate`, `-hotplug*`, `-gamma`, `-dpwatch` and `-b15` are then ignored. If it fails after it changed something, the PC switches off and the flag becomes `phxboot-displays.failed`, so it is not tried again until you rename it back. Start with `boot`. Kext, accelerator and Metal plugin must come from the same build |
 | `phxboot-m7` | desktop arm | the second monitor at boot (`m7_boot.sh light` before the arm, `bind` after it); any failure = one monitor this boot |
 | `phxboot-aoc-rate` (value: `144`, `60` or `last`) | desktop arm, before the restart | puts the DisplayPort monitor at 144 Hz before the WindowServer restart. Needs the head-0 mode list flag and `phxboot-b15` (plus `phxboot-b15-2pipe` with two monitors, `phxboot-m7` with one); `last` = the rate remembered in `phxboot-rate-last` |
 | `phxboot-dispovr` | right before the restart | `dispovr.sh`: a CoreDisplay override per connected display so a new display set defaults to its highest refresh rate. It writes only files it created (key `phx-override`) under `/Library/Displays/Contents/Resources/Overrides` |
@@ -807,8 +810,8 @@ The following limitations were observed or documented upstream; this fork's XTX 
   card does not answer after a sleep, and the temperature guard then switches the PC off (7.5).
   Display sleep leaves the display links powered.
 - **No HDMI / DisplayPort audio** from the GPU.
-- **Two monitors at most**, and the second only on the reference setup. More, on any socket, is being built:
-  [src/display-core](../src/display-core/README.md).
+- **Two monitors at most**, and the second only on the reference setup, unless the flag `phxboot-displays` is set (up to four, on any
+  socket; tested on a simulated card only). No monitor plugged in later, one mode per monitor.
 - **Board-specific values**: the watermarks, DET sizes, display timings, refresh plans and fallback EDIDs were
   measured on the upstream reference card and its two monitors.
 - **The first login after a translator change is slow.** The SPIR-V cache is keyed by the translator build, so every

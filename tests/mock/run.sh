@@ -115,6 +115,14 @@ if [ "${2:-}" = debug.phxfb_resync ] || [ "${2%%=*}" = debug.phxfb_resync ]; the
         echo 1 >"$st/val.offer"; rd "$st/val.opens" 0; echo $((RV + 1)) >"$st/val.opens"; fi; exit 0;;
     -n) rd "$st/val.resync" 0; echo "$RV"; exit 0;; esac
 fi
+# debug.phxheads (src/display-core): a write starts the screens, SIM_HEADS = how many are up then (empty: an older PhxAccel);
+# SIM_HEADS_RC = the write's exit code. Logged to stage.log: was the AGDC armed, was WindowServer restarted?
+if [ "${2%%=*}" = debug.phxheads ]; then
+  [ -n "${SIM_HEADS:-}" ] || { echo "sysctl: unknown oid 'debug.phxheads'" >&2; exit 1; }
+  case "$1" in -w) k=no; [ -e "$st/killed" ] && k=yes; a=no; grep -q "debug.phxagdc=1" "$st/sysctl.log" 2>/dev/null && a=yes
+      echo "$*" >>"$st/sysctl.log"; echo "$2 agdc=$a killed=$k" >>"$st/stage.log"; exit "${SIM_HEADS_RC:-0}";;
+    -n) echo "$SIM_HEADS"; exit 0;; esac
+fi
 [ "$1" = -n ] && [ "${2:-}" = debug.phxfb_nmodes ] && { echo "${SIM_NMODES:-2}"; exit 0; }
 [ "${2:-}" = debug.phxpipe0_solo ] && [ "${SIM_NO_SOLO:-0}" = 1 ] && { echo "sysctl: unknown oid 'debug.phxpipe0_solo'" >&2; exit 1; }
 [ "$1" = -n ] && [ "${2:-}" = debug.phxfb_refresh ] && { echo 144000; exit 0; }
@@ -543,6 +551,40 @@ sc_b15_missing() {      world; touch "$FR/gpu/phxboot-b15"; expect_log 'SUCCESS'
 sc_b15_nodesk() {       world; DESK=0; b15_stub; touch "$FR/gpu/phxboot-b15"; expect_log 'b15: not a desktop boot'; expect_nolog 'b15: stub ran'; expect_no_reboot; go b15_nodesk; }
 # M7 boot bring-up: the stub prints whether the AGDC was armed and WindowServer restarted when it ran (order proof)
 m7_stub(){ printf '#!/bin/sh\n[ "$1" = light ] && : >"$SIM_STATE/m7light"\nk=no; [ -e "$SIM_STATE/killed" ] && k=yes\na=no; grep -q "debug.phxagdc=1" "$SIM_STATE/sysctl.log" 2>/dev/null && a=yes\necho "m7: stub $1 agdc_written=$a killed=$k"\n[ "$1" = light ] && exit ${M7_LIGHT_RC:-0}\n[ "$1" = bind ] && { [ "${M7_BIND_RC:-0}" = 0 ] && touch "$SIM_STATE/bound"; exit ${M7_BIND_RC:-0}; }\nexit 0\n' > "$FR/gpu/m7_boot.sh"; }
+# Every monitor with Display Core (src/display-core): the stub notes that it ran and what it was told
+disp_stub(){ mkdir -p "$FR/gpu/fw/navi31"; echo fw > "$FR/gpu/fw/navi31/dcn_3_2_0_dmcub.bin"
+  cat > "$FR/gpu/phxctl/phxdisplay" <<'EOF'
+#!/bin/bash
+echo "display: stub args=$*"
+: >"$SIM_STATE/dispran"
+[ -z "${DISP_HANG:-}" ] || exec /bin/sleep 8
+[ -z "${DISP_CRASH:-}" ] || kill -SEGV $$
+exit ${DISP_RC:-0}
+EOF
+  chmod +x "$FR/gpu/phxctl/phxdisplay"; }
+disp_world(){ world; disp_stub; m7_stub; b15_stub; export SIM_HEADS=2 PHXBOOT_DISPLAY_WAIT=2000; touch "$FR/gpu/phxboot-displays"; }
+disp_done(){ go "$1"; unset SIM_HEADS SIM_HEADS_RC DISP_RC DISP_HANG DISP_CRASH PHXBOOT_DISPLAY_WAIT; }
+disp_old_flags(){ local f; for f in m7 m7-aocmodes uclk hotplug hotplug0 gamma dpwatch b15 b15-2pipe; do touch "$FR/gpu/phxboot-$f"; done
+  echo 144 >"$FR/gpu/phxboot-aoc-rate"; printf '#!/bin/sh\necho "uclk stub $*"\n' > "$FR/gpu/uclk.sh"; }
+sc_disp_off() {         world; disp_stub; expect_nolog 'displays:'; expect_cmd '[ ! -e "$ST/dispran" ]'; expect_log 'SUCCESS'; expect_no_reboot; go disp_off; }
+sc_disp_on() {          disp_world; expect_order 'display: stub' 'NMXAccel up'; expect_log 'displays: lit with Display Core'; expect_log 'displays: 2 screen\(s\) for macOS \(rc 0\)'; expect_stage 'debug.phxheads=1 agdc=yes killed=no'
+                        expect_nolog 'only-boot-monitor'; expect_cmd '[ -e "$FR/gpu/phxboot-displays" ] && [ ! -e "$FR/gpu/phxboot-displays.failed" ]'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; disp_done disp_on; }
+sc_disp_only_boot() {   disp_world; echo boot >"$FR/gpu/phxboot-displays"; expect_log 'display: stub .*--only-boot-monitor'; expect_cmd 'grep -qx boot "$FR/gpu/phxboot-displays"'; expect_log 'SUCCESS'; expect_no_reboot; disp_done disp_only_boot; }
+sc_disp_no_old() {      disp_world; disp_old_flags; expect_nolog 'm7:|aoc:|aocboot:|uclk|hotplug|dpwatch:|gamma:|b15:'; expect_log 'SUCCESS'; expect_no_reboot; disp_done disp_no_old; }
+sc_disp_refused() {     disp_world; touch "$FR/gpu/phxboot-m7"; export DISP_RC=3; expect_log 'displays: rc 3, nothing was changed'; expect_log 'm7: stub bind'; expect_nolog 'screen\(s\)'; expect_cmd '[ -e "$FR/gpu/phxboot-displays" ]'
+                        expect_log 'SUCCESS'; expect_no_reboot; disp_done disp_refused; }
+disp_bad(){             expect_log 'displays: FAILED'; expect_log 'FAIL \(the monitors are not as they should be\)'; expect_nolog 'NMXAccel up'; expect_no_killall; expect_log 'switches off instead of restarting'
+                        expect_cmd '[ ! -e "$FR/gpu/phxboot-displays" ] && [ -e "$FR/gpu/phxboot-displays.failed" ] && [ ! -e "$FR/var/db/phxboot.bringup" ] && [ ! -e "$FR/gpu/phxboot-off" ]'; disp_done "$1"; }
+sc_disp_fail() {        disp_world; export DISP_RC=1; disp_bad disp_fail; }
+sc_disp_crash() {       disp_world; export DISP_CRASH=1; disp_bad disp_crash; }
+sc_disp_hang() {        disp_world; export DISP_HANG=1 PHXBOOT_DISPLAY_WAIT=2; expect_log 'FAILED \(no end within 2 s\)'; disp_bad disp_hang; }
+sc_disp_nodesk() {      disp_world; DESK=0; expect_log 'displays: not a desktop boot'; expect_cmd '[ ! -e "$ST/dispran" ]'; expect_no_reboot; disp_done disp_nodesk; }
+sc_disp_missing() {     disp_world; rm "$FR/gpu/phxctl/phxdisplay"; expect_log 'displays: .*phxdisplay missing'; expect_log 'SUCCESS'; expect_no_reboot; disp_done disp_missing; }
+sc_disp_no_fw() {       disp_world; rm "$FR/gpu/fw/navi31/dcn_3_2_0_dmcub.bin"; expect_log 'displays: .*dmcub.bin missing'; expect_cmd '[ ! -e "$ST/dispran" ]'; expect_log 'SUCCESS'; disp_done disp_no_fw; }
+sc_disp_one_head() {    disp_world; export SIM_HEADS=1 SIM_HEADS_RC=1; expect_log 'displays: 1 screen\(s\) for macOS \(rc 1'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; disp_done disp_one_head; }
+sc_disp_gpu_present() { disp_world; touch "$W/gpupres"; export PHXBOOT_GPUPRESENT="$W/gpupres"; expect_log 'gpu present: off with 2 screens'; expect_log 'flip on \(debug.phxfb_flip=1\)'; expect_cmd '! grep -q "debug.phxscan=1" "$ST/sysctl.log"'; expect_log 'SUCCESS'; disp_done disp_gpu_present; unset PHXBOOT_GPUPRESENT; }
+sc_disp_gpu_present_one() { disp_world; export SIM_HEADS=1; touch "$W/gpupres"; export PHXBOOT_GPUPRESENT="$W/gpupres"; expect_nolog 'gpu present: off'; expect_cmd 'grep -q "debug.phxscan=1" "$ST/sysctl.log"'; expect_log 'SUCCESS'; disp_done disp_gpu_present_one; unset PHXBOOT_GPUPRESENT; }
+sc_disp_old_accel() {   disp_world; export SIM_HEADS=; expect_log 'displays: 0 screen\(s\) for macOS \(rc 1: .*unknown oid'; expect_log 'SUCCESS'; expect_no_reboot; disp_done disp_old_accel; }
 sc_m7_off() {           world; m7_stub; expect_log 'SUCCESS'; expect_nolog 'm7:'; expect_killall; expect_no_reboot; go m7_off; }
 sc_m7_on() {            world; m7_stub; touch "$FR/gpu/phxboot-m7"; expect_log 'm7: stub light agdc_written=no killed=no'; expect_log 'm7: stub bind agdc_written=yes killed=no'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go m7_on; }
 sc_m7_light_fail() {    world; m7_stub; touch "$FR/gpu/phxboot-m7"; export M7_LIGHT_RC=1; expect_log 'm7: stub light'; expect_nolog 'm7: stub bind'; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go m7_light_fail; unset M7_LIGHT_RC; }

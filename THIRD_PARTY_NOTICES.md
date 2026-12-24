@@ -59,6 +59,9 @@ per file). Source: the Linux kernel, `drivers/gpu/drm/amd/` (v6.8), https://git.
   `PhxPipe0.h` / `PhxPipe2.h` and the `phx_*_plan_*.inc` register plans, `phx_psp_smu.cpp` (`psp_gfx_if.h`,
   `psp_v13_0.c`, `amdgpu_psp.c`, `smu_v13_0_0_ppsmc.h`), `phx_vm.cpp` (`gmc_v11_0.c`, `mmhub_v3_0.c`),
   `tools/phxctl/vcn_m1_gen.py` and `vcn_up.sh` (`vcn_v4_0.c`, `amdgpu_vcn.c`).
+- Built into the program `phxdisplay`, unchanged and not in this repository: the files listed in `src/display-core/sources.txt`
+  (Display Core and the DMUB service), fetched by `src/display-core/fetch_linux.sh`. Whoever passes the program on passes
+  their notice on with it.
 - Every Linux file cited is MIT; no GPL-only file (drm core, i2c core) is used.
 - The `phx_*_plan_*.inc` values are register state captured from Linux amdgpu running on this card.
 

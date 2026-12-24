@@ -108,7 +108,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 249/249 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
+  | `run.sh` | 264/264 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 66/66 |
   | `dettest.sh` | 11/11 |
@@ -142,9 +142,8 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   captured from Linux for *its* Acer, on *its* HDMI port, at 1080p. The capture tool isn't in the repository. Another
   monitor, resolution, port or board would need new captures. This fork goes another way:
   [`src/display-core`](../src/display-core/README.md) runs AMD's own display code from Linux, unchanged, as a program that
-  works out the values for any monitor on any socket, up to four. It lights them on a simulated card; it has not run on a
-  real one, and macOS does not get a desktop on them yet (the accelerator kext still knows only the two old heads).
-  **Until then: plan on one monitor.**
+  works out the values for any monitor on any socket, up to four; the accelerator kext then gives macOS a screen for each (flag
+  `phxboot-displays`, INSTALL.md 7.3). All of it ran on a simulated card only. **Until it ran on a real one: plan on one monitor.**
 - **Your monitor's resolution and refresh rate.** The main monitor runs at the mode the GPU's firmware (GOP) picked at
   boot, and stays there. Upstream can only change head 0's refresh rate with tables made for its AOC monitor. A
   monitor up to 1080p fits in every buffer the driver uses (the GPU present slots are 8 MiB, enough

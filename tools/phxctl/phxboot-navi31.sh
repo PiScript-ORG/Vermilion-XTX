@@ -417,6 +417,45 @@ guard_on(){ GUARD=1; echo "$(date '+%T') $("$PHXCTL" guard 2>&1 | tail -1)"; }
 guard_off(){ GUARD=0; "$PHXCTL" guard stop 2>&1 | tail -1; }
 guard_check(){ [ $GUARD = 1 ] || return 0; "$PHXCTL" guard status >/dev/null 2>&1 && return 0
   echo "$(date '+%F %T') the temperature guard is gone: starting it again"; guard_on; }
+# Every monitor with AMD's own display code (src/display-core), when $DISPF exists: phxdisplay lights them here, before anything of
+# macOS uses the card, on desktop boots only. "boot" in the flag file = only the monitor with the boot picture.
+#   0: lit, and the boot kext agrees: DISP=1. The older display steps (m7, aoc, uclk, hotplug, gamma, dpwatch, b15) belong to the
+#      firmware's set-up of the reference PC's two monitors and are skipped: Display Core has the pipes, clocks and watermarks.
+#   3, 2: nothing was changed: the boot goes on as without the flag.
+#   anything else (1, a crash, no end within $DISPWAIT s): the monitors are in an unknown state. No claim, the PC switches off. The
+#      flag is moved away BEFORE the attempt and comes back after it, so nothing can make every boot end here.
+DISP=0; HEADS=1; DISPF=${PHXBOOT_DISPF:-$G/phxboot-displays}; DISPWAIT=${PHXBOOT_DISPLAY_WAIT:-60}
+old_displays(){ [ $DISP = 0 ]; }   # the steps for monitors as the firmware lit them
+displays_light(){ local bin="$G/phxctl/phxdisplay" fw="$G/fw/navi31/dcn_3_2_0_dmcub.bin" log="$G/phxdisplay.log" only="" p r i=0
+  [ -e "$DISPF" ] || return 0
+  [ $DESK = 1 ] || { echo "displays: not a desktop boot: the monitors stay as the firmware lit them"; return 0; }
+  [ -x "$bin" ] || { echo "displays: $bin missing: the monitors stay as the firmware lit them"; return 0; }
+  [ -s "$fw" ] || { echo "displays: $fw missing: the monitors stay as the firmware lit them"; return 0; }
+  [ "$(tr -d ' \t\r\n' <"$DISPF" 2>/dev/null)" = boot ] && only=--only-boot-monitor
+  mv -f "$DISPF" "$DISPF.failed" || { echo "displays: $DISPF cannot be moved: not tried"; return 0; }
+  sync
+  "$bin" --firmware "$fw" $only >"$log" 2>&1 & p=$!
+  while kill -0 $p 2>/dev/null && [ $i -lt "$DISPWAIT" ]; do sleep 1; i=$((i+1)); done
+  if kill -0 $p 2>/dev/null; then kill -9 $p 2>/dev/null; wait $p 2>/dev/null; r="no end within $DISPWAIT s"
+  else wait $p; r=$?; fi
+  tail -12 "$log" | cut -c1-200
+  case $r in
+    0) DISP=1; mv -f "$DISPF.failed" "$DISPF"; sync; echo "displays: lit with Display Core (all of it: $log)" ;;
+    2|3) mv -f "$DISPF.failed" "$DISPF"; sync; echo "displays: rc $r, nothing was changed: the monitors stay as the firmware lit them" ;;
+    *) echo "displays: FAILED ($r): the flag is now $DISPF.failed, so the next boot does not repeat it (all of it: $log)"
+       rm -f "$BMARK"   # the bring-up itself did finish
+       m2_fail "the monitors are not as they should be" ;;
+  esac
+  return 0; }
+# The other monitors become macOS screens: after the AGDC is up, before the one WindowServer restart. Any failure = the
+# desktop goes on with the screens that are up.
+displays_heads(){ old_displays && return 0
+  local out rc
+  out=$(sysctl -w debug.phxheads=1 2>&1); rc=$?
+  HEADS=$(sysctl -n debug.phxheads 2>/dev/null); case "$HEADS" in ''|*[!0-9]*) HEADS=0;; esac
+  echo "displays: $HEADS screen(s) for macOS (rc $rc$([ $rc = 0 ] || echo ": $(echo "$out" | tail -1 | cut -c1-100)"))"
+  sysctl -n debug.phxfb_heads 2>/dev/null
+  return 0; }
 # M7 (10-29): the second monitor at boot when $G/phxboot-m7 exists (m7_boot.sh = tools/phxctl/m7_boot.sh):
 # light (pipe 1 stream) before the AGDC arm, bind (head 1 + plane + flip) after it, so the ONE WindowServer restart
 # below already sees both displays. Any M7 failure is logged and undone; the boot goes on with one monitor.
@@ -560,7 +599,8 @@ uclk_boot(){
   [ -e "$G/phxboot-uclk" ] || return 0
   [ -e "$G/uclk.sh" ] || { echo "uclk: $G/uclk.sh missing"; return 0; }
   echo "uclk: $(PHXCTL=$PHXCTL sh "$G/uclk.sh" pin "$(cat "$G/phxboot-uclk")" 2>&1 | tail -1 | cut -c1-120)"; }
-[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
+displays_light
+[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || ! old_displays || uclk_boot
 # AOC at 144 (10-31): with $G/phxboot-m7-aocmodes or -aoc144, PhxAMDFB head 0
 # lists the AOC's 60 and 144 Hz modes. It reads the kext's phx-pipe0-modes once, when it starts at the claim below, so the
 # kext flag goes up first (kext b101+; an older kext has no such sysctl: one mode as before). The switch itself stays
@@ -568,7 +608,7 @@ uclk_boot(){
 aoc_modes(){ { [ -e "$G/phxboot-m7-aocmodes" ] || [ -e "$G/phxboot-m7-aoc144" ]; } || return 0
   if sysctl -w debug.phxpipe0_modes=1 >/dev/null 2>&1; then echo "aoc: head-0 mode list armed (debug.phxpipe0_modes=1)"
   else echo "aoc: no debug.phxpipe0_modes (kext < b101): head 0 keeps one mode"; fi; }
-[ "${PHXBOOT_NO_AOC:-0}" = 1 ] || aoc_modes
+[ "${PHXBOOT_NO_AOC:-0}" = 1 ] || ! old_displays || aoc_modes
 WS0=$(wspid)                 # the first WindowServer (up since boot; it read com.apple.windowserver before this daemon ran)
 "$MB" claim 2>&1
 sysctl -w debug.phxbos_flush=0 >/dev/null 2>&1
@@ -610,7 +650,7 @@ if [ $DESK = 1 ]; then
   #     we touch nothing (no arm, no pipe) and revert clean.
   if who 2>/dev/null | grep -q . ; then m2_fail "a user is logged in before arming -- refusing (log out / stay on the login screen)"; fi
   # (the 11-02 scdclog boot hook was removed 11-03: its data is in)
-  m7_light
+  ! old_displays || m7_light
   # 4) arm the display pipe now that the panel is ours and Metal is ready.
   #    same order as the hand-run test that reached the desktop (2026-10-24 17:55)
   # 10-29: debug.phxagdc exists only once PhxAMDFB::start has finished
@@ -634,8 +674,9 @@ if [ $DESK = 1 ]; then
   done
   [ "$agdc" = 1 ] || m2_fail "AGDC never armed (debug.phxagdc='$agdc' after 15s)"
   echo "armed at $(date '+%T'); agdc=$agdc"
-  m7_bind
-  aoc_boot   # boot rate: the AOC at 144 before the restart (flag ~/gpu/phxboot-aoc-rate)
+  displays_heads
+  ! old_displays || m7_bind
+  ! old_displays || aoc_boot   # boot rate: the AOC at 144 before the restart (flag ~/gpu/phxboot-aoc-rate)
   # 5) ONE clean WindowServer restart. Metal caches an empty device list per process if asked too early, so
   #    WindowServer -- up since boot -- never sees our device until it restarts fresh. Only at 0 interactive users.
   #    final 0-users guard IMMEDIATELY before the killall, nothing slow between arm-confirm and kill, so the
@@ -645,6 +686,8 @@ if [ $DESK = 1 ]; then
   #     and flips HUBP0 itself (PhxBringup scanout, debug.phxscan); it needs the scanout allowed before WindowServer
   #     comes back, and phxfb's own flip left off (both would program HUBP0)
   GPUPRESENT=${PHXBOOT_GPUPRESENT:-/Library/GPUBundles/nvmtl/ws-gpu-present}
+  # it knows one screen only: with more, debug.phxscan stays 0 (the kext lets the plugin near no pipe) and frames are copied
+  if [ "$HEADS" -gt 1 ] && [ -e "$GPUPRESENT" ]; then echo "gpu present: off with $HEADS screens"; GPUPRESENT=/var/empty/none; fi
   [ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1 >/dev/null 2>&1 && echo "gpu present allowed (debug.phxscan=1)"; }
   WS1=$(wspid)
   if [ -n "$WS0" ] && [ "$WS1" != "$WS0" ]; then echo "first WindowServer died before the restart (pid $WS0 -> ${WS1:-none}; usually no .ips)"
@@ -710,13 +753,15 @@ vcn_boot(){
 # 10-28, after "done": GFX clock gating as Linux enables it (gfx_cg.sh on; navi31_up.sh turned it on already). Without it
 # the idle card runs ~250 W at a 110 C hotspot with the fans at full.
 cg_boot
-[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || uclk_boot
+[ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || ! old_displays || uclk_boot
 # 11-01: hot-plug and gamma (defined next to m7_bind): after the one WindowServer restart and its crash watch, so neither
 # can blur that verdict; before b15_boot starts, so these one-time writes never overlap its recipe.
+if old_displays; then
 hotplug_boot
 hotplug0_boot   # 11-04: the AOC's hot-plug level (flag ~/gpu/phxboot-hotplug0), after the Acer's
 gamma_boot
 dpwatch_boot   # 11-03 S3: after hotplug / gamma, before b15 (flag ~/gpu/phxboot-dpwatch)
+fi
 
 # 10-29: with $G/phxboot-b15 present, on a desktop boot after the late cg/uclk calls: the display power recipe
 # (watermarks, DET, DAL WM table, HUBP0 DLG) then stutter allowed, with an underflow watchdog that stays in the background
@@ -726,7 +771,7 @@ b15_boot(){
   [ $DESK = 1 ] || { echo "b15: not a desktop boot: skip"; return 0; }
   [ -e "$G/b15_boot.sh" ] || { echo "b15: $G/b15_boot.sh missing"; return 0; }
   sh "$G/b15_boot.sh" & echo "b15: started (pid $!)"; }
-[ "${PHXBOOT_NO_B15:-0}" = 1 ] || b15_boot
+[ "${PHXBOOT_NO_B15:-0}" = 1 ] || ! old_displays || b15_boot
 
 # 11-03: a WindowServer pid change counts as a crash only with the kernel's "WindowServer[pid] Corpse allowed" line for the
 # old pid (a logout also restarts WindowServer, cleanly); .ips files alone missed silent crashes

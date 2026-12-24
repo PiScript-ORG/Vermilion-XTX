@@ -16,7 +16,7 @@ Results (December 2026, Linux, clang 18):
 | Check | Result |
 |---|---|
 | `kcheck.sh` (with and without `-DPHX_VKBD`) | 6/6 units ok, 0 warnings |
-| `SUITE=run.sh mock.sh` | 249/249 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
+| `SUITE=run.sh mock.sh` | 264/264 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
 | `SUITE=b15test.sh` | 159/159 |
 | `SUITE=m7test.sh` | 66/66 |
 | `SUITE=dettest.sh` | 11/11 |
@@ -43,7 +43,7 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=dispguard_test.sh hostsuite.sh` | 8/8: what the boot kext lets the display program do (100 checks of the kext's own code, 45 mutations) |
 | `python3 -I src/display-core/test/run.py <build> 250` | 268/268: that program, AMD's Display Core in it, on a simulated card behind the kext's own code: 250 random set-ups of one to four monitors (needs the Linux sources, `src/display-core/README.md`) |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
-| `alltest.sh` | 15/15 |
+| `alltest.sh` | 16/16 |
 
 **Never run `tests/mock/*.sh` directly on Linux without a scratch dir.** Upstream's `run.sh` wrote its fake `sleep`,
 `sync`, `who`, `pgrep`, `killall`, `sysctl`, `shutdown`, ... into `/bin` when `mktemp -d /private/tmp/...` failed (no

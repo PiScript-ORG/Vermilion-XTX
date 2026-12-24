@@ -24,8 +24,8 @@ mut no_bootarg_check    "hotplug_bootarg"       '*" -phxhotplugoff "*) echo "hot
 mut bootarg_substring   "hotplug_bootarg_like"  '*" -phxhotplugoff "*) echo "hotplug: ' '*-phxhotplugoff*) echo "hotplug: '
 mut hotplug_no_h1_gate  "hotplug_nohead1 hotplug_nom7" '[ "$M7BOUND" = 1 ] || { echo "hotplug: head 1 not up this boot: debug.phxhotplug stays 0"; return 0; }' ':'
 mut hotplug_fatal       "hotplug_fail"          'echo "hotplug: $(date' '[ $rc = 0 ] || exit 1; echo "hotplug: $(date'
-mut hotplug_before_ws   "hotplug_on"            '  m7_bind
-' '  m7_bind; hotplug_boot
+mut hotplug_before_ws   "hotplug_on"            '|| m7_bind
+' '|| m7_bind; hotplug_boot
 '
 mut hotplug_after_b15   "hotplug_on"            'hotplug_boot
 hotplug0_boot   #' 'trap hotplug_boot EXIT
@@ -37,8 +37,8 @@ mut gamma_retry_any     "gamma_fail"            ' && echo "$out" | grep -qi busy
 mut gamma_pref_inverted "gamma_on gamma_pref_true" '*"useIOP_gamma_onAMD = false")' '*"useIOP_gamma_onAMD = true")'
 mut gamma_sets_pref     "gamma_on"              'p=$("$CDPREF" get' '"$CDPREF" set useIOP_gamma_onAMD 0 >/dev/null 2>&1; p=$("$CDPREF" get'
 mut gamma_no_h1_gate    "gamma_nohead1"         '[ "$M7BOUND" = 1 ] || { echo "gamma: head 1 not up this boot: debug.phxgamma stays 0"; return 0; }' ':'
-mut gamma_before_ws     "gamma_on"              '  m7_bind
-' '  m7_bind; gamma_boot
+mut gamma_before_ws     "gamma_on"              '|| m7_bind
+' '|| m7_bind; gamma_boot
 '
 mut gamma_fatal         "gamma_fail gamma_busy_stuck" 'echo "gamma: $(date' '[ $rc = 0 ] || exit 1; echo "gamma: $(date'
 mut_end; rm -rf "$TMP"

@@ -29,7 +29,7 @@ mut_check() { local out
 # daemon aoc_boot
 mut daemon undone_is_alone "aocrate_unaligned" '    3) M7LIT=2 ' '    3) M7LIT=0 '
 mut daemon unbound_is_alone "aocrate_nohead1" 'else M7LIT=2; echo "m7: bind failed' 'else M7LIT=0; echo "m7: bind failed'
-mut daemon after_restart "aocrate_144" '  aoc_boot   # boot rate' '  :   # boot rate'
+mut daemon after_restart "aocrate_144" '|| aoc_boot   # boot rate' '|| :   # boot rate'
 mut daemon after_restart2 "aocrate_144" 'killall -9 WindowServer 2>/dev/null' 'killall -9 WindowServer 2>/dev/null; aoc_boot'
 mut daemon no_resync "aocrate_144" 'sysctl -w debug.phxfb_resync=1 >/dev/null 2>&1; id=' 'id='
 mut daemon resync_ignored "aocrate_resync_bad" 'if [ "$id" = 2 ]; then' 'if true; then'
