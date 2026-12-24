@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+#version 450
+// GPU present on any monitor: one pixel of a display surface per invocation into a scanout slot. As scan_l10r.comp, but the
+// surface and the slot may have lines of different length (1366, 1680 or 3440 pixels: the display wants multiples of 64).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, set = 0, binding = 0) readonly buffer Src { uint s[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Dst { uint d[]; };
+layout(push_constant) uniform PC { uint width; uint height; uint srcLine; uint dstLine; uint l10r; } pc;   // lines in pixels
+void main()
+{
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.width || p.y >= pc.height) return;
+    uint v = s[p.y * pc.srcLine + p.x];
+    d[p.y * pc.dstLine + p.x] = pc.l10r != 0u ? (0xff000000u | ((v >> 6) & 0xff0000u) | ((v >> 4) & 0xff00u) | ((v >> 2) & 0xffu)) : v;
+}

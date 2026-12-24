@@ -538,6 +538,7 @@ static int nvmtl_skip_empty_on(void) {
     }
     [_presentations removeAllObjects]; _present = nil;
     if (nvmtl_e0_on() && objc_getAssociatedObject(self, nvmtl_e0_key)) nvmtl_e0("F cb %p%s", (__bridge void *)self, error ? " ERROR" : "");
+    if (!error) nvmtl_ws_heads_present(self);   // with the kernel's table of lit monitors
     if (!error && objc_getAssociatedObject(self, nvmtl_ws_shown_key) && nvmtl_ws_gpu_async_on()) {
         static long coalesceUs = -1;
         if (coalesceUs < 0) { const char *e = getenv("NVMTL_WS_COALESCE_US"); coalesceUs = e ? atol(e) : 0;
@@ -853,7 +854,8 @@ static void nvmtl_gsub_ahead_pass1(void) {
         if (!__atomic_load_n(&_rep, __ATOMIC_ACQUIRE)) __atomic_store_n(&_rep, nvmtl_ep_enter(), __ATOMIC_RELEASE);
         [_completionCondition lock]; _cbstatus = MTLCommandBufferStatusCommitted; [_completionCondition unlock];
         [self nvmtlSealPartWithSignal:nil value:0 restart:NO];
-        if (nvmtl_ws_cdcopy_on()) nvmtl_ws_note_display(self, nvmtl_probe_waitcommit);
+        if (nvmtl_ws_heads_on()) nvmtl_ws_note_heads(self, nvmtl_probe_waitcommit);
+        else if (nvmtl_ws_cdcopy_on()) nvmtl_ws_note_display(self, nvmtl_probe_waitcommit);
         else if (nvmtl_probe_waitcommit) nvmtl_ws_note_shown(self);
         nvmtl_e0_commit(self, nvmtl_probe_waitcommit);
     }

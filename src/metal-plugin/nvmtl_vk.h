@@ -325,6 +325,12 @@ void nvmtl_e0_write(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int nvmtl_vk_scanout_present(const void *ref, uint32_t sid, void *base, uint32_t w, uint32_t h, uint32_t pitch, int l10r);
 void nvmtl_vk_scanout_stop(const char *why);
 int nvmtl_vk_scanout_on(void);
+// The same for every monitor of the kernel's table (nvmtl_scanout_heads.c). heads_present: the surface goes to the head the kernel
+// names, or nowhere; it returns once the copy is submitted. sure = 0: it may also be none of the display's surfaces. screen_size: some head has this size.
+void nvmtl_vk_heads_present(const void *ref, uint32_t sid, void *base, uint32_t w, uint32_t h, uint32_t pitch, int l10r, int sure);
+void nvmtl_vk_heads_stop(const char *why);
+int nvmtl_vk_heads_all_on(void);
+int nvmtl_vk_screen_size(uint32_t w, uint32_t h);
 void nvmtl_vk_image_destroy(nvk_image *i);
 // Finish any in-flight asynchronous texture upload to this image (NVMTL_ASYNC_TEX_UPLOAD) before its memory
 // is read back, migrated or freed. A no-op when none is pending, which is always the case with the flag off.

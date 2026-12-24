@@ -8,9 +8,12 @@
    behaviour), "observe" = count and trace only, empty or "enforce" = only head 0's surfaces reach HUBP0. With heads from the
    kernel's table of lit monitors (debug.phxheads > 1) it is always enforce, whatever the file says. */
 #include "nvmtl_headmap.h"
+#include "nvmtl_headscan.h"
 #include <libproc.h>
+#include <pthread.h>
 
 static _Atomic int nvmtl_hm_mode_v;
+static _Atomic unsigned nvmtl_hm_table_v;                    /* heads from the kernel's table of lit monitors, 0 = no table */
 static _Atomic unsigned nvmtl_hm_heads_v = NVMTL_HM_HEADS;   /* framebuffers, for a missing map; read with the mode */
 static int nvmtl_hm_mode(void) {
     static _Atomic uint64_t checked;
@@ -21,6 +24,7 @@ static int nvmtl_hm_mode(void) {
         if (f) { exists = 1; if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); }
         int tab = 0; size_t tn = sizeof tab;
         if (sysctlbyname("debug.phxheads", &tab, &tn, NULL, 0) != 0 || tn != sizeof tab || tab < 0) tab = 0;   /* an older PhxAccel: no table */
+        atomic_store(&nvmtl_hm_table_v, (unsigned)(tab > (int)NVMTL_HM_HEADS ? (int)NVMTL_HM_HEADS : tab));
         uint32_t pub = 0; size_t pn = sizeof pub;
         const int pr = sysctlbyname("debug.nvaccel_heads_published", &pub, &pn, NULL, 0) == 0 && pn == sizeof pub;
         atomic_store(&nvmtl_hm_heads_v, nvmtl_hm_heads(pr, pub));
@@ -35,21 +39,32 @@ static int nvmtl_hm_mode(void) {
 /* The kernel's table now, without the previous WindowServer's entries. NULL = no map (an older PhxAccel without the sysctl, or a refused blob). */
 static const nvmtl_hm *nvmtl_hm_read(nvmtl_hm *m) {
     static int mib[CTL_MAXNAME]; static size_t miblen; static int state;   /* 0 untried, 1 mib cached, -1 no sysctl */
+    static uint64_t start_us; static pthread_mutex_t first = PTHREAD_MUTEX_INITIALIZER;   /* the heads' threads ask at the same time */
+    pthread_mutex_lock(&first);
     if (state == 0) { miblen = CTL_MAXNAME; state = sysctlnametomib("debug.phxsurfmap", mib, &miblen) == 0 ? 1 : -1;
         if (state < 0) nvlog("ws head map: no debug.phxsurfmap (older PhxAccel): every surface is NOMAP"); }
+    if (!start_us) { struct proc_bsdinfo bi;
+        if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &bi, sizeof bi) == (int)sizeof bi) start_us = bi.pbi_start_tvsec * 1000000ull + bi.pbi_start_tvusec;
+        else start_us = 1;   /* unknown: keep every entry */ }
+    pthread_mutex_unlock(&first);
     if (state < 0) return NULL;
     uint8_t b[NVMTL_HM_HDR + NVMTL_HM_MAX * NVMTL_HM_ENT]; size_t n = sizeof b;
     if (sysctl(mib, (u_int)miblen, b, &n, NULL, 0) != 0 || nvmtl_hm_parse(m, b, n) != 0) return NULL;
     /* entries last named before this process started belong to a previous WindowServer (reused IDs) */
-    static uint64_t start_us;
-    if (!start_us) { struct proc_bsdinfo bi;
-        if (proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &bi, sizeof bi) == (int)sizeof bi) start_us = bi.pbi_start_tvsec * 1000000ull + bi.pbi_start_tvusec;
-        else start_us = 1;   /* unknown: keep every entry */ }
     if (start_us > 1) { struct timeval tv; gettimeofday(&tv, NULL);
         const uint64_t now_us = tv.tv_sec * 1000000ull + tv.tv_usec;
         nvmtl_hm_drop_older(m, now_us > start_us ? (now_us - start_us) / 1000 : 0); }
     return m;
 }
+
+/* With the table every head has its own GPU present (nvmtl_scanout_heads.c), and the kernel's map says whose a surface is. */
+static unsigned nvmtl_hm_table(void) { (void)nvmtl_hm_mode(); return atomic_load(&nvmtl_hm_table_v); }
+/* Only WindowServer has frames to show; every other process never asks the kernel. */
+static int nvmtl_ws_heads_on(void) {
+    static int ws = -1; if (ws < 0) ws = getprogname() && !strcmp(getprogname(), "WindowServer");
+    return ws && nvmtl_hm_table() != 0;
+}
+static int nvmtl_hm_head_of(uint32_t sid) { nvmtl_hm m; return nvmtl_hs_route(nvmtl_hm_read(&m), sid); }
 
 static const char *const nvmtl_hm_names[5] = { "ok", "unknown", "other", "ambiguous", "nomap" };
 

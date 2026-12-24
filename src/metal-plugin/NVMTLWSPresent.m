@@ -34,12 +34,17 @@ static BOOL nvmtl_ws_screen_wait_on(void) {
     }
     return atomic_load(&on) == 1 && !nvmtl_ws_gpu_async_on();
 }
+// A monitor of the kernel's table may be smaller than 1920x1080.
+static BOOL nvmtl_ws_is_screen(IOSurfaceRef sf) {
+    if (IOSurfaceGetWidth(sf) >= 1920 && IOSurfaceGetHeight(sf) >= 1080) return YES;
+    return nvmtl_ws_heads_on() && nvmtl_vk_screen_size((uint32_t)IOSurfaceGetWidth(sf), (uint32_t)IOSurfaceGetHeight(sf));
+}
 static BOOL nvmtl_cb_writes_screen(NVMTLCommandBuffer *cb) {
     for (NVMTLSubmissionPart *part in cb->_parts) {
         if (![part isKindOfClass:[NVMTLSubmissionPart class]]) continue;
         for (NVMTLTexture *t in part->surfaces) {
             IOSurfaceRef sf = t->_surf ? t->_surf : (t->_parent ? t->_parent->_surf : NULL);
-            if (sf && IOSurfaceGetWidth(sf) >= 1920 && IOSurfaceGetHeight(sf) >= 1080) return YES;
+            if (sf && nvmtl_ws_is_screen(sf)) return YES;
         }
     }
     return NO;
@@ -75,7 +80,7 @@ static BOOL nvmtl_ws_gpu_present_on(void) {
     const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (now - atomic_load(&checked) > 1000000000ull) {
         struct stat st; const int v = stat("/Library/GPUBundles/nvmtl/ws-gpu-present", &st) == 0;
-        if (!v && atomic_load(&on)) nvmtl_vk_scanout_stop("ws-gpu-present removed");
+        if (!v && atomic_load(&on)) { nvmtl_vk_scanout_stop("ws-gpu-present removed"); nvmtl_vk_heads_stop("ws-gpu-present removed"); }
         atomic_store(&on, v); atomic_store(&checked, now);
     }
     return atomic_load(&on) == 1;
@@ -178,6 +183,7 @@ static void nvmtl_ws_note_display(NVMTLCommandBuffer *cb, BOOL waited) {
 // that follows, so the surface is copied before anything can draw into it again). The display pipe's CPU copy then goes
 // to the console surface, which is off screen, so neither its wait (ws-screen-wait) nor its timing matter.
 static BOOL nvmtl_ws_gpu_async_on(void) {
+    if (nvmtl_ws_heads_on()) return nvmtl_vk_heads_all_on();   // frames are always presented when they are done; see nvmtl_ws_heads_present
     static _Atomic int on = 0; static _Atomic uint64_t checked;
     const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (now - atomic_load(&checked) > 1000000000ull) {
@@ -186,6 +192,55 @@ static BOOL nvmtl_ws_gpu_async_on(void) {
         atomic_store(&checked, now);
     }
     return atomic_load(&on) == 1 && nvmtl_vk_scanout_on();
+}
+// ---- with the kernel's table of lit monitors: every display surface a command buffer wrote goes to its own monitor. Only
+// CoreDisplay's: the display transactions name those, so the kernel knows whose they are, and they are whole (SkyLight's
+// targets are a frame old where nothing changed). An unwaited CoreDisplay commit writes display surfaces; a waited one may
+// also prepare a SkyLight target, which no transaction ever names: that one is asked about like a new surface and forgotten.
+static const void *const nvmtl_ws_heads_key = &nvmtl_ws_heads_key;
+#define NVMTL_WS_GENS 4096u
+static _Atomic uint64_t nvmtl_ws_heads_gen[NVMTL_WS_GENS];   // by surface id: bumped by every commit that writes it
+static void nvmtl_ws_note_heads(NVMTLCommandBuffer *cb, BOOL waited) {
+    if (!nvmtl_ws_gpu_present_on() || ![cb->_queue.label hasPrefix:@"com.apple.CoreDisplay"]) return;
+    NSMutableArray *shown = nil;   // surface, generation, surface, generation ...
+    for (NVMTLSubmissionPart *part in cb->_parts) {
+        if (![part isKindOfClass:[NVMTLSubmissionPart class]]) continue;
+        for (NVMTLTexture *t in part->surfaces) {
+            IOSurfaceRef sf = t->_surf ? t->_surf : (t->_parent ? t->_parent->_surf : NULL);
+            if (!sf || (IOSurfaceGetPixelFormat(sf) != 0x42475241u && IOSurfaceGetPixelFormat(sf) != 0x6C313072u)) continue;   /* BGRA or l10r */
+            if (!nvmtl_vk_screen_size((uint32_t)IOSurfaceGetWidth(sf), (uint32_t)IOSurfaceGetHeight(sf))) continue;
+            if ([shown containsObject:(__bridge id)sf]) continue;
+            const uint32_t sid = IOSurfaceGetID(sf);
+            if (!shown) shown = [NSMutableArray new];
+            [shown addObject:(__bridge id)sf];
+            [shown addObject:@(atomic_fetch_add(&nvmtl_ws_heads_gen[sid % NVMTL_WS_GENS], 1) + 1)];
+        }
+    }
+    if (!shown) return;
+    objc_setAssociatedObject(cb, nvmtl_ws_heads_key, shown, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cb, nvmtl_ws_waited_key, waited ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static void nvmtl_ws_heads_show(NSArray *shown, BOOL sure) {
+    for (NSUInteger i = 0; i + 1 < shown.count; i += 2) {
+        IOSurfaceRef sf = (__bridge IOSurfaceRef)shown[i];
+        const uint32_t sid = IOSurfaceGetID(sf);
+        if (atomic_load(&nvmtl_ws_heads_gen[sid % NVMTL_WS_GENS]) != [shown[i + 1] unsignedLongLongValue]) continue;   // a newer commit to it presents
+        nvmtl_vk_heads_present(sf, sid, IOSurfaceGetBaseAddress(sf), (uint32_t)IOSurfaceGetWidth(sf), (uint32_t)IOSurfaceGetHeight(sf),
+                               (uint32_t)IOSurfaceGetBytesPerRow(sf), IOSurfaceGetPixelFormat(sf) == 0x6C313072u, sure);
+    }
+}
+// The GPU has finished the command buffer.
+static void nvmtl_ws_heads_present(NVMTLCommandBuffer *cb) {
+    NSArray *shown = objc_getAssociatedObject(cb, nvmtl_ws_heads_key);
+    if (!shown) return;
+    objc_setAssociatedObject(cb, nvmtl_ws_heads_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!nvmtl_ws_gpu_present_on()) return;
+    const BOOL waited = objc_getAssociatedObject(cb, nvmtl_ws_waited_key) != nil;
+    const long hold = waited ? 0 : nvmtl_ws_cdcopy_hold_us();
+    if (hold <= 0) { nvmtl_ws_heads_show(shown, !waited); return; }
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("nvmtl.ws.heads", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0)); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, hold * 1000), q, ^{ nvmtl_ws_heads_show(shown, YES); });
 }
 static void nvmtl_ws_gpu_present(NVMTLCommandBuffer *cb) {
     if (!nvmtl_ws_gpu_present_on()) return;

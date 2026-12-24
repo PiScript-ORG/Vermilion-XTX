@@ -8425,3 +8425,4 @@ void nvmtl_vk_pipeline_destroy(nvk_pipeline *p)
 }
 
 #include "nvmtl_scanout.c"
+#include "nvmtl_scanout_heads.c"
