@@ -5340,9 +5340,9 @@ destinationBytesPerImage:(NSUInteger)img options:(MTLBlitOption)opt {
 @end
 
 #pragma mark - command buffer / queue
-#import "NVMTLEventSync.m"
 static id nvmtl_dead_encoder(Class real, NVMTLCommandBuffer *cb);   // NVMTLDeadEncoder.m
 static void nvmtl_cb_make_dead(NVMTLCommandBuffer *cb, NSInteger code, const char *why);
+#import "NVMTLEventSync.m"
 @implementation NVMTLCommandBuffer
 // Never a lock on the command buffer itself: apps may hold @synchronized(commandBuffer) around -waitUntilCompleted
 // (Unity 6 does), and this runs on the execution queue that completes it. Vampire Survivors hung on its first frame

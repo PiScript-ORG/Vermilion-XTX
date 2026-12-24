@@ -13,7 +13,8 @@
    - its commit goes through the queue like any other, so the queue's order holds, and completes at once with the error
      it was made with (nvmtlAdvancePart): the scheduled and completed handlers run, waitUntilScheduled and
      waitUntilCompleted return;
-   - its event signals and waits are dropped (no GPU work to order), and its drawables are not presented.
+   - its event waits are dropped (no GPU work to order), its event signals go out when it completes, so nothing waits for
+     them for ever, and its drawables are not presented.
    Bringing the GPU back (a reset, a new Vulkan device) is phase 2 item 7. */
 
 @interface NVMTLDeadEncoder : NSObject { @public Class _real; NVMTLCommandBuffer *_cb; NSString *_label; } @end
@@ -49,10 +50,12 @@ static id nvmtl_dead_encoder(Class real, NVMTLCommandBuffer *cb) {
     return e;
 }
 
-// Marks cb dead with the error its commit will complete with. Called before anything is recorded into it.
+// Marks cb dead with the error its commit will complete with. Called before anything is recorded into it, or when its
+// recording could not go on after an event (nvmtlSealPartWithSignal:value:restart:); what was sealed before is not submitted.
 static void nvmtl_cb_make_dead(NVMTLCommandBuffer *cb, NSInteger code, const char *why) {
     cb->_dead = YES;
     memset(&cb->_c, 0, sizeof cb->_c);
+    cb->_g79Owed = NO; cb->_g79C2C = NO;   // no barrier owed any more: there is nothing to record it into
     NSString *text = [NSString stringWithFormat:@"The GPU is unavailable in this process (%s)", why];
     [cb nvmtlRecordEncodingError:[NSError errorWithDomain:MTLCommandBufferErrorDomain code:code
                                                  userInfo:@{NSLocalizedDescriptionKey: text}]];

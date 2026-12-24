@@ -401,9 +401,12 @@ static int nvmtl_skip_empty_on(void) {
     // completed and the next dispatch wrote its destroyed image view (NVK abort in get_sampled_image_view_desc under
     // nvk_UpdateDescriptorSets: mediaanalysisd, Safari, wallpapers).
     if (restart) for (id o in (NVMTLResSet *)part->resources) [(NVMTLResSet *)_resources addObject:o];
+    // Without a new recording the command buffer is dead from here on (NVMTLDeadEncoder.m). It used to get an error only,
+    // and the next encoder recorded into a null Vulkan command buffer: the app, or WindowServer, crashed in RADV.
     if (restart && nvmtl_vk_cmd_begin(&_queue->_q, &_c)) {
-        _cbError = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorOutOfMemory
-            userInfo:@{NSLocalizedDescriptionKey:@"Could not allocate recording after event boundary"}];
+        const BOOL down = !nvmtl_vk_cmd_refusal_transient();
+        nvmtl_cb_make_dead(self, down ? MTLCommandBufferErrorDeviceRemoved : MTLCommandBufferErrorOutOfMemory,
+                           down ? "the Vulkan backend went down while it was recorded" : "its recording could not go on after an event");
     }
 }
 - (void)nvmtlRecordWait:(id)event value:(uint64_t)value {
@@ -426,7 +429,12 @@ static int nvmtl_skip_empty_on(void) {
     part->waitEvent = event; part->value = value; [_parts addObject:part];
 }
 - (void)nvmtlRecordSignal:(id)event value:(uint64_t)value {
-    if (!event || _committed || _dead) return;
+    if (!event || _committed) return;
+    if (_dead) {   // no recording to end here: the commit's last part takes it, and nvmtlFinishExecution: signals it
+        if (!_g79Sig) _g79Sig = [NSMutableArray new];
+        [_g79Sig addObject:@[event, @(value)]];
+        return;
+    }
     if (nvmtl_g79_on(NVMTL_G79_EV)) {
         if (!_g79Sig) _g79Sig = [NSMutableArray new];
         if (!_g79Promised) _g79Promised = [NSMutableArray new];
@@ -480,11 +488,29 @@ static int nvmtl_skip_empty_on(void) {
         _gpuTiming.host_after_ns = commands->timing.host_after_ns;
     }
 }
+// A command buffer that fails still signals the events it was to signal, from the part it stopped at. What waits for them
+// (command buffers of other queues, the CPU, a shared event's listeners) waited for ever before: one refused allocation in
+// an app froze every later frame that depended on it. The pixels behind the event may be missing, the error says so.
+- (void)nvmtlSignalRemaining {
+    NSMutableArray *due = [NSMutableArray new];
+    @synchronized ([NVMTLCommandBuffer class]) {
+        for (NSUInteger i = _nextPart; i < _parts.count; i++) {
+            NVMTLSubmissionPart *part = _parts[i];
+            if (![part isKindOfClass:[NVMTLSubmissionPart class]]) continue;
+            if (part->signalEvent) [due addObject:@[part->signalEvent, @(part->value)]];
+            if (part->signals) [due addObjectsFromArray:part->signals];
+        }
+    }
+    for (NSArray *s in due)
+        if ([s[0] respondsToSelector:@selector(setSignaledValue:)])
+            ((void(*)(id,SEL,uint64_t))objc_msgSend)(s[0], @selector(setSignaledValue:), [s[1] unsignedLongLongValue]);
+}
 - (void)nvmtlFinishExecution:(NSError *)error {
     // The ahead pass can run on another thread (nvmtl_ahead_kick). Close the parts to it first, so it cannot submit a
     // part this loop has already passed: that part's fence and its in-flight slot would never come back.
     @synchronized ([NVMTLCommandBuffer class]) { _partsRetiring = YES; }
-    if (_scheduleAfterPublish) { _scheduleAfterPublish = NO; [self nvmtlMarkScheduled]; }
+    // a failed command buffer counts as scheduled too: its scheduled handlers run, an app may wait in one
+    if (_scheduleAfterPublish || error) { _scheduleAfterPublish = NO; [self nvmtlMarkScheduled]; }
     for (NSUInteger i = _nextPart; i < _parts.count; i++) {
         NVMTLSubmissionPart *p = _parts[i];
         if (![p isKindOfClass:[NVMTLSubmissionPart class]] || !p->inflight) continue;
@@ -565,6 +591,7 @@ static int nvmtl_skip_empty_on(void) {
     nvmtl_busy_mark_done(self);
     if (!error) nvmtl_managed_verify_check();
     if (!error) nvmtl_blit_sim_check(self);
+    if (error) [self nvmtlSignalRemaining];
     [_completionCondition lock];
     _gpuStart = deviceStart; _gpuEnd = deviceEnd;
     _legacyKernelEnd = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
@@ -741,10 +768,7 @@ static void nvmtl_gsub_ahead_pass1(void) {
 #include "NVMTLE0Timeline.m"
 - (BOOL)nvmtlAdvancePart {
     if (_executionDone) return NO;
-    if (_cbError) {
-        if (_dead) [self nvmtlMarkScheduled];   // a dead command buffer is scheduled and completed at once: both handler kinds run
-        [self nvmtlFinishExecution:_cbError]; return YES;
-    }
+    if (_cbError) { [self nvmtlFinishExecution:_cbError]; return YES; }   // dead, or an encoding error: complete at once
     if (_nextPart >= _parts.count) { [self nvmtlFinishExecution:nil]; return YES; }
     NVMTLSubmissionPart *part = _parts[_nextPart];
     const uint64_t pickNs = nvmtl_e0_on() ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;   // E0 timeline only

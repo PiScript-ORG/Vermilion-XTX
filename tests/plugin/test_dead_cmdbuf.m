@@ -81,6 +81,18 @@ int main(int argc, char **argv)
         arm("its scheduled handler ran once", scheduled == 1);
         arm("its completed handler ran once and saw status error", completed == 1 && seen == MTLCommandBufferStatusError);
 
+        // the plugin's own event class, made without a device: a failed command buffer must not leave anybody waiting
+        id<MTLSharedEvent> ev = [objc_getClass("NVMTLSharedEvent") new];
+        id<MTLCommandBuffer> sg = [q commandBuffer];
+        [sg encodeSignalEvent:ev value:7];
+        arm("a dead command buffer signals nothing before its commit", ev != nil && ev.signaledValue == 0);
+        [sg commit]; [sg waitUntilCompleted];
+        arm("its event signals go out when it completes with its error", ev.signaledValue == 7 && dead_error(sg, MTLCommandBufferErrorDeviceRemoved));
+        id<MTLCommandBuffer> wt = [q commandBuffer];
+        [wt encodeWaitForEvent:ev value:1000];
+        [wt commit]; [wt waitUntilCompleted];
+        arm("one that waits for an event nobody signals completes all the same", dead_error(wt, MTLCommandBufferErrorDeviceRemoved));
+
         int all = 1;
         for (int i = 0; i < 200; i++) {   // more than the queue's 64 in flight: each one gives its slot back
             id<MTLCommandBuffer> b = [q commandBuffer];
