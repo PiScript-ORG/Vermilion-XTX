@@ -101,6 +101,20 @@ or disassembly. Vermilion ships no firmware file and no excerpt of one. As nulla
 `*.bin` out and `tools/fetch_test_firmware.sh` downloads the blobs), `tools/firmware/fetch_firmware.sh` downloads them and
 checks them against `tools/firmware/fw.lock`; `tools/firmware/c3_image.py` builds `src/vermilion-boot/phx_c3_image.inc` locally.
 
+## ownback/vermilion-xtx — the shader reader's build and installer
+
+MIT License, Copyright (c) 2026 Vermilion contributors ([`LICENSES/MIT.txt`](LICENSES/MIT.txt)). Source:
+https://github.com/ownback/vermilion-xtx (another fork of Vermilion, at commit `45372b9`). `scripts/build/llvm.sh` and
+`tools/phxctl/air_runtime_install.sh` are its files with small changes, named at the top of each. The check in
+`tools/phxctl/bringup_navi31.sh` that refuses a card whose firmware already runs follows its idea.
+
+## LLVM and zstd — built on your machine, not shipped
+
+`scripts/build/llvm.sh` downloads the release sources of LLVM 21.1.8 (Apache-2.0 WITH LLVM-exception,
+https://github.com/llvm/llvm-project) and zstd 1.5.7 (BSD-3-Clause, or at your option GPL-2.0-only,
+https://github.com/facebook/zstd) and builds the two libraries the Metal plugin reads shaders with. The installer puts their
+license texts into the plugin's bundle.
+
 ## Build-time only
 
 - MacKernelSDK (acidanthera, https://github.com/acidanthera/MacKernelSDK): Apple kernel headers, APSL 2.0. Not

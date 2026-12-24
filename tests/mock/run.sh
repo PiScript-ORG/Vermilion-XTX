@@ -48,11 +48,17 @@ EOF
 #!/bin/bash
 st="${SIM_STATE:-/tmp}"; claimed=0; [ -e "$st/claimed" ] && claimed=1
 # logs via stderr, exactly like the real NSLog-based metaltest (guards the 2>&1 vs 2>/dev/null bug)
-if [ "$claimed" = 1 ] && [ "${SIM_METAL:-1}" = 1 ]; then
-  echo "metaltest: Metal devices: 1" >&2; echo "metaltest: COMPUTE 4096/4096 correct" >&2
-else
-  echo "metaltest: Metal devices: 0" >&2
-fi
+if [ "$claimed" != 1 ] || [ "${SIM_METAL:-1}" != 1 ]; then echo "metaltest: Metal devices: 0" >&2; exit 1; fi
+echo "metaltest: Metal devices: 1" >&2
+# SIM_SHADER: how the compute check ends (the real tool's exit codes), or where it hangs
+case "${SIM_SHADER:-0}" in
+  2) echo "metaltest: LIBRARY COMPILE FAILED: mock" >&2; exit 2;; 3) echo "metaltest: PIPELINE FAILED: mock" >&2; exit 3;;
+  hang_compile) exec /bin/sleep 12;; esac
+echo "metaltest: shader compiled, running it on the GPU" >&2
+case "${SIM_SHADER:-0}" in
+  4) echo "metaltest: GPU EXEC ERROR: mock" >&2; exit 4;; 5) echo "metaltest: COMPUTE RESULT: 4000/4096 correct  (c[100]=0.0 expect 300)" >&2; exit 5;;
+  hang_gpu) exec /bin/sleep 12;; esac
+echo "metaltest: COMPUTE RESULT: 4096/4096 correct  (c[100]=300.0 expect 300)" >&2
 exit 0
 EOF
   cat >"$BIN/mesboot" <<'EOF'
@@ -344,6 +350,9 @@ make_world_tpl() { local FR=$TPL/fr
   # the kext the daemon loads (PHXBOOT_ACCEL): a stand-in bundle (kmutil is a shim), checked like the rest
   mkdir -p "$FR/Library/Extensions/VermilionAccel.kext/Contents/MacOS"; : >"$FR/Library/Extensions/VermilionAccel.kext/Contents/Info.plist"
   : >"$FR/Library/Extensions/VermilionAccel.kext/Contents/MacOS/VermilionAccel"
+  # what WindowServer needs besides the kexts (metal_missing): stand-ins, only looked for
+  local f; mkdir -p "$FR/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/air-runtime" "$FR/Library/GPUBundles/nvmtl"
+  for f in NVMTLDriver.bundle/Contents/MacOS/{NVMTLDriver,libnvmtl_translate.dylib,air-runtime/libLLVM.dylib,air-runtime/libzstd.1.dylib} nvmtl/libvulkan_radeon.dylib; do echo x >"$FR/Library/GPUBundles/$f"; done
   # the loginwindow system prefs as on the box, without SHOWFULLNAME (login-window guard; a scenario sets the user's own value)
   mkdir -p "$FR/Library/Preferences"; /usr/libexec/PlistBuddy -c "Add :lastUserName string user" -c "Add :GuestEnabled bool false" "$FR/Library/Preferences/com.apple.loginwindow.plist" >/dev/null; }
 
@@ -368,6 +377,7 @@ world() {   # world: a fresh fake root + default-healthy SIM_* config
   SIM_LS_FAIL="" SIM_LS_FAIL_BATCH=""   # audit F11: the ACL listing of this path fails; listings of several paths fail
   SIM_TERM_LATE="" SIM_SHUTDOWN_TERM=0
   SIM_REFUSE="" SIM_SAFE=0 SIM_NVRAM_STUCK=0 SIM_NO_ACCEL=0 SIM_GUARD_DIES=0   # 2026-12 card safety
+  SIM_SHADER=0; SHADERWAIT=""   # 2026-12: how metaltest's compute check ends
   # 11-03 first-WindowServer fix: its model off, no silent crashes, the watch after `done` off
   SIM_WSMODEL=0 SIM_WS_SILENT="" SIM_WS_LATE_SILENT="" SIM_WS_LATE_LOGOUT="" SIM_DEFAULTS_FAIL="" SIM_WS_REWRITE=0 SIM_SHUTDOWN_W15=0 SIM_RESAVE="" SIM_OFFER_GATE=0 SIM_OFFER_LATE="" SIM_HEAD0_SINGLE=0 SIM_NO_SOLO=0 SIM_AOCBOOT1_RC=0; NOWATCH=1; WATCHMAX=""
   X_DEFAULTS=""; X_PREFS_ORIG=0; X_PREFS=""
@@ -418,13 +428,13 @@ boot() {
            SIM_BRINGUP SIM_CLAIM SIM_NMXACCEL SIM_PHXFB SIM_FB SIM_METAL SIM_AGDC SIM_USERS SIM_CRASH_PER_STEP SIM_TERM_IN_WATCH SIM_WS_NORESTART SIM_SQUAT SIM_SQUAT_LATE SIM_AGDC_LATE \
            SIM_BOOTARGS SIM_SYSCTL_FAIL SIM_GAMMA_BUSY SIM_CDPREF SIM_NO_RESYNC SIM_RESYNC_ID SIM_NMODES SIM_AOCBOOT_RC \
            SIM_TERM_LATE SIM_SHUTDOWN_TERM SIM_MARK="$FR/var/db/phxboot.pending" \
-           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL SIM_LS_FAIL SIM_LS_FAIL_BATCH SIM_REFUSE SIM_SAFE SIM_NVRAM_STUCK SIM_NO_ACCEL SIM_GUARD_DIES
+           SIM_WSMODEL SIM_WS_SILENT SIM_WS_LATE_SILENT SIM_WS_LATE_LOGOUT SIM_DEFAULTS_FAIL SIM_WS_REWRITE SIM_SHUTDOWN_W15 SIM_RESAVE SIM_OFFER_GATE SIM_OFFER_LATE SIM_HEAD0_SINGLE SIM_NO_SOLO SIM_AOCBOOT1_RC SIM_DPW_NOOID SIM_DPW_L2_EINVAL SIM_HP0_NOOID SIM_LW_BROKEN_AT_TERM SIM_LW_FAIL SIM_LS_FAIL SIM_LS_FAIL_BATCH SIM_SHADER SIM_REFUSE SIM_SAFE SIM_NVRAM_STUCK SIM_NO_ACCEL SIM_GUARD_DIES
     export PATH="$BIN:/usr/bin:/bin:/usr/sbin:/sbin"
     env PHXBOOT_G="$FR/gpu" PHXBOOT_HOME="$FR" PHXBOOT_LOG="$LOGF" PHXBOOT_MARK="$FR/var/db/phxboot.pending" \
         PHXBOOT_OFF="$FR/gpu/phxboot-off" PHXBOOT_DESKTOP="$FR/gpu/phxboot-desktop" \
-        PHXBOOT_ALLOW="$FR/Library/GPUBundles/nvmtl-allow.txt" PHXBOOT_DR="$FR/Library/Logs/DiagnosticReports" \
+        PHXBOOT_BUNDLES="$FR/Library/GPUBundles" PHXBOOT_DR="$FR/Library/Logs/DiagnosticReports" \
         PHXBOOT_MB="$MBP" PHXBOOT_ACCEL="$ACCP" PHXBOOT_BMARK="$FR/var/db/phxboot.bringup" PHXBOOT_ALLOW_INSECURE="$ALLOWINS" PHXBOOT_LS="$BIN/lsacl" PHXBOOT_NO_WATCH=$NOWATCH PHXBOOT_WATCH_MAX="$WATCHMAX" PHXBOOT_RUNAS="" \
-        PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$PCP" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
+        PHX_USER="$DAEMON_USER" PHXBOOT_WSPTMP="$W" PHXBOOT_LOGCMD="$BIN/log" PHXBOOT_SHADER_WAIT="${SHADERWAIT:-30}" PHXBOOT_DISPOVR_WAIT="${DISPOVR_WAIT:-10}" PHXBOOT_PHXCTL="$PCP" PHXBOOT_HANGDIR="$W/hang" PHXBOOT_DUMPSRC="$W/dumpsrc" PHXBOOT_PTWALK="$W/none.sh" PHXBOOT_AUTO="$FR/gpu/phxboot-auto" PHXBOOT_LWDOM="$FR/Library/Preferences/com.apple.loginwindow" \
         bash "$DAEMON" )
 }
 # reboot_world: the state a reboot resets (the WindowServer and kernel state), keeping the fake root (prefs, stash, flags)
@@ -928,6 +938,36 @@ sc_nvram_stuck(){       world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_NVRAM_STUCK=1; 
 sc_accel_missing(){     world; DESK=0; SIM_NO_ACCEL=1; expect_log 'VermilionAccel is not loaded: nothing could use the card, so it is not started'; expect_nolog '== bring-up \+ claim =='
                         expect_no_killall; expect_no_reboot; go accel_missing; }
 sc_accel_missing_squat(){ world; DESK=0; SIM_SQUAT=1; AUTOF=1; SIM_NO_ACCEL=1; expect_log 'FAIL \(VermilionAccel not loaded\)'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_reboot; go accel_missing_squat; }
+# a desktop boot without a part of the Metal driver: the card is not started, the firmware display stays, no failed login
+no_metal(){ # no_metal <name> <what the log names> <file under /Library/GPUBundles> ...
+  local n=$1 what=$2 f; shift 2; world; AUTOF=1; for f in "$@"; do rm -f "$FR/Library/GPUBundles/$f"; done
+  expect_log "no accelerated desktop: $what \(.*\) is missing, so the card is not started"; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_no_reboot
+  expect_file "$FR/gpu/phxboot-failed"; expect_nofile "$FR/gpu/phxboot-desktop"; expect_nonvram 'phxfb-(boot|squat)=1'; expect_cmd '[ ! -e "$FR/gpu/phxboot-off" ]'; go "$n"; }
+MACOS=NVMTLDriver.bundle/Contents/MacOS
+sc_no_plugin(){         no_metal no_plugin 'the Metal plugin' $MACOS/NVMTLDriver; }
+sc_no_translator(){     no_metal no_translator 'the shader translator' $MACOS/libnvmtl_translate.dylib; }
+sc_no_vulkan(){         no_metal no_vulkan 'the Vulkan driver' nvmtl/libvulkan_radeon.dylib; }
+sc_no_reader(){         no_metal no_reader 'the shader reader' $MACOS/air-runtime/libLLVM.dylib; }
+sc_no_reader_zstd(){    no_metal no_reader_zstd 'the shader reader' $MACOS/air-runtime/libzstd.1.dylib; }
+sc_no_reader_squat(){   world; DESK=0; SIM_SQUAT=1; AUTOF=1; rm "$FR/Library/GPUBundles/$MACOS/air-runtime/libLLVM.dylib"
+                        expect_log 'FAIL \(a part of the Metal driver is missing\)'; expect_nolog '== bring-up \+ claim =='; expect_no_killall; expect_reboot
+                        expect_nvram '-d phxfb-squat'; expect_nonvram 'set phxfb-squat'; go no_reader_squat; }
+# the second place the plugin looks at is enough, each time
+sc_metal_elsewhere(){   world; local B=$FR/Library/GPUBundles; mv "$B/$MACOS/libnvmtl_translate.dylib" "$B/nvmtl/"; mv "$B/nvmtl/libvulkan_radeon.dylib" "$B/nvmtl/libvulkan.dylib"
+                        mv "$B/$MACOS/air-runtime/libLLVM.dylib" "$B/nvmtl/air-opt"; chmod +x "$B/nvmtl/air-opt"; expect_log 'SUCCESS'; expect_nolog 'is missing'; go metal_elsewhere; }
+sc_no_reader_no_desk(){ world; DESK=0; rm "$FR/Library/GPUBundles/$MACOS/air-runtime/libLLVM.dylib"; expect_log '== bring-up \+ claim =='; expect_nolog 'no accelerated desktop'; expect_no_reboot; go no_reader_no_desk; }
+# the whole shader chain once before the restart: a card that computes wrong or hangs gets no desktop, a compiler problem is only named
+bad_card(){ # bad_card <name> <SIM_SHADER> <what m2_fail names>
+  world; SIM_SHADER=$2; SHADERWAIT=2; expect_log "FAIL \\(the card does not compute right \\(metaltest: $3\\)\\)"; expect_nolog 'armed at'; expect_no_killall; expect_poweroff
+  expect_file "$FR/gpu/phxboot-failed"; go "$1"; }
+sc_shader_ok(){         world; expect_log 'shader check: 4096/4096 correct'; expect_order 'Metal device ready' 'shader check: '; expect_order 'shader check: ' 'armed at'; expect_log 'SUCCESS'; go shader_ok; }
+sc_shader_gpu_error(){  bad_card shader_gpu_error 4 4; }
+sc_shader_wrong(){      bad_card shader_wrong 5 5; }
+sc_shader_hang(){       bad_card shader_hang hang_gpu hung; }
+no_compile(){ world; SIM_SHADER=$2; SHADERWAIT=2; expect_log "shader check: NOT PASSED \\(metaltest: $3\\)"; expect_log 'SUCCESS'; expect_killall; expect_no_reboot; go "$1"; }
+sc_shader_no_compile(){ no_compile shader_no_compile 2 2; }
+sc_shader_no_pipeline(){ no_compile shader_no_pipeline 3 3; }
+sc_shader_compiler_hang(){ no_compile shader_compiler_hang hang_compile none; }
 sc_guard_left_alone(){  world; NOWATCH=0; WATCHMAX=2; expect_log 'SUCCESS'; expect_nolog 'guard is gone'; expect_cmd '[ ! -e "$ST/guard.log" ]'; expect_no_reboot; go guard_left_alone; }
 sc_guard_gone(){        world; NOWATCH=0; WATCHMAX=2; SIM_GUARD_DIES=1; expect_log 'the temperature guard is gone: starting it again'; expect_cmd '[ "$(cat "$ST/guard.log")" = "guard start light=no" ]'; go guard_gone; }
 sc_guard_m7(){          world; m7_stub; touch "$FR/gpu/phxboot-m7"; expect_log 'SUCCESS'; expect_nolog 'NOTHING WATCHES'
@@ -1016,7 +1056,7 @@ sc_acl_allowed(){      world; ALLOWINS=1; acl_add "$FR/gpu/phxctl/navi31_up.sh" 
                        expect_log 'WARNING: .*navi31_up.sh \(ACL entry 0: user:alice allow write\) can be changed by a non-root user'; expect_log 'SUCCESS'; expect_killall; go acl_allowed; }
 ACL="acl_write acl_append acl_add_file acl_add_subdir acl_delete acl_writesecurity acl_chown_mb acl_tree_reads acl_tree_empty acl_parent acl_parent_mb acl_parent_empty acl_parent_flags acl_tolerated acl_newline acl_unnamed acl_ls_fails acl_parent_ls_fails acl_self acl_phxctl acl_accel acl_depth4 acl_root acl_squat acl_allowed"
 AUDIT="audit_tmp_wsp audit_tmp_dispovr audit_dump_fifo audit_upfail_term audit_uclk_hang audit_upfail_noclaim audit_upfail_desk audit_upfail_hang audit_upfail_loop audit_upfail_squat audit_unsafe_symlink audit_unsafe_symlink_mb audit_unsafe_b21_leak audit_unsafe_b21_create audit_unsafe_mb_absent audit_unsafe_mb_absent_above audit_unsafe_phxctl_absent audit_unsafe_accel_absent_ok audit_unsafe_accel audit_unsafe_link_dir audit_unsafe_link_owner audit_unsafe_link_ok"
-ALL="refused_warm refused_then_cold refused_desk refused_warm_failed refused_squat safe_mode safe_mode_squat nvram_stuck accel_missing accel_missing_squat guard_left_alone guard_gone guard_m7 guard_m7_unlit guard_m7_phase unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
+ALL="refused_warm refused_then_cold refused_desk refused_warm_failed refused_squat safe_mode safe_mode_squat nvram_stuck accel_missing accel_missing_squat no_plugin no_translator no_vulkan no_reader no_reader_zstd no_reader_squat metal_elsewhere no_reader_no_desk shader_ok shader_gpu_error shader_wrong shader_hang shader_no_compile shader_no_pipeline shader_compiler_hang guard_left_alone guard_gone guard_m7 guard_m7_unlit guard_m7_phase unsafe_refused unsafe_squat unsafe_allowed squat_late fb_first squat_neither nodesk_rearm nodesk_failed nodesk_noauto fail_marks success_clears squat_happy squat_noauto squat_killswitch squat_mark squat_metal_fail squat_user squat_crash nodesk_no_boot_arm happy metal_stderr_guard metal_fail phxfb_fail nmxaccel_fail user_logged killswitch mark_recovery not_desktop crash_loop ws_norestart agdc_fail agdc_never agdc_late vcn_off vcn_up vcn_fail b15_off b15_on b15_missing b15_nodesk m7_off m7_on m7_light_fail m7_bind_fail m7_missing m7_no_late_smu m7_phase_ok_smu m7_light_fail_vcn aoc_off aoc_modes aoc_144flag term_in_watch squat_term_in_watch hotplug_off hotplug_on hotplug_bootarg hotplug_bootarg_like hotplug_fail hotplug_nohead1 hotplug_nom7 hotplug_nodesk gamma_off gamma_on gamma_pref_true gamma_pref_absent gamma_nocdpref gamma_busy gamma_busy_stuck gamma_fail gamma_nohead1 gamma_nodesk flags_both flags_term aocrate_off aocrate_144 aocrate_144_space aocrate_60 aocrate_last_60 aocrate_last_144 aocrate_last_none aocrate_last_bad aocrate_nolist aocrate_aoc144flag aocrate_nob15flags aocrate_nohead1 aocrate_unaligned aocrate_nom7 aocrate_old_accel aocrate_nmodes aocrate_b15_gone aocrate_set_fail aocrate_resync_bad aocrate_nodesk aocrate_user term_late_watch squat_term_late_watch term_late_restart term_late_arm squat_crash_shutdown_term ws_crash_oldkext gate_fix gate_session_race gate_cold_twice gate_bootarg gate_no_list gate_open_fails gate_resync_opens gate_late_oid gate_noresync_rate v4_race_repro v4_leftover v4_leftover_import_fail v4_leftover_moved dispovr_off dispovr_on dispovr_missing dispovr_fail dispovr_hang dispovr_real dispovr_real_twice one_aoc one_aoc_m7off one_aoc_no_solo one_aoc_refused one_aoc_noflag one_aoc_resync_bad two_unaligned_no_solo one_acer silent_crash_loop silent_crash_once late_silent late_logout dpwatch_off dpwatch_on dpwatch_empty dpwatch_l2 dpwatch_l2_old dpwatch_nooid dpwatch_badflag dpwatch_bootarg dpwatch_nodesk dpwatch_events dpwatch_fail_ev dpwatch_quiet dpwatch_unarmed_ev hp0_off hp0_on hp0_l2 hp0_badflag hp0_nooid hp0_bootarg hp0_nodesk hp0_fail b21_start b21_happy b21_user_true b21_user_false b21_gop b21_metal_fail b21_crash_loop b21_late_revert b21_shutdown b21_term_nocfp_false b21_term_nocfp_true b21_attempt_term b21_flag_off b21_flag_off_left b21_two_boots b21_off_fails $AUDIT $ACL"
 make_fakes; make_world_tpl
 TORUN="${*:-$ALL}"
 echo "== phxboot mock harness :: daemon=$DAEMON_SRC (run from a copy in the scratch dir)"

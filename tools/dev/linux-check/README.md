@@ -16,7 +16,7 @@ Results (December 2026, Linux, clang 18):
 | Check | Result |
 |---|---|
 | `kcheck.sh` (with and without `-DPHX_VKBD`) | 6/6 units ok, 0 warnings |
-| `SUITE=run.sh mock.sh` | 231/231 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
+| `SUITE=run.sh mock.sh` | 246/246 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
 | `SUITE=b15test.sh` | 159/159 |
 | `SUITE=m7test.sh` | 62/62 |
 | `SUITE=dettest.sh` | 11/11 |
@@ -36,6 +36,7 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=regguard_test.sh hostsuite.sh` | 104/104: the card guard of kext b128 / b129 (raw register writes, PSP commands, firmware types, power controller messages) on a simulated card, with the real start-up scripts and `phxctl` / `mesboot`; 59 mutations; about 45 s |
 | `SUITE=tempguard_test.sh hostsuite.sh` | 118/118: the temperature guard (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 61 mutations; about 75 s |
 | `SUITE=bringup_test.sh hostsuite.sh` | 321/321: the whole start-up on the same simulated card: the order, 18 refusals, each of its 180 steps failing once, wrong answers and heat; 78 mutations; about 65 s |
+| `SUITE=airruntime_test.sh hostsuite.sh` | 19/19: the shader reader: the functions `llvm.sh` checks for against the ones the plugin looks up, the installer in a fake root; 7 mutations |
 | `fd3_shader_test.sh`, `phxctl_serve_test.sh` | need macOS: not run |
 | `alltest.sh` | 14/14 |
 

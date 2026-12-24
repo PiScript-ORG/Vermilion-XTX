@@ -123,3 +123,4 @@ for f in "$OUT"/*.kext "$OUT"/NVMTLDriver "$OUT"/*.dylib "$OUT"/phxctl "$OUT"/me
   if [ -e "$f" ]; then echo "  ${f##*/}"; fi
 done
 echo "Next: docs/INSTALL.md sections 3-7 (and docs/XTX.md for the RX 7900 XTX)."
+[ -f "$OUT/air-runtime/libLLVM.dylib" ] || echo "Not built here, but the accelerated desktop needs it: the shader reader, sh scripts/build/llvm.sh (about 12 GB, 30 to 90 minutes; docs/INSTALL.md 5.2)."

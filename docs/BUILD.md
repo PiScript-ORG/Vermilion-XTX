@@ -48,6 +48,7 @@ cmake --build glslang/build && cmake --install glslang/build
 | `plugin.sh` | `NVMTLDriver` (Metal plugin, ad-hoc signed) | `VULKAN_HEADERS` (Vulkan-Headers include dir) |
 | `translator.sh` | `libnvmtl_translate.dylib` (shader translator, x86_64, ad-hoc signed) | Rust 1.87+ (`cargo`) with the `x86_64-apple-darwin` target; network for the first crate fetch (or `CARGO_NET_OFFLINE=true` with a filled cache); `TRANSLATOR_TEST=1` runs the wrapper tests ([`../src/translator/README.md`](../src/translator/README.md)) |
 | `radv.sh apply` / `radv.sh` | `libvulkan_radeon.dylib` (patches 0001-0018; 0018 = the RX 7900 XTX entry) | `MESA_DIR` = Mesa checkout at f5cb8ee0; meson, ninja, glslangValidator, a Python 3.10 or newer with mako, pyyaml, markupsafe, packaging |
+| `llvm.sh` | `air-runtime/`: the shader reader (`libLLVM.dylib`, `libzstd.1.dylib`) the plugin cannot work without ([INSTALL.md 5.2](INSTALL.md#52-runtime-pieces-vermilion-xtx-does-not-ship)) | cmake 3.23 or newer, ninja, python3; about 12 GB and 30 to 90 minutes; the sources (160 MB) are downloaded and checked by SHA-256. Not part of `all.sh`; run it once |
 | `phxdec.sh` | `libphxdec_hevc.dylib` | `FFMPEG_PREFIX` = FFmpeg n7.1 + `patches/ffmpeg` built as shared `libavcodec_phx` / `libavutil_phx` (LGPL, no GPL parts); `VULKAN_HEADERS` |
 | `tools.sh` | `phxctl`, `mesboot`, `vcn_write_test`, `submit_test` | - |
 | `metaltest.sh` | `metaltest` (the boot daemon's Metal-device probe, `tools/metaltest/metaltest.m`) | - |
@@ -67,6 +68,7 @@ bash tests/mock/dettest.sh        # det.sh
 bash tests/mock/phxctl_serve_test.sh
 bash tests/mock/faultdef_test.sh  # GFX hub fault default page sequence (src/vermilion-boot/PhxFaultDef.h)
 bash tests/mock/recover_test.sh   # automatic recovery of a fault-stalled queue (src/vermilion-boot/PhxRecover.h)
+bash tests/mock/airruntime_test.sh  # the shader reader: the functions llvm.sh checks for, its installer
 bash tests/mock/fd3_shader_test.sh  # submit_test fd3 shader probe encodings and IB (tools/phxctl/fd3_shader.h)
 ```
 On Linux, set `PHX_MOCK_TMP=/tmp` and provide stand-ins for PlistBuddy, plutil, md5 and BSD `sed -i ''`.

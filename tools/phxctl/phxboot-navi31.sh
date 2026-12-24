@@ -32,7 +32,7 @@ OFF=${PHXBOOT_OFF:-$G/phxboot-off}; DESKTOP=${PHXBOOT_DESKTOP:-$G/phxboot-deskto
 # Failure marker (11-02): every revert to GOP leaves it; while it exists a GOP boot does NOT re-arm
 # phxfb-squat (no reboot loop after a real failure). Remove it by hand (or a SUCCESS boot removes it).
 FAILF=${PHXBOOT_FAILF:-$G/phxboot-failed}
-ALLOW=${PHXBOOT_ALLOW:-/Library/GPUBundles/nvmtl-allow.txt}; DR=${PHXBOOT_DR:-/Library/Logs/DiagnosticReports}
+BUNDLES=${PHXBOOT_BUNDLES:-/Library/GPUBundles}; ALLOW=${PHXBOOT_ALLOW:-$BUNDLES/nvmtl-allow.txt}; DR=${PHXBOOT_DR:-/Library/Logs/DiagnosticReports}
 MB=${PHXBOOT_MB:-$PHX_SBIN/mesboot}; AUTO=${PHXBOOT_AUTO:-$G/phxboot-auto}
 PHXCTL=${PHXBOOT_PHXCTL:-$PHX_SBIN/phxctl}
 ACCEL=${PHXBOOT_ACCEL:-/Library/Extensions/VermilionAccel.kext}; RUNAS=${PHXBOOT_RUNAS-sudo -u $PHX_USER}
@@ -117,6 +117,24 @@ disp_ovr(){ [ -e "$G/phxboot-dispovr" ] || return 0
     echo "dispovr: $DISPOVR still running after ${PHXBOOT_DISPOVR_WAIT:-10}s: killed, the restart goes on"; rm -rf "$td"; return 0; fi
   wait $p; rc=$?; sed 's/^/  /' "$out" 2>/dev/null; rm -rf "$td"
   [ $rc = 0 ] || echo "dispovr: $DISPOVR exit $rc: some overrides not written, the restart goes on"; return 0; }
+# One small shader through the whole chain (compile, read, translate, run, compare) before WindowServer depends on it: metaltest,
+# which exits 0 when all 4096 results are right. No desktop on a card that takes the work and fails: 4 (GPU error), 5 (wrong
+# results) or no answer. A shader that does not compile (2, 3, or still compiling) is only logged: before a login that can also be macOS'
+# own compiler service (unverified), and a WindowServer that dies of it is seen by the watch after its restart.
+shader_check(){ local td out p end rc last
+  td=$(mktemp -d "$WSPTMP/phxboot-shader.XXXXXX") || { echo "shader check: no temporary directory: skipped"; return 0; }
+  out=$td/log; $RUNAS "$G/metaltest" >"$out" 2>&1 & p=$!
+  end=$(( $(date +%s) + ${PHXBOOT_SHADER_WAIT:-30} ))   # wall clock, as in disp_ovr
+  while kill -0 $p 2>/dev/null && [ "$(date +%s)" -lt $end ]; do nap 1; done
+  if kill -0 $p 2>/dev/null; then pkill -9 -P $p 2>/dev/null; kill -9 $p 2>/dev/null; wait $p 2>/dev/null; rc=none   # -P: metaltest below sudo
+  else wait $p; rc=$?; fi
+  last=$(tail -1 "$out" | cut -c1-300); grep -q 'running it on the GPU' "$out" && [ $rc = none ] && rc=hung; rm -rf "$td"
+  case $rc in
+    0) echo "shader check: ${last##*COMPUTE RESULT: }";;
+    4|5|hung) echo "shader check: $last"; m2_fail "the card does not compute right (metaltest: $rc)";;
+    *) echo "shader check: NOT PASSED (metaltest: $rc): $last"
+       echo "shader check: going on, but expect WindowServer to die when no shader can be translated (docs/INSTALL.md 5.2)";;
+  esac; return 0; }
 release(){ sysctl -w debug.phxfb_hold=0 >/dev/null 2>&1; }
 apps_only(){ printf '# phxboot: Metal for test tools only\n' > "$ALLOW"; }
 DENY="mediaanalysisd photoanalysisd Spotlight Dock"   # NotificationCenter allowed again 2026-10-26 (BIG_PAGE fix); iconservicesagent allowed 2026-10-26: its "?" icons were cold shader compiles, not broken rendering
@@ -340,6 +358,20 @@ fi
 
 DESK=0; { [ -e "$DESKTOP" ] || [ $SQUAT = 1 ]; } && DESK=1
 echo "desktop-arm: $DESK (phxboot-desktop file or squat boot)"
+# What WindowServer needs besides the kexts (docs/INSTALL.md 5). Without one of these it gets no Metal device, or one without
+# shaders, and dies until the boot is given up; seen on an XTX without the shader reader (ownback/vermilion-xtx, 2026-11-19).
+# So a desktop boot looks for them first and leaves the card alone when one is missing.
+metal_missing(){ local m=$BUNDLES/NVMTLDriver.bundle/Contents/MacOS n=$BUNDLES/nvmtl
+  if ! [ -s "$m/NVMTLDriver" ]; then echo "the Metal plugin ($m/NVMTLDriver)"
+  elif ! [ -s "$m/libnvmtl_translate.dylib" ] && ! [ -s "$n/libnvmtl_translate.dylib" ]; then echo "the shader translator ($m/libnvmtl_translate.dylib)"
+  elif ! [ -s "$n/libvulkan_radeon.dylib" ] && ! [ -s "$n/libvulkan.dylib" ]; then echo "the Vulkan driver ($n/libvulkan_radeon.dylib)"
+  elif ! { [ -s "$m/air-runtime/libLLVM.dylib" ] && [ -s "$m/air-runtime/libzstd.1.dylib" ]; } && ! [ -x "$n/air-opt" ]; then
+    echo "the shader reader ($m/air-runtime: libLLVM.dylib and libzstd.1.dylib)"; fi; }
+if [ $DESK = 1 ] && MISSING=$(metal_missing) && [ -n "$MISSING" ]; then
+  echo "no accelerated desktop: $MISSING is missing, so the card is not started (docs/INSTALL.md 5)"
+  [ $SQUAT = 1 ] && m2_fail "a part of the Metal driver is missing"
+  touch "$FAILF"; rm -f "$DESKTOP"; release; exit 0   # nothing was changed yet: the firmware display stays
+fi
 for i in $(seq 1 60); do ioreg -l | grep -q '"phx-build"' && break; sleep 1; done
 [ $SQUAT = 1 ] || wait_fb    # a squat boot has no framebuffer until PhxAMDFB starts at claim
 ioreg -l | grep -q '"phx-build"' || { [ $DESK = 1 ] && m2_fail "PhxBringup not loaded"; echo "PhxBringup not loaded"; exit 0; }
@@ -560,6 +592,7 @@ if [ $DESK = 1 ]; then
     nap 1
   done
   [ $mtlok = 1 ] || m2_fail "Metal device never came up"
+  shader_check
   # 3) WindowServer may use Metal + set the Core Image backstop NOW (the restarted WindowServer inherits it).
   all_apps "; WindowServer composites on the GPU (Metal allowed)" ''
   release   # harmless no-op unless -phxfbhold put the hold back

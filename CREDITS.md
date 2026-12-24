@@ -8,6 +8,7 @@ Vermilion-XTX is independent and unofficial. Fork-specific support and issues be
 
 | Project | Link | Contribution to upstream Vermilion |
 |---|---|---|
+| **ownback/vermilion-xtx** — another RX 7900 XTX fork of Vermilion | https://github.com/ownback/vermilion-xtx | No part of upstream; for this fork: the build and the installer of the shader reader (`scripts/build/llvm.sh`, `tools/phxctl/air_runtime_install.sh`), and measurements on a real RX 7900 XTX that this fork's docs refer to. |
 | **NullMoth** — NVIDIA driver for macOS | https://github.com/nullmoth/nvidia-macos-driver | The kernel accelerator and framebuffer design that `VermilionAccel.kext` (formerly `PhxAccel.kext`) is derived from (NVRM accelerator, AGDC, the IOAcceleratorFamily2 interoperability headers) and the Metal plugin (`src/metal-plugin`, Metal on Vulkan). PolyForm Noncommercial 1.0.0, Required Notice in [`LICENSE`](LICENSE). Also the shader translator's wrapper (`src/translator/wrapper`, LGPL-3.0-or-later) and the copy of metal2vulkan it ships (tag v2.6.5). |
 | **metal2vulkan** (Anees Iqbal) | https://github.com/steelbrain/metal2vulkan | The Metal AIR to Vulkan SPIR-V translator core (`src/translator/translator`, unmodified, as shipped in NullMoth's tree); LGPL-3.0-or-later. |
 | **1401** (NullMoth) | https://github.com/nullmoth/1401 | No code. The OpenCore setup the reference machine started from was generated with it. |

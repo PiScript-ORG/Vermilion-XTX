@@ -54,6 +54,6 @@ Passing a test on one XTX board does not establish compatibility with every XTX 
 | One compute queue and one graphics queue, added through MES | passed: both ran their test packets |
 | Power saving (SDMA engines idle, clock gating) | not tested |
 | Temperatures, clocks, power | not measured |
-| `VermilionAccel.kext`, RADV, Metal, the accelerated desktop | not tested |
+| `VermilionAccel.kext`, RADV, Metal (with its shader reader), the accelerated desktop | not tested |
 
 The power-saving steps were left out of this test and the fans sped up: without them the card idles at about 250 W with a 110 °C hotspot. Since then they are part of the start-up, which also refuses a card that is not cold, checks the card's own protection, reads the temperature after every step and leaves [the temperature guard](INSTALL.md#75-the-temperature-guard) behind. **None of that has run on a real card yet**, only on a simulated one (`tests/mock/bringup_test.sh`, `tempguard_test.sh`, `regguard_test.sh`). Do not run single stages by hand any more; run `navi31_up.sh`.

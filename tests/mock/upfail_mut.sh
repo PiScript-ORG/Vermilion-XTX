@@ -48,6 +48,25 @@ mut started_restarts     "squat_crash metal_fail late_silent" 'if [ $UPTRIED = 1
 mut never_restarts       "squat_killswitch refused_squat" 'else shutdown -r now; fi; }' 'else shutdown -h now; fi; }'
 mut nvram_trusted        "nvram_stuck"           'elif nvram phxfb-squat >/dev/null 2>&1; then why=' 'elif false; then why='
 mut accel_trusted        "accel_missing accel_missing_squat" 'if ! accel_loaded; then' 'if false; then'
+mut metal_not_looked_for "no_reader no_reader_squat" 'if [ $DESK = 1 ] && MISSING=$(metal_missing) && [ -n "$MISSING" ]; then' 'if false; then'
+mut reader_not_needed    "no_reader no_reader_zstd" 'elif ! { [ -s "$m/air-runtime/libLLVM.dylib" ] && [ -s "$m/air-runtime/libzstd.1.dylib" ]; } && ! [ -x "$n/air-opt" ]; then' 'elif false; then'
+mut reader_half          "no_reader_zstd"        '[ -s "$m/air-runtime/libLLVM.dylib" ] && [ -s "$m/air-runtime/libzstd.1.dylib" ]' '[ -s "$m/air-runtime/libLLVM.dylib" ]'
+mut one_place_only       "metal_elsewhere"       ' && ! [ -s "$n/libnvmtl_translate.dylib" ]' ''
+mut missing_goes_on      "no_reader"             'touch "$FAILF"; rm -f "$DESKTOP"; release; exit 0   # nothing was changed yet' ':   # nothing was changed yet'
+mut missing_rearms       "no_reader"             'touch "$FAILF"; rm -f "$DESKTOP"; release; exit 0   # nothing was changed yet' 'rm -f "$DESKTOP"; release; exit 0   # nothing was changed yet'
+mut missing_dark         "no_reader_squat"       '  [ $SQUAT = 1 ] && m2_fail "a part of the Metal driver is missing"
+' ''
+mut shader_not_tried     "shader_ok shader_wrong" '  [ $mtlok = 1 ] || m2_fail "Metal device never came up"
+  shader_check
+' '  [ $mtlok = 1 ] || m2_fail "Metal device never came up"
+'
+mut wrong_result_goes_on "shader_wrong"          '    4|5|hung) echo' '    4|hung) echo'
+mut gpu_error_goes_on    "shader_gpu_error"      '    4|5|hung) echo' '    5|hung) echo'
+mut hang_goes_on         "shader_hang"           ' && [ $rc = none ] && rc=hung;' ';'
+mut hang_waits_forever   "shader_hang"           '[ "$(date +%s)" -lt $end ]; do nap 1; done
+  if kill -0 $p 2>/dev/null; then pkill' 'true; do nap 1; done
+  if kill -0 $p 2>/dev/null; then pkill'
+mut compiler_fails_boot  "shader_no_compile"     '    4|5|hung) echo' '    2|4|5|hung) echo'
 mut guard_not_looked_at  "guard_gone"            '    guard_check
 ' ''
 mut guard_not_back       "guard_m7 guard_m7_unlit" '  else guard_on; fi; return 0; }' '  fi; return 0; }'

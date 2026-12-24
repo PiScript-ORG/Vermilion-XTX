@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Vermilion contributors
 //
 // metaltest: the Metal-device probe the boot daemon (tools/phxctl/phxboot-navi31.sh) runs as the desktop user before
-// it restarts WindowServer. It prints "Metal devices: <n>" (the line the daemon looks for), lists the devices, then
-// compiles and runs a small compute kernel (c = a + b over 4096 floats) on the Radeon and checks every result.
+// it restarts WindowServer. It prints "Metal devices: <n>" (the line the daemon waits for), lists the devices, then
+// compiles and runs a small compute kernel (c = a + b over 4096 floats) on the Radeon and checks every result (the
+// daemon's shader_check: its exit code decides).
 // Exit codes: 0 all results correct, 1 no Metal device, 2 shader compile failed, 3 pipeline failed, 4 GPU error,
 // 5 wrong results. Build: scripts/build/metaltest.sh. Install: ~/gpu/metaltest (docs/INSTALL.md).
 #import <Metal/Metal.h>
@@ -28,6 +29,7 @@ int main() {
     if (!lib) { NSLog(@"LIBRARY COMPILE FAILED: %@", err); return 2; }
     id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"addv"] error:&err];
     if (!pso) { NSLog(@"PIPELINE FAILED: %@", err); return 3; }
+    NSLog(@"shader compiled, running it on the GPU");   // the daemon tells a card that hangs from a compiler that does (shader_check)
 
     const int N = 4096;
     id<MTLBuffer> A = [dev newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];

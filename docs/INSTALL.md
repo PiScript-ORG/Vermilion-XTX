@@ -90,6 +90,7 @@ Build every component as described in [BUILD.md](BUILD.md). The outputs land in 
 | `NVMTLDriver` (Metal plugin executable) | `scripts/build/plugin.sh` | `/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS` (section 5) |
 | `libnvmtl_translate.dylib` (shader translator, LGPL-3.0-or-later, [src/translator](../src/translator/README.md)) | `scripts/build/translator.sh` | next to `NVMTLDriver` (section 5) |
 | `libvulkan_radeon.dylib` (RADV) | `scripts/build/radv.sh apply`, then `scripts/build/radv.sh` | `/Library/GPUBundles/nvmtl` (section 5) |
+| `air-runtime/` (the shader reader: LLVM 21.1.8 and zstd 1.5.7) | `scripts/build/llvm.sh`, on its own: not part of `all.sh` | next to `NVMTLDriver` (sections 5.2 and 5.4) |
 | `libphxdec_hevc.dylib`, `libavcodec_phx.61.dylib`, `libavutil_phx.59.dylib` (optional video decode) | `scripts/build/phxdec.sh` | next to `NVMTLDriver` (section 5.5) |
 | `phxctl`, `mesboot` | `scripts/build/tools.sh` | `/Library/Vermilion/sbin` and `/Library/Vermilion` (section 6) |
 | `metaltest` (Metal-device probe) | `scripts/build/metaltest.sh` | `/Library/Vermilion` (section 6) |
@@ -198,6 +199,7 @@ replace it, run `kmutil load -p` again and reboot. A changed kext can bring the 
 | `NVMTLDriver` | `/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver` | the Metal driver plugin |
 | `libnvmtl_translate.dylib` | `/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/libnvmtl_translate.dylib` | the plugin opens the copy next to itself first, else `/Library/GPUBundles/nvmtl/libnvmtl_translate.dylib` |
 | `libvulkan_radeon.dylib` | `/Library/GPUBundles/nvmtl/libvulkan_radeon.dylib` | opened directly by the plugin |
+| `libLLVM.dylib`, `libzstd.1.dylib` | `/Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/air-runtime/` | the shader reader (5.2): without it no shader works |
 | `nvrm610.conf` (optional) | `/Library/GPUBundles/nvmtl/nvrm610.conf` | runtime knobs, `KEY=VALUE`, the first occurrence of a key wins |
 | `nvmtl-allow.txt` | `/Library/GPUBundles/nvmtl-allow.txt` | which processes get the Metal device; the boot daemon rewrites it at every boot |
 | `aircache/`, `spvcache/` | `/Library/GPUBundles/nvmtl/` | shared shader caches |
@@ -214,6 +216,19 @@ device, and the boot falls back to the firmware framebuffer.**
   nullarc's install script stages is NullMoth 2.4.1), and Vermilion's executable replaced the one inside it. You need
   an existing `NVMTLDriver.bundle` in `/Library/GPUBundles` before step 5.3 (unverified: a minimal hand-written
   `Info.plist` has not been tested).
+- **The shader reader**: `air-runtime/libLLVM.dylib` with `libzstd.1.dylib` next to it, in the bundle's `Contents/MacOS`. The
+  plugin reads every compiled shader with it (`src/metal-plugin/NVMTLLibraryLoad.m`). Without it, and without `air-opt`
+  below, no shader can be translated and WindowServer dies as soon as it gets the Metal device. That happened on the
+  first desktop attempt of another RX 7900 XTX (ownback/vermilion-xtx, November 2026). Build it once from the official
+  sources, which the script checks by SHA-256:
+
+  ```sh
+  sh scripts/build/llvm.sh
+  ```
+
+  It needs cmake 3.23 or newer, ninja and python3, about 12 GB of disk and 30 to 90 minutes. Section 5.4 installs the result.
+  The script comes from ownback/vermilion-xtx, where its output read 70,053 shaders of macOS 26.7.1 and its apps exactly
+  like NullMoth's copy; this fork has not run it yet. NullMoth's bundle carries such a copy (LLVM 21.1.8 as well), which works too.
 - **`spirv-val`** (SPIRV-Tools) is **not needed at run time.** The plugin calls the translator through `nvmtl_translate`
   (`src/translator/wrapper/src/lib.rs`), and that path (`translate_native_no_retry*` in
   `src/translator/translator/src/lib.rs`) never runs `spirv-val`. The upstream reference machine has no `spirv-val` in any of the
@@ -221,7 +236,7 @@ device, and the boot falls back to the firmware framebuffer.**
   examples and tests validate with it: install Homebrew's `spirv-tools` (or set `METAL2VULKAN_SPIRV_VAL` to an absolute
   path) if you run those.
 - **`/Library/GPUBundles/nvmtl/air-opt`**, an LLVM tool from Apple's Metal toolchain. The plugin spawns it only when
-  it cannot read a shader's AIR in memory; it is an Apple binary and is not redistributed. Copy it from your own
+  the shader reader is missing or cannot read a shader; it is an Apple binary and is not redistributed. Copy it from your own
   Xcode / Metal toolchain if you need it (unverified: how often the fallback is hit, and where the reference
   machine's copy came from).
 - **The Vulkan loader** `/Library/GPUBundles/nvmtl/libvulkan.dylib` with `radeon_icd.json`. The plugin uses it only when
@@ -240,7 +255,7 @@ sudo chown root:wheel /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMT
 sudo mv /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver.new /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver
 ```
 
-### 5.4 Install the translator and RADV
+### 5.4 Install the translator, RADV and the shader reader
 
 ```sh
 sudo cp build/libnvmtl_translate.dylib /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS/.tr.new
@@ -253,6 +268,13 @@ sudo mv /Library/GPUBundles/nvmtl/libvulkan_radeon.dylib.new /Library/GPUBundles
 ```
 
 (Keep the previous copies in `~/vermilion-rollback` first, as in 5.3.)
+
+The shader reader (5.2) has its own installer. It checks the files, copies both libraries into the bundle's `air-runtime` folder
+and their licenses into `Contents/Resources/air-runtime`:
+
+```sh
+sudo sh tools/phxctl/air_runtime_install.sh build/air-runtime
+```
 
 Create the shared shader caches, owned by WindowServer's user and writable by nobody else (WindowServer loads what is
 in them as compiled shaders), and a first allow list that lets every process use Metal:
@@ -405,8 +427,14 @@ lists the other exit codes). How the daemon uses it:
 - Its process name must be allowed by `/Library/GPUBundles/nvmtl-allow.txt` (a `*` line or a `metaltest` line), or the
   plugin gives it no device.
 
-The daemon only looks for the `Metal devices: 1` line; the compute check is for you when you run it by hand
-(section 8.1).
+Once the device is there, the daemon runs it one more time and lets it finish (30 s at most). This is the first shader that goes
+through the whole chain: compiled, read, translated, run on the card, checked. The log line starts with `shader check:`.
+
+- `4096/4096 correct`: the desktop attempt goes on.
+- A GPU error, a wrong result or no answer from the card: no desktop, the PC switches off (`the card does not compute right`).
+- The shader did not compile: the log says `NOT PASSED` and the attempt goes on, because before a login that can also
+  be macOS' own compiler service (unverified). If WindowServer then dies, look at the shader reader (5.2) and the
+  translator first.
 
 ## 7. The boot daemon
 
@@ -448,8 +476,9 @@ the bring-up loads the SMU firmware, and loading it again into a running SMU is 
    it creates the kill switch, clears the one-shots and stays on the firmware framebuffer (rebooting first on a squat
    boot). The same for the bring-up mark `/var/db/phxboot.bringup` (set from the bring-up until `NMXAccel` is up):
    the box hung or went down during the bring-up (`previous bring-up did not finish`).
-4. A **desktop-arm boot** is a squat boot or one with `/Library/Vermilion/phxboot-desktop`. On it, the daemon sets `phxfb-boot`
-   (read once by `PhxAMDFB`).
+4. A **desktop-arm boot** is a squat boot or one with `/Library/Vermilion/phxboot-desktop`. On it, the daemon first looks for
+   the parts of section 5 (plugin, translator, RADV, shader reader). When one is missing, it does not start the card: the
+   firmware framebuffer stays and `phxboot-failed` is set (a squat boot reboots onto it). Otherwise it sets `phxfb-boot` (read once by `PhxAMDFB`).
 5. Waits for `phx-build` in ioreg and loads `VermilionAccel.kext` with `kmutil load -p` if the AuxKC did not (without it
    the card is not started). Then it runs the bring-up, `/Library/Vermilion/phxctl/navi31_up.sh`: PSP, SMU, RLC, GART, MES,
    KIQ, compute and gfx queues, then the power saving (both SDMA engines started idle, clock gating), a check that the
@@ -464,8 +493,8 @@ the bring-up loads the SMU firmware, and loading it again into a running SMU is 
      its first write and cancels it only when everything worked.
 6. Without a desktop arm: writes an allow list that gives every app Metal (WindowServer stays on the firmware
    framebuffer), logs `no desktop arm: GOP + Metal for apps` and `done`.
-7. With a desktop arm: touches the in-progress mark, waits for `PhxAMDFB` on the panel and for `metaltest`, refuses if
-   a user is logged in, arms the display pipe and `PhxAGDC`, lights the second monitor (flag), restarts WindowServer
+7. With a desktop arm: touches the in-progress mark, waits for `PhxAMDFB` on the panel and for `metaltest`, tries one
+   shader (section 6), refuses if a user is logged in, arms the display pipe and `PhxAGDC`, lights the second monitor (flag), restarts WindowServer
    **once** so it enumerates the Metal device, then watches 120 s for WindowServer crashes. Three crashes (or no
    WindowServer) = revert: the next boot is on the firmware framebuffer. Success logs `SUCCESS`, removes the mark,
    re-arms `phxfb-squat` for the next boot when `/Library/Vermilion/phxboot-auto` exists, and logs `done`.
@@ -656,9 +685,9 @@ power cycle.
 - The desktop works but is composited on the CPU; apps may still get Metal.
 - `/var/log/phxboot.log` says why: `kill switch present`, `previous attempt did not finish -> GOP`,
   `bring-up refused` (the line before it says why, 7.2), `bring-up FAILED`, `previous bring-up did not finish`,
-  `safe mode`, `VermilionAccel is not loaded`, or `FAIL (<reason>): reverting to GOP` (the reason names the
+  `safe mode`, `VermilionAccel is not loaded`, `no accelerated desktop: ... is missing`, or `FAIL (<reason>): reverting to GOP` (the reason names the
   step: no `phx-build`, `NMXAccel did not start`, `PhxAMDFB never took the panel`, `Metal device never came up`,
-  `a user is logged in`, `AGDC never armed`, `WindowServer crashed/hung N times`). A GPU hang also leaves a dump in
+  `the card does not compute right`, `a user is logged in`, `AGDC never armed`, `WindowServer crashed/hung N times`). A GPU hang also leaves a dump in
   `/var/log/phxhang-<time>/`.
 
 ### 8.5 Recover and re-arm

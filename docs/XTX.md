@@ -106,7 +106,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 231/231 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard) |
+  | `run.sh` | 246/246 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 62/62 |
   | `dettest.sh` | 11/11 |
@@ -114,8 +114,9 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
   | Mutation runners: `b21guard`, `bootflags`, `wsprefs`, `watchsrv`, `relight`, `hotplug0` | every mutation caught |
   | Mutation runner: `bootrate` | 52/56, the same 4 misses as upstream (they need a register dump of the target) |
   | New `unsafe_mut.sh` | 43/43 |
-  | New `upfail_mut.sh` (a bring-up that fails or refuses, the temperature guard) | 22/22 |
+  | New `upfail_mut.sh` (a bring-up that fails or refuses, a missing part of the Metal driver, the shader check, the temperature guard) | 35/35 |
   | New `bringup_test.sh`: the start-up on a simulated card. Every one of its 180 steps fails once, plus wrong answers and heat | 321/321 (78 of them mutations) |
+  | New `airruntime_test.sh`: the shader reader's installer | 19/19 (7 mutations) |
   | New `regguard_test.sh`: what the boot kext refuses to pass on to the card | 104/104 (59 mutations) |
   | New `tempguard_test.sh`: the temperature guard | 118/118 (61 mutations; its rule has 59 more checks of its own) |
 - **Patch 0018 applies with `git am`.** It was tested after 0016 on a stand-in `amdgpu_devices.c` with 0016's exact
@@ -192,6 +193,8 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
 
    Everything lands in `build/`. The single scripts in [BUILD.md](BUILD.md) still work one by one. `all.sh` has built
    everything on macOS 26.7.1 (24 December 2026).
+   The accelerated desktop needs one more piece, the shader reader: `sh scripts/build/llvm.sh`
+   ([INSTALL.md 5.2](INSTALL.md#52-runtime-pieces-vermilion-xtx-does-not-ship); about 12 GB and 30 to 90 minutes; not yet run by this fork).
 3. **Install** following [INSTALL.md](INSTALL.md). Sections 6 and 7 now use `/Library/Vermilion`.
 4. **Pick the monitor and its resolution in OpenCore.** Connect only the monitor you want macOS on while you set this
    up: the GPU firmware (GOP) lights one display at boot, and that is the one Vermilion drives. In `config.plist`, set
