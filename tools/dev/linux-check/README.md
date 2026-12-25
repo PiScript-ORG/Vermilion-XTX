@@ -16,7 +16,7 @@ Results (December 2026, Linux, clang 18):
 | Check | Result |
 |---|---|
 | `kcheck.sh` (with and without `-DPHX_VKBD`) | 6/6 units ok, 0 warnings |
-| `SUITE=run.sh mock.sh` | 276/276 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
+| `SUITE=run.sh mock.sh` | 287/287 (as root; otherwise the `unsafe_*` / `acl_*` scenarios are skipped) |
 | `SUITE=b15test.sh` | 159/159 |
 | `SUITE=m7test.sh` | 66/66 |
 | `SUITE=dettest.sh` | 11/11 |
@@ -41,6 +41,7 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=airruntime_test.sh hostsuite.sh` | 19/19: the shader reader: the functions `llvm.sh` checks for against the ones the plugin looks up, the installer in a fake root; 7 mutations |
 | `SUITE=monitor_test.sh hostsuite.sh` | 35/35: what a monitor says it can show, and the mode taken (`src/display-core/monitor.h`), damaged EDIDs included |
 | `SUITE=displays_test.sh hostsuite.sh` | 57/57: the table of lit monitors that display program, boot kext and accelerator share: places for the pictures, impossible tables, a card that does something else |
+| `SUITE=loadable_test.sh hostsuite.sh` | 6/6: a program's environment does not decide which code the plugin and the video decoder load into it; 12 mutations |
 | `SUITE=vram_test.sh hostsuite.sh` | 3/3: buffers of apps in the card's memory: the pool (647 checks), where it may lie, the clear against a model of the GPU's queue, the places in the kext that keep such a buffer from the CPU and the screen; 45 mutations |
 | `SUITE=dispguard_test.sh hostsuite.sh` | 8/8: what the boot kext lets the display program do (its own code run against made-up requests, 56 mutations) |
 | `python3 -I src/display-core/test/run.py <build> 250` | 286/286: that program, AMD's Display Core in it, on a simulated card behind the kext's own code: 250 random set-ups of one to four monitors, half of them with monitors unplugged and plugged in at random (needs the Linux sources, `src/display-core/README.md`) |

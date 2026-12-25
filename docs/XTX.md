@@ -108,7 +108,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 276/276 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
+  | `run.sh` | 287/287 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 66/66 |
   | `dettest.sh` | 11/11 |
@@ -160,7 +160,7 @@ PolyForm Noncommercial License 1.0.0 (no commercial use), and the translator is 
 ## What you give up to run it (unchanged from upstream)
 
 - `amfi=0x80` (with AMFIPass) turns off library validation for every process. DRM video (Apple TV+, Netflix in
-  Safari) stops working, and third-party apps never get a Microphone or Camera prompt.
+  Safari) does not work (whether because of this is not proven), and third-party apps never get a Microphone or Camera prompt.
 - SIP is relaxed. `csr-active-config` `03 0A 00 00` is the reference machine's value. Upstream says its `0x800` bit
   (unauthenticated root) is only needed for the optional video decoder. Skip that decoder and you can leave the bit off.
 - `ipc_control_port_options=0` weakens a kernel protection of task ports.

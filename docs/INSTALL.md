@@ -40,8 +40,8 @@ Boot-args the stack needs:
 | Boot-arg | Read by | Without it |
 |---|---|---|
 | `phxdebug=1` | `VermilionBoot` (`PE_parse_boot_argn("phxdebug")`) | the debug selectors stay closed, and the whole bring-up (`phxctl`, `mesboot`, `vcn_up.sh`) runs through them: no GPU |
-| `amfi=0x80` | AMFI, with AMFIPass | WindowServer does not load the ad-hoc signed Metal plugin, and the accelerator kext cannot be approved |
-| `ipc_control_port_options=0` | the kernel | part of the AMFIPass setup the accelerator kext was approved with |
+| `amfi=0x80` | AMFI, with AMFIPass | WindowServer, Finder, Safari and every hardened app refuse the ad-hoc signed Metal plugin and the libraries it loads; the boot daemon then does not start the card for a desktop. Whether the accelerator kext can be approved for the first time without it is not known |
+| `ipc_control_port_options=0` | the kernel | belongs to `amfi=0x80`, which makes the kernel take every app for one of Apple's and hold it to Apple's rules for task ports; not tried without |
 
 The upstream reference machine also has `nvaccel=1`. The current `VermilionAccel` build does not read it (the check sits in a
 code path that is compiled only without `NMX_ACCEL`, and `src/vermilion-accel/build.sh` defines `NMX_ACCEL`); it is harmless to
@@ -63,7 +63,8 @@ Boot-args you can add later to switch parts off without uninstalling (all read f
 `amfi=0x80` relaxes Apple Mobile File Integrity for the whole system: library validation is off for every process,
 not only for WindowServer. Side effects seen on the upstream reference machine:
 
-- **FairPlay / DRM-protected playback does not work** (for example Apple TV+ or Netflix in Safari).
+- **FairPlay / DRM-protected playback does not work** (for example Apple TV+ or Netflix in Safari). That this comes from `amfi=0x80`
+  is not proven.
 - **Privacy prompts of third-party apps are denied without a prompt.** tccd logs
   `CS_PLATFORM_BINARY set but not AppleSigned; prompt policy is Deny` and the app never shows up in System Settings >
   Privacy & Security > Microphone or Camera. The Screen & System Audio Recording pane still has a **+** button, so apps
@@ -524,6 +525,7 @@ stated.
 | `phxboot-uclk` (value: MHz, e.g. `456`) | after the bring-up and after `done` | memory clock hard minimum, against a picture that glitches when the memory clock switches under GPU load. It costs power at idle and has nothing to do with heat |
 | `phxboot-m7-aocmodes` or `phxboot-m7-aoc144` | before the claim | head 0 lists the DisplayPort monitor's 60 and 144 Hz modes |
 | `phxboot-displays` (empty, or `boot` = only the monitor with the boot picture) | after the bring-up, desktop boots | **never run on a real card yet.** `phxdisplay` lights up to four monitors with AMD's own display code, before macOS uses the card; its output is in `phxdisplay.log`. `phxboot-uclk`, `-m7*`, `-aoc-rate`, `-hotplug*`, `-gamma`, `-dpwatch` and `-b15` are then ignored. If it fails after it changed something, the PC switches off and the flag becomes `phxboot-displays.failed`, so it is not tried again until you rename it back. Start with `boot`. Kext, accelerator and Metal plugin must come from the same build |
+| `phxboot-anylib` | desktop arm | go on although neither `amfi=0x80` is set nor an exception for our files is installed. Without it the daemon leaves the card alone then: macOS would refuse the Metal plugin in WindowServer, which `metaltest` cannot notice |
 | `phxboot-vram` (names of apps, separated by commas; empty = every app) | after `done`, desktop boot | **not yet run on this fork's cards** (the code it is based on runs on another RX 7900 XTX: 841 instead of 43 GB/s). Textures and render targets of apps that start from then on live in the card's own memory. The kext first tests clearing that memory (`sysctl debug.phxbo_vram_selftest`, 1 = passed); without a pass, and whenever there is no room, they stay in the PC's memory. WindowServer only when it is named. `sysctl debug.phxbo_vram_stat` shows how it goes |
 | `phxboot-m7` | desktop arm | the second monitor at boot (`m7_boot.sh light` before the arm, `bind` after it); any failure = one monitor this boot |
 | `phxboot-aoc-rate` (value: `144`, `60` or `last`) | desktop arm, before the restart | puts the DisplayPort monitor at 144 Hz before the WindowServer restart. Needs the head-0 mode list flag and `phxboot-b15` (plus `phxboot-b15-2pipe` with two monitors, `phxboot-m7` with one); `last` = the rate remembered in `phxboot-rate-last` |

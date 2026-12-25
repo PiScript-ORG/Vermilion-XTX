@@ -369,6 +369,22 @@ metal_missing(){ local m=$BUNDLES/NVMTLDriver.bundle/Contents/MacOS n=$BUNDLES/n
   elif ! [ -s "$n/libvulkan_radeon.dylib" ] && ! [ -s "$n/libvulkan.dylib" ]; then echo "the Vulkan driver ($n/libvulkan_radeon.dylib)"
   elif ! { [ -s "$m/air-runtime/libLLVM.dylib" ] && [ -s "$m/air-runtime/libzstd.1.dylib" ]; } && ! [ -x "$n/air-opt" ]; then
     echo "the shader reader ($m/air-runtime: libLLVM.dylib and libzstd.1.dylib)"; fi; }
+# macOS loads our own files into its programs only when its library check lets them pass: with the boot-arg amfi (bit 0x80), or an
+# exception for exactly these files that says it is installed (debug.phxtrust_stat). metaltest cannot tell: it is no program of
+# Apple's, so it gets a device where WindowServer would be refused, and the card would run for nothing. The file
+# phxboot-anylib = go on all the same.
+libs_refused(){ local w v
+  [ -e "$G/phxboot-anylib" ] && return 1
+  case "$(sysctl -n debug.phxtrust_stat 2>/dev/null)" in state=installed*) return 1;; esac
+  for w in $(sysctl -n kern.bootargs 2>/dev/null); do case "$w" in
+    amfi_get_out_of_my_way=1|amfi_get_out_of_my_way=0x1) return 1;;
+    amfi=*) v=${w#amfi=}; case "$v" in ''|*[!0-9a-fA-Fx]*) ;; 0x*|[0-9]*) [ $(( ${v} & 0x80 )) != 0 ] 2>/dev/null && return 1;; esac;; esac; done
+  return 0; }
+if [ $DESK = 1 ] && libs_refused; then
+  echo "no accelerated desktop: macOS' library check is on and would refuse the Metal plugin in WindowServer, so the card is not started (docs/INSTALL.md 1)"
+  [ $SQUAT = 1 ] && m2_fail "macOS would refuse the Metal plugin"
+  touch "$FAILF"; rm -f "$DESKTOP"; release; exit 0
+fi
 if [ $DESK = 1 ] && MISSING=$(metal_missing) && [ -n "$MISSING" ]; then
   echo "no accelerated desktop: $MISSING is missing, so the card is not started (docs/INSTALL.md 5)"
   [ $SQUAT = 1 ] && m2_fail "a part of the Metal driver is missing"
