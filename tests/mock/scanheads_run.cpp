@@ -23,7 +23,7 @@ void nvmtl_vk_heads_stop(const char *);
 int nvmtl_vk_heads_all_on(void);
 int nvmtl_vk_screen_size(uint32_t, uint32_t);
 int plugin_state(unsigned); uint64_t plugin_presents(unsigned);
-extern int fake_import_fails_w, fake_hang_w, fake_no_exports; extern unsigned fake_gpu_us; extern std::atomic<int> fake_bad;
+extern int fake_import_fails_w, fake_hang_w, fake_no_exports; extern unsigned fake_gpu_us; extern std::atomic<int> fake_bad, fake_gpu_hold;
 }
 using namespace phxscan;
 static int gPass, gFail;
@@ -175,9 +175,10 @@ int main(int argc, char **argv) {
         check(nvmtl_vk_screen_size(640, 400) && !nvmtl_vk_screen_size(641, 400), "the monitors' sizes are known");
         desktop(20, 1, true); check(all(gFrame, 1, 400), "a video on one monitor");
         if (M == 15) check(shows(3) == static_cast<long>(gFrame - 20), "next to three still ones");
-        // faster than the screens, and then nothing: the last frame has to come up
-        for (int k = 0; k < 40; k++) { gFrame++; for (unsigned h = 0; h < 4; h++) if (M >> h & 1) { Surface &s = *gSurf[h][gFrame % 3]; draw(s, h, gFrame); nvmtl_vk_heads_present(&s, s.id, s.px, gPic[h].width, gPic[h].height, s.pitch, 0, 1); transaction(h, s); } }
-        check(all(gFrame, M, 150), "frames faster than the screen: the last one is shown");
+        // faster than the screens, and then nothing: the last frame has to come up. The GPU stands still for the last five, so they find
+        // no free slot however slow this machine is
+        for (int k = 0; k < 40; k++) { if (k == 35) fake_gpu_hold = 1; gFrame++; for (unsigned h = 0; h < 4; h++) if (M >> h & 1) { Surface &s = *gSurf[h][gFrame % 3]; draw(s, h, gFrame); nvmtl_vk_heads_present(&s, s.id, s.px, gPic[h].width, gPic[h].height, s.pitch, 0, 1); transaction(h, s); } }
+        fake_gpu_hold = 0; check(all(gFrame, M, 150), "frames faster than the screen: the last one is shown");
         for (unsigned h = 0; h < 4; h++) if (M >> h & 1) check(!gAccel[h].takes && plugin_state(h) == 1, "and nobody gave up");
         const uint64_t before = plugin_presents(0);
         ms(1300); { std::lock_guard<std::mutex> l(gHeadLock[0]); check(now() - gHead[0].lastCall < 1200000000ull, "a still desktop: the engine keeps calling"); } check(plugin_presents(0) == before, "and presents nothing");

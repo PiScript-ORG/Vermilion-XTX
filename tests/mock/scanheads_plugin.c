@@ -47,7 +47,7 @@ struct dset { struct buf *s, *d; };
 struct fence { atomic_int done; };
 struct job { struct cbuf *c; struct fence *f; };
 static struct job q_[64]; static unsigned qr, qw; static pthread_mutex_t ql = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t qc = PTHREAD_COND_INITIALIZER;
-int fake_hang_w; unsigned fake_gpu_us = 300;
+int fake_hang_w; unsigned fake_gpu_us = 300; atomic_int fake_gpu_hold;
 static void *gpu(void *a)
 {
     (void)a;
@@ -55,7 +55,7 @@ static void *gpu(void *a)
         pthread_mutex_lock(&ql); while (qr == qw) pthread_cond_wait(&qc, &ql); struct job j = q_[qr % 64]; pthread_mutex_unlock(&ql);
         const uint32_t *pc = j.c->pc;
         if (fake_hang_w != (int)pc[0]) {
-            usleep(fake_gpu_us);
+            usleep(fake_gpu_us); while (atomic_load(&fake_gpu_hold)) usleep(50);
             if (j.c->x * 8 < pc[0] || j.c->y * 8 < pc[1]) atomic_fetch_add(&fake_bad, 1);
             uint32_t *d = kernel_slot(j.c->d->handle);
             for (uint32_t y = 0; d && y < pc[1]; y++) for (uint32_t x = 0; x < pc[0]; x++) d[y * pc[3] + x] = j.c->s->p[y * pc[2] + x];
