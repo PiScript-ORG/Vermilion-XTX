@@ -54,7 +54,8 @@ fc_world() {
   W=$(mktemp -d "$T/w.XXXXXX") && [ -d "$W" ] || exit 1
   export FAKE=$W/card; mkdir -p "$FAKE" "$W/bin" "$W/sbin" "$W/root/phxctl" "$W/root/fw/navi31"; : > "$FAKE/log"
   # every dword of the firmware file is its own offset, so the log shows which piece was sent
-  [ -s "$T/fw.bin" ] || python3 -I -c 'import struct,sys; sys.stdout.buffer.write(struct.pack("<175000I", *range(0, 700000, 4)))' > "$T/fw.bin"
+  # (whole at once: the worlds share it, and the first ones are made at the same time)
+  [ -s "$T/fw.bin" ] || { python3 -I -c 'import struct,sys; sys.stdout.buffer.write(struct.pack("<175000I", *range(0, 700000, 4)))' > "$W/fw.bin" && mv -f "$W/fw.bin" "$T/fw.bin"; }
   FC_SUM=$(fc_md5 "$T/fw.bin")
   local s; for s in bringup_navi31.sh navi31_up.sh; do fc_copy "$s" phxctl; done
   for s in gfx_cg.sh sdma_idle.sh uclk.sh; do fc_copy "$s" .; done
