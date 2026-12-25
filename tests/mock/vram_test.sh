@@ -36,6 +36,7 @@ glue() {   # glue <kext directory>: every place that has to know such a buffer
   has stuck_off    "$(fn 'phxvram::Fill PhxBringup::vramFill' "$v")" 'if (r == phxvram::kFillStuck) { gVramStuck = true;'
   has test_first   "$(fn 'static int phxBoVramSysctl' "$v")" 'if (v == 1 && (gBoVramSelftest != 1 || gVramStuck)) return EPERM;'
   has root         "$(fn 'static int phxBoVramSysctl' "$v")" 'if (proc_suser(req->p)) return EPERM;'
+  has only_idle    "$(fn 'IOReturn PhxBringup::gpuSubmitKernelIb' "$v")" 'if (q.head != q.tail) { IOLockUnlock(gpuLock); return kIOReturnBusy; }'
   has no_app_vmid  "$(fn 'IOReturn PhxBringup::gpuSubmitKernelIb' "$v")" 'q.fvmid[q.tail & 63] = 0;'
   has no_registers "$(grep -c 'wreg(' "$v")" 0
   echo "$bad"; [ -z "$bad" ]; }
@@ -76,8 +77,14 @@ mut bios_below $H 'r.hi > base && ' ''
 mut too_little $H 'if (end < base + kMinPool)' 'if (end < base)'
 mut fill_beyond $H ' || bytes > vramBytes - off' ''
 mut fill_start $H 'off > vramBytes || ' ''
-mut one_buffer $H '(*turn)++ % kIbs' '(*turn)++ % 1'
-mut no_wait $H '!e.passed(seq);' 'false;'
+mut one_buffer $H '*turn % kIbs' '*turn % 1'
+mut same_turn $H '        ++*turn;
+' ''
+mut waits_behind $H 'if ((q = e.idle()) != kNoQueue) {' 'if ((q = e.idle()) != kNoQueue || (q = 0, true)) {'
+mut never_waits $H 'if (t > moment) return kFillBusy;' 'return kFillBusy;'
+mut always_waits $H 'if (t > moment) return kFillBusy;' ''
+mut wrong_sync $H 'value, e.gfx(q));' 'value, false);'
+mut no_wait $H '!e.passed(q, seq);' 'false;'
 mut no_patience $H 'if (t > kPatienceNs) return kFillStuck;' 'if (t > kPatienceNs) return kFilled;'
 mut same_place $H '        off += n;
 ' ''
@@ -102,6 +109,8 @@ mut g_uncleared phx_vram.cpp 'const phxvram::Fill r = vramFill(off, size, 0);' '
 mut g_stuck_reused phx_vram.cpp 'if (r == phxvram::kFillStuck) OSIncrementAtomic64(&gVramLeaked);
         else vramFree(off, bytes);' 'vramFree(off, bytes);'
 mut g_untested phx_vram.cpp 'if (v == 1 && (gBoVramSelftest != 1 || gVramStuck)) return EPERM;' ''
+mut g_behind_apps phx_vram.cpp '    if (q.head != q.tail) { IOLockUnlock(gpuLock); return kIOReturnBusy; }
+' ''
 mut g_any_vram phx_scan.cpp '!vramInPool(vramOff, size) && (!displaysLit()' '(!displaysLit()'
 mut g_scan phx_scan_heads.cpp 'b->host || b->vram || b->scanSlot' 'b->host || b->scanSlot'
 wait; caught=0; total=0

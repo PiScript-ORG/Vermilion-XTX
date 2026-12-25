@@ -617,6 +617,11 @@ aoc_boot(){ [ -e "$AOCRATE" ] || return 0
   sh "$G/b15_boot.sh" aocback 2>&1; return 0; }
 # Buffers of apps in the card's own memory (kext b137, debug.phxbo_vram), when $G/phxboot-vram exists: names of processes, separated
 # by commas, or nothing = every app. After the desktop is up: the kext tests clearing first, apps that start later get it.
+# As with displays_light the flag is away while it is tried: a crash in the test, or in the first minutes of the apps that use it,
+# leaves phxboot-vram.failed, and the next boot does without. vram_keep puts it back: after five quiet minutes, or when the PC is
+# shut down in an orderly way before that.
+VRAMTRY=0; VRAMKEEP=${PHXBOOT_VRAM_KEEP:-20}   # rounds of watch_hangs, 15 s each
+vram_keep(){ [ $VRAMTRY = 1 ] || return 0; VRAMTRY=0; mv -f "$G/phxboot-vram.failed" "$G/phxboot-vram"; sync; }
 vram_boot(){ local v r
   [ -e "$G/phxboot-vram" ] || return 0
   [ $DESK = 1 ] || { echo "vram: not a desktop boot: skip"; return 0; }
@@ -624,10 +629,12 @@ vram_boot(){ local v r
   case "$v" in *[!A-Za-z0-9._,*-]*) echo "vram: $G/phxboot-vram holds something else than names: off"; return 0;; esac
   [ ${#v} -le 127 ] || { echo "vram: the list of names is too long: off"; return 0; }
   sysctl -n debug.phxbo_vram_selftest >/dev/null 2>&1 || { echo "vram: a boot kext before b137: off"; return 0; }
+  mv -f "$G/phxboot-vram" "$G/phxboot-vram.failed" || { echo "vram: $G/phxboot-vram cannot be moved: not tried"; return 0; }
+  sync; VRAMTRY=1
   sysctl -w debug.phxbo_vram_selftest=1 >/dev/null 2>&1; r=$(sysctl -n debug.phxbo_vram_selftest 2>/dev/null)
-  [ "$r" = 1 ] || { echo "vram: the test of clearing video memory reads '$r', not 1: buffers stay in the PC's memory"; sysctl -n debug.phxbo_vram_stat 2>/dev/null; return 0; }
+  [ "$r" = 1 ] || { echo "vram: the test of clearing video memory reads '$r', not 1: buffers stay in the PC's memory"; sysctl -n debug.phxbo_vram_stat 2>/dev/null; vram_keep; return 0; }
   if sysctl -w "debug.phxbo_vram_proc=$v" >/dev/null 2>&1 && sysctl -w debug.phxbo_vram=1 >/dev/null 2>&1; then echo "vram: on for $v (test passed)"
-  else echo "vram: refused: buffers stay in the PC's memory"; fi; }
+  else echo "vram: refused: buffers stay in the PC's memory"; vram_keep; fi; }
 cg_boot(){
   [ -e "$G/gfx_cg.sh" ] || { echo "cg: $G/gfx_cg.sh missing"; return 0; }
   echo "cg: $(PHXCTL=$PHXCTL sh "$G/gfx_cg.sh" on 2>&1 | tail -1 | cut -c1-120)"; }
@@ -756,7 +763,7 @@ if [ $DESK = 1 ]; then
   pgrep -qx WindowServer || m2_fail "no WindowServer after the restart"
   echo "SUCCESS at $(date '+%T'): WindowServer pid $(pgrep -x WindowServer), frames=$(sysctl -n debug.nvaccel_iop_ok 2>/dev/null) -- accelerated desktop survived"
   # the session's shutdown TERM: login-window guard ON for the next boot's first loginwindow, then die of the TERM as before
-  trap 'b21_on "shutdown (TERM)"; trap - TERM; kill -TERM $$' TERM; rm -f "$MARK"
+  trap 'b21_on "shutdown (TERM)"; vram_keep; trap - TERM; kill -TERM $$' TERM; rm -f "$MARK"
   rm -f "$FAILF"
   if [ -e "$AUTO" ]; then rearm "phxboot-auto present"; fi
   sync
@@ -819,6 +826,7 @@ watch_hangs(){ local base n now first=0 wsp p c silent=0 it=0
     it=$((it+1)); [ -n "${PHXBOOT_WATCH_MAX:-}" ] && [ $it -gt "$PHXBOOT_WATCH_MAX" ] && return 0
     guard_check
     displays_check
+    [ $it -lt "$VRAMKEEP" ] || vram_keep
     dpwatch_check   # 11-03 S3: the DP stream watcher's new STUCK / recovery / fix events into this log
     p=$(wspid)
     if [ -n "$p" ] && [ -n "$wsp" ] && [ "$p" != "$wsp" ]; then
@@ -835,3 +843,4 @@ watch_hangs(){ local base n now first=0 wsp p c silent=0 it=0
     [ $((now-first)) -gt 300 ] && { base=$(ls "$DR" 2>/dev/null | grep -c '^WindowServer-.*\.ips$'); silent=0; first=0; }
   done; }
 [ "${PHXBOOT_NO_WATCH:-0}" = 1 ] || { [ $DESK = 1 ] && watch_hangs; }
+[ "${PHXBOOT_NO_WATCH:-0}" != 1 ] || vram_keep   # nobody would look after it

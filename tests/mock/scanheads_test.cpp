@@ -164,8 +164,21 @@ static void cpuSide() {
     r.p.vblank(); check(r.p.up(2) == Pipes::kFb + kPic[1].b, "is on the screen");
     check(r.h[1].cpuFlip(r.io, Pipes::kFb + kPic[2].a, false) == kBad && r.h[1].cpuFlip(r.io, Pipes::kFb + slotOffset(1, 0), false) == kBad && r.h[1].cpuFlip(r.io, Pipes::kFb, false) == kBad && r.h[1].cpuFlip(r.io, 0, false) == kBad && r.p.writes[2] == 3, "another head's picture, a slot, anything else: refused");
     check(r.h[2].cpuFlip(r.io, Pipes::kFb, false) == kBad, "no back buffer is not address 0");
-    check(r.h[0].cpuFlip(r.io, Pipes::kFb + 16 * kMiB, false) == kOk && r.h[1].cpuFlip(r.io, Pipes::kFb + 16 * kMiB, false) == kBad && kHead0Back == phxhead::flipBRange(0).lo, "the console's back buffer at 16 MiB is head 0's");
+    check(r.h[0].cpuFlip(r.io, Pipes::kFb + 16 * kMiB, false) == kOk && r.h[1].cpuFlip(r.io, Pipes::kFb + 16 * kMiB, false) == kBad && PHX_DISPLAY_CONSOLE_BACK == phxhead::flipBRange(0).lo && PHX_DISPLAY_CONSOLE_END == phxhead::flipBRange(0).hi, "the console's back buffer at 16 MiB is head 0's");
     { Rig s; s.h[0].pic.height = 2200; check(s.h[0].cpuFlip(s.io, Pipes::kFb + 16 * kMiB, false) == kBad, "which a larger console does not have"); }
+    // every size of a boot picture: the one place for its back buffer is taken, no other
+    { bool right = true; unsigned with = 0;
+      for (uint32_t pitch = 2560; pitch <= 32768; pitch += 1024)
+          for (uint32_t lines = 480; lines <= 4320; lines += 120) {
+              Rig s; s.h[0].pic.pitch = pitch; s.h[0].pic.height = lines;
+              const uint64_t b = phx_display_console_back(static_cast<uint64_t>(pitch) * lines);
+              with += b != 0;
+              for (uint64_t at = 2 * kMiB; at < 64 * kMiB; at += 2 * kMiB) right &= s.h[0].cpuPicture(Pipes::kFb + at) == (at == b);
+              right &= s.h[0].cpuPicture(Pipes::kFb) && !s.h[1].cpuPicture(Pipes::kFb + 20 * kMiB);
+          }
+      check(right && with > 300, "the console's back buffer, for every size of the picture");
+      { Rig n; const uint64_t b = phx_display_console_back(static_cast<uint64_t>(kPic[2].pitch) * kPic[2].height); check(!kPic[2].b && !n.h[2].cpuPicture(Pipes::kFb + (b ? b : PHX_DISPLAY_CONSOLE_BACK)), "another head without a back buffer does not get the console's"); }
+      Rig s; s.h[0].pic.pitch = 13824; s.h[0].pic.height = 1440; check(s.h[0].cpuFlip(s.io, Pipes::kFb + 20 * kMiB, false) == kOk, "3440x1440: at 20 MiB"); }
     r.p.vblank(); r.get(1, &kA); r.three(1, &kA);
     check(r.h[1].cpuFlip(r.io, r.a(1), false) == kBusy && r.h[1].cpuFlip(r.io, r.a(1), true) == kBusy && r.p.writes[2] == 3, "while a client has the head: never both");
     // the hand-over back: the last frame stays until a whole new one is there

@@ -57,6 +57,19 @@ static const struct { uint64_t lo, hi; } phx_display_room[] = {          // free
    {240 * PHX_DISPLAY_MIB, 256 * PHX_DISPLAY_MIB},    // after the page tables
 };
 #define PHX_DISPLAY_CONSOLE_END (48 * PHX_DISPLAY_MIB)                   // entry 0: the console, its back buffer, the GPU-present slots
+#define PHX_DISPLAY_CONSOLE_BACK (16 * PHX_DISPLAY_MIB)
+
+// Entry 0's back buffer, which the table does not name: at 16 MiB, or right after a larger picture (in steps of 2 MiB), when it
+// ends before 48 MiB; 0 = there is none. Both kexts ask here: the accelerator, which draws into it, and the boot kext, which
+// lets no pipe show anything it does not know.
+static inline uint64_t phx_display_console_back(uint64_t size)
+{
+   const uint64_t step = 2 * PHX_DISPLAY_MIB;
+   if (!size || size > PHX_DISPLAY_CONSOLE_END)
+      return 0;
+   const uint64_t after = (size + step - 1) / step * step, at = after > PHX_DISPLAY_CONSOLE_BACK ? after : PHX_DISPLAY_CONSOLE_BACK;
+   return size <= PHX_DISPLAY_CONSOLE_END - at ? at : 0;
+}
 
 static inline bool phx_display_overlap(uint64_t a, uint64_t an, uint64_t b, uint64_t bn) { return a < b + bn && b < a + an; }
 static inline uint64_t phx_display_round(uint64_t v) { return (v + PHX_DISPLAY_ALIGN - 1) / PHX_DISPLAY_ALIGN * PHX_DISPLAY_ALIGN; }
@@ -131,7 +144,7 @@ static inline const char *phx_displays_wrong(const struct phx_displays *t, uint6
             continue;
          bool room = false;
          for (unsigned r = 0; r < sizeof phx_display_room / sizeof phx_display_room[0]; r++)
-            room |= at >= phx_display_room[r].lo && at + size <= phx_display_room[r].hi;
+            room |= at >= phx_display_room[r].lo && at < phx_display_room[r].hi && size <= phx_display_room[r].hi - at;   // at + size could wrap
          if (!room || at % PHX_DISPLAY_ALIGN || at + size > window)
             return "a picture outside the room for pictures";
          for (unsigned j = 1; j <= i; j++) {

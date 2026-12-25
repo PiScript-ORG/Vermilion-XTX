@@ -214,12 +214,24 @@ struct Processor {
     uint64_t roomMc, roomSize;          // the memory it may use: MC address and size
     uint32_t base[4], low[4], high[4];  // CW3..CW6 as written last
     uint32_t low5, high5;
+    uint32_t top[4], top5;              // bit 31 = open. An open window can be moved: looked at again before the processor starts
     uint64_t queueMc;                   // where CW4 put the command queue, 0 = nowhere yet
     bool running;                       // out of reset
 
     bool inRoom(uint32_t hi, uint32_t lo, uint64_t size) const {
         const uint64_t mc = static_cast<uint64_t>(hi) << 32 | lo;
         return roomSize && mc >= roomMc && mc - roomMc < roomSize && size <= roomSize - (mc - roomMc);
+    }
+    bool window(unsigned n, uint32_t end) const {    // CW3 + n, up to `end` (as in its TOP register), in the room
+        const uint32_t last = end & 0x1FFFFFFFu, first = base[n] & 0x1FFFFFFFu;
+        return last > first && base[n] && inRoom(high[n], low[n], last - first + 1ull);
+    }
+    bool window5(uint32_t end) const { return inRoom(high5, low5, (end & 0x1FFFFFFFu) + 1ull); }
+    bool windowsStand() const {
+        for (unsigned n = 0; n < 4; n++)
+            if (top[n] >> 31 && !window(n, top[n]))
+                return false;
+        return !(top5 >> 31) || window5(top5);
     }
 };
 
@@ -243,6 +255,8 @@ inline Why regWrite(uint32_t reg, uint32_t v, Processor &p) {
     if (reg == kCntl2) {                // bit 0: soft reset
         if (!(v & 1u) && !p.queueMc)
             return kQueue;
+        if (!(v & 1u) && !p.windowsStand())
+            return kWindow;
         p.running = !(v & 1u);
         return kOk;
     }
@@ -260,8 +274,12 @@ inline Why regWrite(uint32_t reg, uint32_t v, Processor &p) {
         return v == kQueueBytes ? kOk : kQueue;
     if (reg == kRegion5Offset) { p.low5 = v; return kOk; }
     if (reg == kRegion5OffsetHigh) { p.high5 = v; return kOk; }
-    if (reg == kRegion5Top)
-        return !(v >> 31) || p.inRoom(p.high5, p.low5, (v & 0x1FFFFFFFu) + 1ull) ? kOk : kWindow;
+    if (reg == kRegion5Top) {
+        if (v >> 31 && !p.window5(v))
+            return kWindow;
+        p.top5 = v;
+        return kOk;
+    }
     if (reg >= kCwBase && reg < kCwBase + 4) {
         const unsigned n = reg - kCwBase;
         if (v != 0x63000000u + (n << 24))   // DMUB_CW3_BASE..CW6
@@ -279,15 +297,18 @@ inline Why regWrite(uint32_t reg, uint32_t v, Processor &p) {
     if (reg >= kCwTop && reg < kCwTop + 4) {   // the end, and bit 31 opens it
         const unsigned n = reg - kCwTop;
         const uint32_t end = v & 0x1FFFFFFFu, begin = p.base[n] & 0x1FFFFFFFu;
-        if (!(v >> 31))
+        if (!(v >> 31)) {
+            p.top[n] = v;
             return kOk;
-        if (end <= begin || !p.base[n] || !p.inRoom(p.high[n], p.low[n], end - begin + 1ull))
+        }
+        if (!p.window(n, v))
             return kWindow;
         if (n == 1) {
             if (end - begin < 2 * kQueueBytes)
                 return kQueue;
             p.queueMc = static_cast<uint64_t>(p.high[n]) << 32 | p.low[n];
         }
+        p.top[n] = v;
         return kOk;
     }
     return kRegister;

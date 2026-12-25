@@ -397,11 +397,12 @@ static void watch(struct dc *dc, struct want *w, unsigned n, struct phx_displays
 				p->back = false;
 				p->bad = 0;
 				p->next = dcx_time_ns() + 2 * SECOND;
-			} else if (++p->tries >= 6) {
-				printf("%s: does not take the signal: left alone until it is plugged in again\n", x->d.name);
-				p->done = true;
-			} else
+			} else if (++p->tries < 6)
 				p->next = dcx_time_ns() + (SECOND << p->tries);
+			else {			/* asleep perhaps: it may wake up without a word */
+				if (p->tries == 6) printf("%s: does not take the signal: tried once a minute from now on\n", x->d.name);
+				p->next = dcx_time_ns() + 60 * SECOND;
+			}
 		}
 	}
 	printf("phxdisplay: ends, the monitors stay as they are\n");

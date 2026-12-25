@@ -1473,8 +1473,11 @@ static void hfFire(thread_call_param_t p0, thread_call_param_t)
     }
     bool up = false;
     IOLockLock(x.copy);
+    IOLockLock(x.lock);
+    const bool newest = x.seq == seq;   // macOS may have handed over and copied a newer one since: this one must not go over it
+    IOLockUnlock(x.lock);
     NVAccel *a = NVAccel::gAccel;
-    const IOReturn r = a ? pipe->copyFrame(a, fb, head, s, nullptr, &up) : kIOReturnNotAttached;
+    const IOReturn r = !newest ? kIOReturnSuccess : a ? pipe->copyFrame(a, fb, head, s, nullptr, &up) : kIOReturnNotAttached;
     IOLockUnlock(x.copy);
     if (up) x.late++;
     if (up || r != kIOReturnSuccess) hfDrop(x, seq);

@@ -68,28 +68,39 @@ struct PhxFillEnv {
     PhxBringup *p;
     volatile uint8_t *bar;
     uint64_t mc;
-    PhxBringup::GpuQueue *q;
     uint32_t *ib(unsigned slot) { return const_cast<uint32_t *>(reinterpret_cast<volatile uint32_t *>(bar + PHX_VRAM_CLEARIB_OFF + slot * 4ull * phxvram::kIbDwords)); }
     uint64_t ibMc(unsigned slot) const { return mc + PHX_VRAM_CLEARIB_OFF + slot * 4ull * phxvram::kIbDwords; }
-    bool gfx() const { return q->gfx; }
-    bool send(unsigned slot, uint32_t dw, uint64_t *seq) {
+    unsigned idle() const {   // the compute queue first, as on the card this was measured on: apps leave it alone most of the time
+        for (unsigned i = 0; i < 2; i++) {
+            const PhxBringup::GpuQueue &q = p->gq[i];
+            const uint32_t tail = q.tail;
+            if (q.ready && (q.head == tail || p->queueFence(q) >= q.fseq[(tail - 1) & 63])) return i;
+        }
+        return phxvram::kNoQueue;
+    }
+    bool gfx(unsigned q) const { return p->gq[q].gfx; }
+    bool send(unsigned q, unsigned slot, uint32_t dw, uint64_t *seq) {
         __asm__ __volatile__("sfence" ::: "memory");   // BAR0 is write-combined, as for gpuSubmit's ring
         (void)*reinterpret_cast<volatile uint32_t *>(ib(slot) + dw - 1);
         p->hdpFlush();
-        return p->gpuSubmitKernelIb(*q, ibMc(slot), dw, seq) == kIOReturnSuccess;
+        return p->gpuSubmitKernelIb(p->gq[q], ibMc(slot), dw, seq) == kIOReturnSuccess;
     }
-    bool passed(uint64_t seq) const { return q->ready && p->queueFence(*q) >= seq; }
+    bool passed(unsigned q, uint64_t seq) const { return p->gq[q].ready && p->queueFence(p->gq[q]) >= seq; }
     uint64_t ns() const { return phxNowNs(); }
-    void rest(uint64_t waited) { if (waited < 200000ull) IODelay(10); else IOSleep(1); }
+    void rest(uint64_t waited) {
+        if (waited < 200000ull) { IODelay(10); return; }
+        p->recoverPoll();   // b127: an app that hangs both queues is dealt with here too (gpuLock is not held)
+        IOSleep(1);
+    }
 };
 
-phxvram::Fill PhxBringup::vramFill(uint64_t off, uint64_t bytes, uint32_t value) {
+phxvram::Fill PhxBringup::vramFill(uint64_t off, uint64_t bytes, uint32_t value, uint64_t momentNs) {
     if (!gClearLock || !fbAper || !gpuReady() || gVramStuck) return phxvram::kFillBusy;
     phxvram::Fill r = phxvram::kFillBusy;
     IOLockLock(gClearLock);
-    if (!gVramStuck) {   // the compute queue, as on the card this was measured on: an app's long frame does not hold it up
-        PhxFillEnv e{this, reinterpret_cast<volatile uint8_t *>(fbAper->getVirtualAddress()), fbMcBase, gq[0].ready ? &gq[0] : &gq[1]};
-        r = phxvram::fill(e, &gVramTurn, fbMcBase, fbSize, off, bytes, value);
+    if (!gVramStuck) {
+        PhxFillEnv e{this, reinterpret_cast<volatile uint8_t *>(fbAper->getVirtualAddress()), fbMcBase};
+        r = phxvram::fill(e, &gVramTurn, fbMcBase, fbSize, off, bytes, value, momentNs);
         if (r == phxvram::kFillStuck) {
             gVramStuck = true;
             IOLog("PhxBringup: clearing %llu KiB of video memory at 0x%llx did not end in 2 s: buffers in video memory are off until the next boot\n", bytes >> 10, off);
@@ -100,21 +111,14 @@ phxvram::Fill PhxBringup::vramFill(uint64_t off, uint64_t bytes, uint32_t value)
 }
 
 // One command buffer of the kext's own at VMID 0, then the fence, as gpuSubmit writes them. VMID 0 is how amdgpu runs its own
-// (the ring's IB test). K-08: waits for room without holding gpuLock.
+// (the ring's IB test). Only on a queue with nothing to do (PhxVramFill.h): kIOReturnBusy otherwise, nothing is written then.
 IOReturn PhxBringup::gpuSubmitKernelIb(GpuQueue &q, uint64_t ibMc, uint32_t ibDw, uint64_t *seqOut) {
     if (!ibDw || ibDw > 0xFFFFFu || (ibMc & 3)) return kIOReturnBadArgument;
-    const uint32_t need = 4 + 8;
     IOLockLock(gpuLock);
-    for (int spin = 0;; spin++) {
-        if (!q.ready) { IOLockUnlock(gpuLock); return kIOReturnNotReady; }
-        const uint64_t done = queueFence(q);
-        while (q.head != q.tail && q.fseq[q.head & 63] <= done) { q.doneEnd = q.fend[q.head & 63]; q.head++; }
-        if (q.tail - q.head < 63 && q.wptr + need - q.doneEnd <= q.ringDw - 16) break;
-        IOLockUnlock(gpuLock);
-        if (spin >= kSubmitWaitMs) return kIOReturnBusy;
-        IOSleep(1);
-        IOLockLock(gpuLock);
-    }
+    if (!q.ready) { IOLockUnlock(gpuLock); return kIOReturnNotReady; }
+    const uint64_t done = queueFence(q);
+    while (q.head != q.tail && q.fseq[q.head & 63] <= done) { q.doneEnd = q.fend[q.head & 63]; q.head++; }
+    if (q.head != q.tail) { IOLockUnlock(gpuLock); return kIOReturnBusy; }
     uint32_t k = 0;
     ringPut(q, k++, 0xC0023F00);                                   // INDIRECT_BUFFER
     ringPut(q, k++, static_cast<uint32_t>(ibMc) & ~3u);
@@ -158,8 +162,7 @@ uint64_t PhxBringup::vramBuffer(uint64_t bytes) {
     const uint64_t size = phxvram::sizeFor(bytes);
     const phxvram::Fill r = vramFill(off, size, 0);
     if (r != phxvram::kFilled) {
-        // stuck: the GPU may still write there, so nobody gets the range again. Only the first pieces may have been cleared
-        // when the queue was busy: those are done with.
+        // stuck: the GPU may still write there, so nobody gets the range again. Busy: the pieces that were sent are done with
         if (r == phxvram::kFillStuck) OSIncrementAtomic64(&gVramLeaked);
         else vramFree(off, bytes);
         OSIncrementAtomic64(&gVramFallbacks);
@@ -179,13 +182,14 @@ uint64_t PhxBringup::vramBuffer(uint64_t bytes) {
 int PhxBringup::vramSelftest() {
     if (!fbAper || !gpuReady() || !gVramLock || gBoVram) return -1;
     if (!vramTotal()) return -5;
+    const uint64_t wait = 2000000000ull;   // for a free queue: no app waits here
     volatile uint32_t *t = reinterpret_cast<volatile uint32_t *>(fbAper->getVirtualAddress() + PHX_VRAM_SELFTEST_OFF);
     const uint32_t n = PHX_VRAM_SELFTEST_SIZE / 4, edge = 1024;
     for (uint32_t i = 0; i < n; i++) t[i] = 0xA5000000u | i;
     __asm__ __volatile__("sfence" ::: "memory");
     (void)t[n - 1];
     hdpFlush();
-    if (vramFill(PHX_VRAM_SELFTEST_OFF + 4 * edge, 4ull * (n - 2 * edge), 0) != phxvram::kFilled) return -2;
+    if (vramFill(PHX_VRAM_SELFTEST_OFF + 4 * edge, 4ull * (n - 2 * edge), 0, wait) != phxvram::kFilled) return -2;
     hdpFlush();
     for (uint32_t i = 0; i < n; i++) {
         const bool mid = i >= edge && i < n - edge;
@@ -197,7 +201,7 @@ int PhxBringup::vramSelftest() {
     for (int k = 0; k < 2 && r == 1; k++)
         for (int z = 0; z < 2; z++) {
             const uint32_t v = z ? 0u : 0x5A5AA5A5u;
-            if (r == 1 && vramFill(at[k], 1ull << 20, v) != phxvram::kFilled) r = -7 - 10 * k;
+            if (r == 1 && vramFill(at[k], 1ull << 20, v, wait) != phxvram::kFilled) r = -7 - 10 * k;
             for (uint32_t i = 0; r == 1 && i < 64; i++)
                 if (mmIdxRead(at[k] + i * 16384ull + (i & 3) * 4) != v) r = -8 - 10 * k;
         }

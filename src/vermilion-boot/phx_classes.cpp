@@ -170,7 +170,7 @@ private:
     friend struct PhxFillEnv;   // b137, phx_vram.cpp
     bool vramPoolLocked();
     uint64_t vramAlloc(uint64_t bytes);
-    phxvram::Fill vramFill(uint64_t off, uint64_t bytes, uint32_t value);
+    phxvram::Fill vramFill(uint64_t off, uint64_t bytes, uint32_t value, uint64_t momentNs = phxvram::kMomentNs);
     IOReturn gpuSubmitKernelIb(GpuQueue &q, uint64_t ibMc, uint32_t ibDw, uint64_t *seqOut);
     uint64_t gSeq{0};
     uint64_t queueFence(const GpuQueue &q) const;

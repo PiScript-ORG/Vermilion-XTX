@@ -78,6 +78,10 @@ inline Back backBuffer(const struct phx_displays *t, unsigned head, uint64_t a, 
         const uint64_t b = head < t->n ? t->d[head].b : 0;
         return b ? Back{b, b + size} : Back{0, 0};
     }
+    if (t) {   // the boot kext refuses any other place (PhxScanHead.h cpuPicture)
+        const uint64_t b = a ? 0 : phx_display_console_back(size);
+        return b ? Back{b, b + size} : Back{0, 0};
+    }
     const phxhead::Range w = phxhead::flipBRange(head);
     uint64_t b = (a + size + 0x1fffff) & ~0x1fffffull;
     if (b < w.lo) b = w.lo;

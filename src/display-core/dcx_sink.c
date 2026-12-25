@@ -172,7 +172,7 @@ bool dcx_sink_event(int phy, enum dcx_event e)
 		case DCX_LOSS: break;
 		case DCX_TWIN: s->edid[10] ^= 0x55; sum(s->edid); s->gone = false; break;	/* another product number */
 		case DCX_SMALL: small.sig = s->d->sig; s->edid_len = dcx_edid_build(&small, s->edid); s->gone = false; break;
-		case DCX_DEAF: s->deaf = true; break;
+		case DCX_DEAF: s->deaf = !s->deaf; break;
 		case DCX_MUTE: s->mute = !s->mute; return true;
 		}
 		no_link(s);

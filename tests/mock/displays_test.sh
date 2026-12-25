@@ -79,7 +79,7 @@ mut console_back 'if (d->b)
             return "the boot' 'if (0)
             return "the boot'
 mut room_start 'room |= at >= phx_display_room[r].lo && ' 'room |= '
-mut room_end ' && at + size <= phx_display_room[r].hi;
+mut room_end ' && at < phx_display_room[r].hi && size <= phx_display_room[r].hi - at;   // at + size could wrap
          if (!room' ';
          if (!room'
 mut alignment 'at % PHX_DISPLAY_ALIGN || ' ''

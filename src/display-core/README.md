@@ -41,7 +41,7 @@ A monitor's EDID chip is only ever read. When anything is refused, the program e
   before WindowServer is restarted; `sysctl debug.phxfb_heads` shows them. One mode per monitor, no gamma. The CPU
   copies the frames, or, with the flag `ws-gpu-present`, the GPU on every monitor (PhxScanHead.h in src/vermilion-boot).
 - Monitors that come and go (`--stay`, which the boot daemon uses): one that was unplugged, switched off or lost its DisplayPort link
-  gets its signal again within a few seconds, with amdgpu's own repair of a lost link. Its pipe runs on meanwhile, so macOS does
+  gets its signal again within a few seconds (one that does not take it is tried six times, then once a minute), with amdgpu's own repair of a lost link. Its pipe runs on meanwhile, so macOS does
   not notice and windows stay where they are. Another monitor in its place works when it can show the same mode. One that was not
   there at the start is lit too, next to the others, and macOS uses it after the next log-out.
 - Once macOS draws on a pipe, the boot kext lets nobody else choose which picture it shows.

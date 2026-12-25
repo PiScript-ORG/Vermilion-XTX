@@ -115,6 +115,11 @@ static void buffers() {
         check(phxheads::backBuffer(p, 0, 0, f).off == 16ull << 20 && phxheads::backBuffer(p, 0, 0, q).off == 16ull << 20, "head 0: 16 MiB");
         check(!phxheads::backBuffer(p, 0, 0, k).end, "head 0 at 2160p: none");
     }
+    for (uint64_t size = 1u << 20; size <= 50ull << 20; size += 7680 * 8) {   // both kexts ask the same function; without a table as ever
+        const phxheads::Back b = phxheads::backBuffer(&t, 0, 0, size), old = phxheads::backBuffer(nullptr, 0, 0, size);
+        if (b.off != phx_display_console_back(size) || b.off != old.off || b.end != old.end || (b.off && b.end != b.off + size)) { check(false, "head 0's back buffer is where the boot kext lets it be"); break; }
+    }
+    check(!phxheads::backBuffer(&t, 0, 4096, f).end, "a console that is not at the start of the memory: none");
     const phxheads::Back h1 = phxheads::backBuffer(nullptr, 1, 64ull << 20, f);
     check(h1.off == 72ull << 20 && h1.end == h1.off + f && !phxheads::backBuffer(nullptr, 1, 64ull << 20, q).end, "head 1 without a table: 72 MiB, up to 8 MiB");
 }

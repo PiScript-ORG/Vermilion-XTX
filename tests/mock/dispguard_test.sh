@@ -40,6 +40,10 @@ PY
   while [ "$(jobs -rp | wc -l)" -ge 6 ]; do /bin/sleep 0.05; done; }
 G=PhxDisplayGuard.h; D=PhxDisplaySession.h
 mut any_register $G 'return listed(reg) || (!v && zeroOnly(reg)) ? kOk : kRegister;' 'return kOk;'
+mut moved_window $G 'if (top[n] >> 31 && !window(n, top[n]))' 'if (false)'
+mut moved_trace $G 'return !(top5 >> 31) || window5(top5);' 'return true;'
+mut closed_counts $G '            p.top[n] = v;
+            return kOk;' '            return kOk;'
 mut flips_back $D 'if (macosPicture(reg)) ' 'if (false) '
 mut flips_back_high $D 'reg == at || reg == at + 1' 'reg == at'
 mut never_flips $D 'for (unsigned i = 0; taken && i < lit.n; i++) {
@@ -47,12 +51,12 @@ mut never_flips $D 'for (unsigned i = 0; taken && i < lit.n; i++) {
             const uint32_t at'
 mut list_too_long $G 'reg >= kRegs[lo].first;' 'true;'
 mut mailbox_open $G 'if (reg == 0x16273 || reg == 0x16274 || reg == 0x1628A)' 'if (false)'
-mut window_anywhere $G 'if (end <= begin || !p.base[n] || !p.inRoom(p.high[n], p.low[n], end - begin + 1ull))' 'if (end <= begin || !p.base[n])'
-mut window_unknown_address $G 'if (end <= begin || !p.base[n] || ' 'if ('
-mut window_one_too_long $G 'end - begin + 1ull' 'end - begin'
+mut window_anywhere $G ' && inRoom(high[n], low[n], last - first + 1ull);' ';'
+mut window_unknown_address $G 'last > first && base[n] && ' 'last > first && '
+mut window_one_too_long $G 'last - first + 1ull' 'last - first'
 mut window_wraps $G 'mc - roomMc < roomSize && size <= roomSize - (mc - roomMc)' 'mc + size <= roomMc + roomSize'
 mut window_base $G 'if (v != 0x63000000u + (n << 24))' 'if (false)'
-mut trace_window $G '|| p.inRoom(p.high5, p.low5, (v & 0x1FFFFFFFu) + 1ull) ? kOk' '|| true ? kOk'
+mut trace_window $G 'if (v >> 31 && !p.window5(v))' 'if (false)'
 mut start_without_queue $G 'if (!(v & 1u) && !p.queueMc)' 'if (false)'
 mut never_running $G 'p.running = !(v & 1u);' ''
 mut change_while_running $G '    if (p.running)

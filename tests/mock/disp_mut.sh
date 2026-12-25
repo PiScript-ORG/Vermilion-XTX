@@ -62,6 +62,16 @@ mut gpu_present_shut  "disp_gpu_present disp_gpu_present_one" '[ -e "$GPUPRESENT
 mut gpu_present_open  "disp_gpu_present_off" '[ -e "$GPUPRESENT" ] && { sysctl -w debug.phxscan=1' '{ sysctl -w debug.phxscan=1'
 mut no_cpu_flip       "disp_gpu_present"     'if old_displays && [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off' 'if [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off'
 mut two_flips_old     "gpu_present_old"      'if old_displays && [ -e "$GPUPRESENT" ]; then echo "phxfb flip left off' 'if false; then echo "phxfb flip left off'
+mut vram_flag_stays   "vram_trying vram_crash" 'mv -f "$G/phxboot-vram" "$G/phxboot-vram.failed" ||' 'cp "$G/phxboot-vram" "$G/phxboot-vram.failed" ||'
+mut vram_never_back   "vram_kept"            '    [ $it -lt "$VRAMKEEP" ] || vram_keep
+' ''
+mut vram_back_early   "vram_trying"          '[ $it -lt "$VRAMKEEP" ] || vram_keep' 'vram_keep'
+mut vram_lost_on_no   "vram_fails"           'debug.phxbo_vram_stat 2>/dev/null; vram_keep;' 'debug.phxbo_vram_stat 2>/dev/null;'
+mut vram_untested     "vram_fails"           '[ "$r" = 1 ] || { echo "vram: the test' '[ 1 = 1 ] || { echo "vram: the test'
+mut library_check     "lib_on lib_on_squat"  'if [ $DESK = 1 ] && libs_refused; then' 'if false; then'
+mut library_any_boot  "lib_apps_only"        'if [ $DESK = 1 ] && libs_refused; then' 'if libs_refused; then'
+mut library_any_bits  "lib_other_bits"       '& 0x80 )) != 0 ]' '& 0xff )) != 0 ]'
+mut library_exception "lib_exception_off"    'in state=installed*) return 1' 'in state=*) return 1'
 mut_end; rm -rf "$TMP"
 echo "RESULT: $CAUGHT caught, $MISSED missed, $BAD bad"
 [ $((MISSED + BAD)) = 0 ]

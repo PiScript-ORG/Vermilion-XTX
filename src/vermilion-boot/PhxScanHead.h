@@ -13,6 +13,7 @@
  * arms the latch); pending = bit 8, or EARLIEST_INUSE is not yet the address asked for (dcn20_hubp.c hubp2_is_flip_pending).
  */
 #pragma once
+#include "PhxDisplays.h"
 #include "PhxScanMap.h"
 
 namespace phxscan {
@@ -37,7 +38,6 @@ constexpr Regs regs(unsigned pipe) {
 constexpr uint32_t kNone = 0xFFFFFFFFu, kFormatArgb8888 = 8, kPending = 1u << 8, kImmediate = 1u << 1;
 constexpr uint64_t kIdleNs = 5000000000ull;           // a client that does not call for this long has gone away
 constexpr uint64_t kBackNs = 1000000000ull;           // PhxAccel's time to put a whole frame up
-constexpr uint64_t kHead0Back = 16 * kMiB;            // head 0's back buffer (phxhead.h flipBRange); the table names none for it
 
 struct Pic {                                          // of the head's entry
     uint32_t pipe, width, height, pitch;
@@ -72,10 +72,10 @@ struct Head {
     uint64_t plane(const Io &io) const { const Regs r = regs(pic.pipe); return static_cast<uint64_t>(io.rd(io.ctx, r.addrHi) & 0xFFFF) << 32 | io.rd(io.ctx, r.addrLo); }
     uint64_t inuse(const Io &io) const { const Regs r = regs(pic.pipe); return static_cast<uint64_t>(io.rd(io.ctx, r.inuseHi) & 0xFFFF) << 32 | io.rd(io.ctx, r.inuseLo); }
     uint32_t slotAt(uint64_t mc) const { for (unsigned k = 0; k < kSlots; k++) if (mc == slotMc(k)) return k; return kNone; }
-    // the pictures the CPU copies into: the entry's, and head 0's back buffer when the console leaves it room (to 48 MiB)
+    // the pictures the CPU copies into: the entry's, and head 0's back buffer, which the entry does not name
     bool cpuPicture(uint64_t mc) const {
-        const uint64_t size = static_cast<uint64_t>(pic.pitch) * pic.height;
-        return mc == fb + pic.a || (pic.b && mc == fb + pic.b) || (!head && size <= kHead0Back && mc == fb + kHead0Back);
+        const uint64_t back = head ? pic.b : phx_display_console_back(static_cast<uint64_t>(pic.pitch) * pic.height);
+        return mc == fb + pic.a || (back && mc == fb + back);
     }
     uint64_t frames(const Io &io) {
         const uint32_t f = io.rd(io.ctx, regs(pic.pipe).frame) & 0xFFFFFF;

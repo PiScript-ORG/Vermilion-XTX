@@ -132,6 +132,10 @@ int main(void)
    CARD("another address, high", reg[0x3ACB + 2 * 0xDC] = 0x81, "another picture");
    CARD("the card has moved its memory", reg[0x3935] = 0x8001, "another picture");
    ok("a card that is gone", not_lit(true) != NULL);
+   none(), fhd(), wxga(), phx_displays_place(&t, WINDOW), t.d[1].b = 0ull - 4 * MIB; ok("a back buffer below the memory", says(phx_displays_wrong(&t, WINDOW), "outside the room"));
+   none(), fhd(), wxga(), phx_displays_place(&t, WINDOW), t.d[1].a = ~0ull - PHX_DISPLAY_ALIGN + 1; ok("a picture around the end of all numbers", says(phx_displays_wrong(&t, WINDOW), "outside the room"));
+   ok("the console's back buffer", phx_display_console_back(1920 * 4 * 1080) == 16 * MIB && phx_display_console_back(16 * MIB) == 16 * MIB && phx_display_console_back(16 * MIB + 1) == 18 * MIB && phx_display_console_back(13824 * 1440) == 20 * MIB &&
+      phx_display_console_back(24 * MIB) == 24 * MIB && !phx_display_console_back(24 * MIB + 1) && !phx_display_console_back(3840 * 4 * 2160) && !phx_display_console_back(0) && !phx_display_console_back(~0ull) && !phx_display_console_back(48 * MIB));
    { int g = 0;
      none(), fhd(), fhd(), wxga(), phx_displays_place(&t, WINDOW), t.d[1].pipe = 3, lit();
      reg[0x3ACA] = 0x01000000, reg[0x3ACA + 3 * 0xDC] = (uint32_t)t.d[1].b;

@@ -601,11 +601,12 @@ class PhxAMDFB : public IOFramebuffer {
         if (fReq != c.mc) fReq = 0;
         return true;
     }
+    IOReturn fPlaneSays = kIOReturnSuccess;   // PhxBringup's answer to the last flip
     bool flipWrite(uint64_t mc, bool immediate) {
         if (fEntry) {
             struct phx_plane c = {};
             c.op = immediate ? PHX_PLANE_FLIP_NOW : PHX_PLANE_FLIP; c.head = fHead; c.mc = mc;
-            if (phxFbPlane(&c) != kIOReturnSuccess) return false;
+            if ((fPlaneSays = phxFbPlane(&c)) != kIOReturnSuccess) return false;
             fReq = mc;
             return true;
         }
@@ -768,6 +769,7 @@ public:
         if (!fFlipLock) return kIOReturnUnsupported;
         IOLockLock(fFlipLock);
         IOReturn ret = kIOReturnUnsupported;
+        if (fAway) fFrontB = true;   // such a frame is always in A, also when flipping was switched off while it was copied
         if (fAway || (gFlipOn[fHead] && fFlipOk)) {
             const volatile uint32_t *back = (const volatile uint32_t *)(fFrontB ? fSurfMap : fBackMap)->getVirtualAddress();
             (void)back[(uint64_t)fRowBytes / 4 * fHeight - 1];   // the copy's posted writes reach VRAM before the flip
@@ -775,7 +777,13 @@ public:
                 fFrontB = !fFrontB; fAway = false;
                 OSAddAtomic64(1, &gFlipN[fHead]);
                 ret = kIOReturnSuccess;
-            } else ret = kIOReturnBusy;   // the GPU took the head while this frame was copied
+            } else {
+                ret = kIOReturnBusy;      // the GPU took the head while this frame was copied; or, never to happen, the kext does not
+                if (fEntry && fPlaneSays == kIOReturnBadArgument && gFlipOn[fHead]) {   // know B: from now on into the picture on the screen
+                    gFlipOn[fHead] = 0;
+                    PFBLOG("flip: head %u: the boot kext does not take 0x%llx for a picture of this head: flipping off", fHead, fFrontB ? fAmc : fBmc);
+                }
+            }
         }
         IOLockUnlock(fFlipLock);
         return ret;

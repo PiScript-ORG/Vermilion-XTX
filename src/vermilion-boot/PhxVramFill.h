@@ -48,28 +48,41 @@ inline const char *range(const Limits &l, uint64_t *lo, uint64_t *hi) {
 // ---- the clear. One caller at a time. Env:
 //   uint32_t *ib(unsigned slot)            the CPU's view of command buffer `slot`
 //   uint64_t ibMc(unsigned slot)           the GPU's address of it
-//   bool send(unsigned slot, uint32_t dw, uint64_t *seq)     hands it to the GPU; false: the queue does not take it
-//   bool passed(uint64_t seq)              the GPU is done with it
+//   unsigned idle()                        a queue of the GPU that has nothing to do right now, kNoQueue = none
+//   bool gfx(unsigned q)                   whether that is the graphics one, which needs CP_SYNC on the last packet
+//   bool send(unsigned q, unsigned slot, uint32_t dw, uint64_t *seq)   hands it over, but only while q still has nothing to do
+//   bool passed(unsigned q, uint64_t seq)  the GPU is done with it
 //   uint64_t ns(); void rest(uint64_t waitedNs)
-//   bool gfx()                             which queue: the graphics one needs CP_SYNC on the last packet
-constexpr unsigned kIbs = 8;
+// A clear never waits behind the work of an app: that may take seconds and be in perfect health. So it is the first thing its
+// queue does, and one that is not done after two seconds hangs. No queue free for a moment = kFillBusy, nothing was sent.
+constexpr unsigned kIbs = 8, kNoQueue = ~0u;
 constexpr uint32_t kIbDwords = 32768;                 // 128 KiB each: 153 MiB of memory
 constexpr uint64_t kIbAll = 4ull * kIbs * kIbDwords;
 constexpr uint64_t kChunk = (static_cast<uint64_t>(kIbDwords / phxcpdma::kDwPerPacket) * phxcpdma::kMaxBytes) & ~(kGranule - 1);
 constexpr uint64_t kPatienceNs = 2000000000ull;
+constexpr uint64_t kMomentNs = 4000000ull;            // how long an app waits for a free queue before its buffer goes to the PC's memory
 enum Fill { kFilled = 0, kFillBad, kFillBusy, kFillStuck };   // kFillStuck: the GPU may still write there and read the command buffer: never again in this boot
 
 template <class Env>
-inline Fill fill(Env &e, unsigned *turn, uint64_t vramMc, uint64_t vramBytes, uint64_t off, uint64_t bytes, uint32_t value) {
+inline Fill fill(Env &e, unsigned *turn, uint64_t vramMc, uint64_t vramBytes, uint64_t off, uint64_t bytes, uint32_t value, uint64_t moment = kMomentNs) {
     if (!bytes || (off & 3) || (bytes & 3) || off > vramBytes || bytes > vramBytes - off) return kFillBad;
     while (bytes) {
         const uint64_t n = bytes < kChunk ? bytes : kChunk;
-        const unsigned slot = (*turn)++ % kIbs;
-        const uint32_t dw = phxcpdma::fill(e.ib(slot), kIbDwords, vramMc + off, n, value, e.gfx());
+        const unsigned slot = *turn % kIbs;
+        unsigned q = kNoQueue;
         uint64_t seq = 0;
-        if (!dw) return kFillBad;
-        if (!e.send(slot, dw, &seq)) return kFillBusy;
-        for (const uint64_t t0 = e.ns(); !e.passed(seq);) {
+        for (const uint64_t t0 = e.ns();;) {
+            if ((q = e.idle()) != kNoQueue) {
+                const uint32_t dw = phxcpdma::fill(e.ib(slot), kIbDwords, vramMc + off, n, value, e.gfx(q));
+                if (!dw) return kFillBad;
+                if (e.send(q, slot, dw, &seq)) break;
+            }
+            const uint64_t t = e.ns() - t0;
+            if (t > moment) return kFillBusy;
+            e.rest(t);
+        }
+        ++*turn;
+        for (const uint64_t t0 = e.ns(); !e.passed(q, seq);) {
             const uint64_t t = e.ns() - t0;
             if (t > kPatienceNs) return kFillStuck;
             e.rest(t);

@@ -74,13 +74,20 @@ int main() {
     ok("a window without size", !window(0, r0, 0));
     ok("window addresses are fixed", refused(kCwBase, 0x60000000, kWindow) && refused(kCwBase + 1, 0x65000000, kWindow));
     ok("closing one is fine", goes(kCwTop, 0));
-    fresh(); run(&me, kOpen); ok("a window without its address", refused(kCwTop, 0x83001000, kWindow));
+    fresh(); run(&me, kOpen); ok("a window without its address", refused(kCwTop, 0x83001000, kWindow) && goes(kCwOffset, static_cast<uint32_t>(r0)) && goes(kCwOffset + 1, static_cast<uint32_t>(r0 >> 32)) && refused(kCwTop, 0x80000100, kWindow));
     ok("the trace window", goes(kRegion5Offset, static_cast<uint32_t>(r0)) && goes(kRegion5OffsetHigh, static_cast<uint32_t>(r0 >> 32)) && goes(kRegion5Top, 0x8000FFFF) && refused(kRegion5Top, 0x80200000, kWindow) && goes(kRegion5Top, 0));
 
     // starting it, and its queue
     fresh(); run(&me, kOpen);
     ok("no start without a queue", refused(kCntl2, 0, kQueue) && goes(kCntl2, 1));
     ok("a queue too small", !window(1, r0, 0x3FFF) && s.why == kQueue);
+    // an open window that is moved: seen when the processor is to start
+    fresh(); run(&me, kOpen); ok("started with its windows in place", window(0, r0, 0x10000) && window(2, r0 + 0x14000, 0x10000) && started() && goes(kCntl2, 1));
+    ok("an open window moved away", goes(kCwOffset + 4, 0xFC000000) && goes(kCwOffset + 5, 0x85) && refused(kCntl2, 0, kWindow)); ok("still stopped", !s.cpu.running);
+    ok("closed: nobody minds", goes(kCwTop + 2, 0) && goes(kCntl2, 0) && s.cpu.running);
+    fresh(); run(&me, kOpen); ok("the trace window moved away", started() && goes(kCntl2, 1) && goes(kRegion5Offset, static_cast<uint32_t>(r0)) && goes(kRegion5OffsetHigh, static_cast<uint32_t>(r0 >> 32)) && goes(kRegion5Top, 0x8000FFFF) && goes(kCntl2, 0) && goes(kCntl2, 1) &&
+       goes(kRegion5OffsetHigh, 0x85) && refused(kCntl2, 0, kWindow));
+    fresh(); run(&me, kOpen);
     ok("the queue's own place and size", refused(kInbox1Base, 0x64002000, kQueue) && refused(kInbox1Size, 0x4000, kQueue) && refused(kInbox1Wptr, 0x40, kQueue));
     ok("no command before it runs", send(0x0C010006) == kRefused && s.why == kState && !stores);
     ok("memory before it runs", run(&me, kMemory, 0x100, 0, "abcdefgh", 8) == kDone && !memcmp(&vram[kRoom + 0x100], "abcdefgh", 8));
