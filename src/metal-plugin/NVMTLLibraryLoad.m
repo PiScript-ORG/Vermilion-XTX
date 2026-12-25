@@ -930,7 +930,7 @@ NSData *nvmtl_compile_library_entry(NSData *air, NSString *ll, NSString *stage, 
         nvlog("library: %s (%s) -> %zu bytes of SPIR-V (%s)", name.UTF8String, stage.UTF8String, (size_t)spvData.length, hit ? "cache hit" : "translated");
         { // NVMTL_SPV_OVERRIDE_DIR=<dir>: an entry with <dir>/<name>.spv uses that SPIR-V instead (hand-made diagnostic
           // variants, e.g. writing shader-internal values to the colour output: memoji hair, 10-28). Never cached.
-          const char *od = getenv("NVMTL_SPV_OVERRIDE_DIR");
+          const char *od = nvmtl_env_dir("NVMTL_SPV_OVERRIDE_DIR");   // shaders from there run instead of the app's
           if (od && *od) {
               NSData *o = [NSData dataWithContentsOfFile:[NSString stringWithFormat:@"%s/%@.spv", od, name]];
               if (o.length >= 20 && *(const uint32_t *)o.bytes == 0x07230203u) {

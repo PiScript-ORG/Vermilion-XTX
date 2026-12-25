@@ -21,6 +21,7 @@
 #define VK_NO_PROTOTYPES 1
 #include <vulkan/vulkan.h>
 #include "nvmtl_vk.h"
+#include "nvmtl_loadable.h"
 #include "nvmtl_tex_upload.h"
 #include "nvmtl_cmd_refusal.h"
 #include "nvmtl_copy_compat.h"
@@ -112,7 +113,7 @@ static const char *nvmtl_vk_icd_json(void) {
 }
 #define NVMTL_ICD    nvmtl_vk_icd_json()
 static inline const char *nvmtl_icd_lib_path(void) {
-    const char *e = getenv("NVMTL_ICD_LIB"); if (e && access(e, R_OK) == 0) return e;
+    const char *e = nvmtl_env_lib("NVMTL_ICD_LIB"); if (e) return e;   /* only a file nobody but root can have put there */
     switch (nvmtl_vk_vendor()) {
     case 0x1002: return "/Library/GPUBundles/nvmtl/libvulkan_radeon.dylib";
     case 0x8086: return "/Library/GPUBundles/nvmtl/libvulkan_intel.dylib";
@@ -807,7 +808,13 @@ static int nvmtl_vk_initialize(void)
         nvlog("vk: dlopen(%s): %s", NVMTL_ICD_LIB, dlerror());
     }
     if (!pvkGetInstanceProcAddr) {
-        if (!getenv("VK_ICD_FILENAMES")) setenv("VK_ICD_FILENAMES", NVMTL_ICD, 1);
+        /* The loader would open whatever drivers and layers the environment and the home folder name, in this program: ours only. */
+        static const char *const named[] = { "VK_DRIVER_FILES", "VK_ADD_DRIVER_FILES", "VK_LAYER_PATH", "VK_ADD_LAYER_PATH", "VK_IMPLICIT_LAYER_PATH",
+                                             "VK_ADD_IMPLICIT_LAYER_PATH", "VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE", "VK_LOADER_LAYERS_ALLOW" };
+        if (!nvmtl_loadable_root_only(NVMTL_LOADER) || !nvmtl_loadable_root_only(NVMTL_ICD)) { nvlog("vk: no loader at %s that only root can change", NVMTL_LOADER); return -1; }
+        for (unsigned i = 0; i < sizeof named / sizeof *named; i++) unsetenv(named[i]);
+        setenv("VK_LOADER_LAYERS_DISABLE", "~all~", 1);
+        setenv("VK_ICD_FILENAMES", NVMTL_ICD, 1);
         g_lib = dlopen(NVMTL_LOADER, RTLD_NOW | RTLD_LOCAL);
         if (!g_lib) { nvlog("vk: dlopen(%s): %s", NVMTL_LOADER, dlerror()); return -1; }
         pvkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(g_lib, "vkGetInstanceProcAddr");
@@ -4714,7 +4721,7 @@ int nvmtl_vk_cmd_dispatch_sass(nvk_cmdbuf *c,
 
     if (!looked) {
 
-        const char *path = getenv("NVMTL_NVK_DYLIB");
+        const char *path = nvmtl_env_lib("NVMTL_NVK_DYLIB");
         void *h = dlopen(path && *path ? path : "/Library/GPUBundles/nvmtl/libvulkan_nouveau.dylib",
                          RTLD_NOW | RTLD_LOCAL);
         looked = 1;

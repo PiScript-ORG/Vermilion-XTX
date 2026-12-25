@@ -9,7 +9,7 @@
 //
 // Entry points: PhxDecHEVC_CreateInstance (the factory) and phxdec_register() (registers 'hvc1' and 'hev1', and 'av01'
 // when /Library/GPUBundles/nvmtl/phxdec-av1 exists: AV1 Main 8/10-bit through FFmpeg's av1 decoder + av1_vulkan, B7).
-// Environment: PHXDEC_ICD (default /Library/GPUBundles/nvmtl/libvulkan_radeon.dylib), PHXDEC_LOG=1 (stderr log).
+// Environment: PHXDEC_ICD (default /Library/GPUBundles/nvmtl/libvulkan_radeon.dylib; only a file nobody but root can change), PHXDEC_LOG=1 (stderr log).
 #include "phx_vtdec.h"
 #include "phxdec_copy.h"
 #include <IOSurface/IOSurfaceRef.h>
@@ -26,6 +26,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/hwcontext_vulkan.h>
+#include "../metal-plugin/nvmtl_loadable.h"
 
 #define PHXDEC_DEFAULT_ICD "/Library/GPUBundles/nvmtl/libvulkan_radeon.dylib"
 
@@ -107,8 +108,8 @@ static void engine_close(PhxEngine *e)
 
 static void set_icd_once(void)
 {
-    const char *icd = getenv("PHXDEC_ICD");
-    setenv("FFPHX_VK_ICD", icd && *icd ? icd : PHXDEC_DEFAULT_ICD, 0);
+    const char *icd = nvmtl_env_lib("PHXDEC_ICD");
+    setenv("FFPHX_VK_ICD", icd ? icd : PHXDEC_DEFAULT_ICD, 1);   // over whatever the program was started with
 }
 
 static PhxEngine *engine_open(enum AVCodecID id, const uint8_t *hvcc, size_t n)

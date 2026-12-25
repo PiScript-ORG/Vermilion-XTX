@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
+#include "nvmtl_loadable.h"
 
 void nvlog(const char *fmt, ...);
 
@@ -31,8 +32,8 @@ static bool nvmtl_vendor_enabled(void) {
 }
 
 static const char *nvmtl_vendor_plugin_path(void) {
-    const char *p = getenv("NVMTL_VENDOR_PLUGIN_PATH");
-    return (p && *p) ? p : NVMTL_VENDOR_PLUGIN;
+    const char *p = nvmtl_env_lib("NVMTL_VENDOR_PLUGIN_PATH");
+    return p ? p : NVMTL_VENDOR_PLUGIN;
 }
 
 struct nvmtl_hwinfo {

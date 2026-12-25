@@ -22,6 +22,7 @@
 #include <stdatomic.h>
 #include <time.h>
 #include "nvmtl_sample_positions.h"
+#include "nvmtl_loadable.h"
 #include "nvmtl_log_failure.h"
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -370,17 +371,6 @@ static void nvmtl_nvenc_register(void)
 // 1777, and the only permission step was a chmod that adds read bits and never takes write away, so
 // a directory left there by any user was adopted as-is. A path anyone can write is not a path you can
 // trust. lstat, not stat: a symlink must not be followed into something else.
-static bool nvmtl_loadable_root_only(const char *path)
-{
-    struct stat st;
-    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
-    if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))) return false;
-    char dir[1024]; strlcpy(dir, path, sizeof dir);
-    char *d = dirname(dir);
-    struct stat ds;                                  // a writable directory lets the file be swapped
-    if (!d || lstat(d, &ds) != 0 || !S_ISDIR(ds.st_mode)) return false;
-    return ds.st_uid == 0 && !(ds.st_mode & (S_IWGRP | S_IWOTH));
-}
 static void nvmtl_nvencvt_register(void)
 {
     static dispatch_once_t once;
