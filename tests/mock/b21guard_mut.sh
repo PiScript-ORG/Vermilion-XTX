@@ -21,7 +21,7 @@ mut_check() { local out
   else echo "MISSED  $1 (all of: $2 passed)"; fi; }
 # the three hooks of the design
 mut no_start_hook       "b21_start b21_gop"     'if b21_ok; then b21_on "daemon start"' 'if b21_ok; then :'
-mut no_shutdown_trap    "b21_shutdown b21_two_boots" "trap 'b21_on \"shutdown (TERM)\"; trap - TERM; kill -TERM \$\$' TERM" "trap 'trap - TERM; kill -TERM \$\$' TERM"
+mut no_shutdown_trap    "b21_shutdown b21_two_boots" "trap 'b21_on \"shutdown (TERM)\"; vram_keep; trap - TERM;" "trap 'vram_keep; trap - TERM;"
 mut no_off_hook         "b21_happy b21_two_boots" '  b21_off      # login-window guard' '  :      # login-window guard'
 # the other ON paths (a revert to GOP / a TERM during the attempt)
 mut no_m2fail_hook      "b21_crash_loop"        'b21_on "FAIL: the next boot is GOP"; ' ''

@@ -66,6 +66,7 @@ mut vram_flag_stays   "vram_trying vram_crash" 'mv -f "$G/phxboot-vram" "$G/phxb
 mut vram_never_back   "vram_kept"            '    [ $it -lt "$VRAMKEEP" ] || vram_keep
 ' ''
 mut vram_back_early   "vram_trying"          '[ $it -lt "$VRAMKEEP" ] || vram_keep' 'vram_keep'
+mut vram_lost_at_off  "vram_shutdown"        '"shutdown (TERM)"; vram_keep; trap' '"shutdown (TERM)"; trap'
 mut vram_lost_on_no   "vram_fails"           'debug.phxbo_vram_stat 2>/dev/null; vram_keep;' 'debug.phxbo_vram_stat 2>/dev/null;'
 mut vram_untested     "vram_fails"           '[ "$r" = 1 ] || { echo "vram: the test' '[ 1 = 1 ] || { echo "vram: the test'
 mut library_check     "lib_on lib_on_squat"  'if [ $DESK = 1 ] && libs_refused; then' 'if false; then'
