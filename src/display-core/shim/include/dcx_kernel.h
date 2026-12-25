@@ -19,6 +19,9 @@
 #include <strings.h>
 #include <limits.h>
 #include <errno.h>
+#ifndef EREMOTEIO		/* macOS has no such error */
+#define EREMOTEIO 121
+#endif
 #include <sys/types.h>
 
 #ifdef __cplusplus
