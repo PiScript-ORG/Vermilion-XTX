@@ -69,6 +69,7 @@ bash tests/mock/phxctl_serve_test.sh
 bash tests/mock/faultdef_test.sh  # GFX hub fault default page sequence (src/vermilion-boot/PhxFaultDef.h)
 bash tests/mock/recover_test.sh   # automatic recovery of a fault-stalled queue (src/vermilion-boot/PhxRecover.h)
 bash tests/mock/airruntime_test.sh  # the shader reader: the functions llvm.sh checks for, its installer
+bash tests/mock/update_test.sh      # tools/phxctl/update.sh: a new build in place of an old one, all or nothing
 bash tests/mock/fd3_shader_test.sh  # submit_test fd3 shader probe encodings and IB (tools/phxctl/fd3_shader.h)
 ```
 On Linux, set `PHX_MOCK_TMP=/tmp` and provide stand-ins for PlistBuddy, plutil, md5 and BSD `sed -i ''`.

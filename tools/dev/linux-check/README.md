@@ -39,6 +39,7 @@ Results (December 2026, Linux, clang 18):
 | `SUITE=tempguard_test.sh hostsuite.sh` | 172/172: the temperature guard with its brake (`phxctl guard`) and the readings behind it on the same simulated card; it can switch nothing off here; 93 mutations; about 90 s |
 | `SUITE=bringup_test.sh hostsuite.sh` | 335/335: the whole start-up on the same simulated card: the order, 18 refusals, each of its 181 steps failing once, wrong answers and heat; 84 mutations; about 70 s |
 | `SUITE=airruntime_test.sh hostsuite.sh` | 19/19: the shader reader: the functions `llvm.sh` checks for against the ones the plugin looks up, the installer in a fake root; 7 mutations |
+| `SUITE=update_test.sh hostsuite.sh` | 58/58: the updater in a fake root: whole or not at all, back again, failing copies and renames; 24 mutations |
 | `SUITE=monitor_test.sh hostsuite.sh` | 35/35: what a monitor says it can show, and the mode taken (`src/display-core/monitor.h`), damaged EDIDs included |
 | `SUITE=displays_test.sh hostsuite.sh` | 57/57: the table of lit monitors that display program, boot kext and accelerator share: places for the pictures, impossible tables, a card that does something else |
 | `MOCK_BASH=<bash 3.2> SUITE=run.sh mock.sh` | 291/291: the same boots with everything under bash 3.2.57, which is /bin/bash and /bin/sh of macOS |

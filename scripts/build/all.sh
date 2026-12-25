@@ -117,6 +117,7 @@ if [ ! -f "$PHX_FW/dcn_3_2_0_dmcub.bin" ] || [ ! -f "$PHX_FW/psp_13_0_0_sos.bin"
   sh "$ROOT/tools/firmware/fetch_firmware.sh" "$PHX_FW" || die "firmware fetch failed"
 fi
 
+rm -f "$OUT/COMMIT"   # tools/phxctl/update.sh: which version a complete build is from
 # ---- the build ---------------------------------------------------------------------------------------------------
 for s in kext accel tools metaltest translator radv plugin; do
   say "$s"
@@ -126,6 +127,7 @@ done
 say "display (AMD's display code from Linux, about 140 MB to load the first time)"
 DISPLAY_OK=1; sh "$B/display.sh" || DISPLAY_OK=0
 
+git -C "$ROOT" rev-parse HEAD >"$OUT/COMMIT" 2>/dev/null || echo unknown >"$OUT/COMMIT"
 say "done: $OUT"
 for f in "$OUT"/*.kext "$OUT"/NVMTLDriver "$OUT"/*.dylib "$OUT"/phxctl "$OUT"/mesboot "$OUT"/metaltest "$OUT"/phxdisplay; do
   if [ -e "$f" ]; then echo "  ${f##*/}"; fi

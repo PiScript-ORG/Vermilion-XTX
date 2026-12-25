@@ -143,9 +143,19 @@ tools/firmware/fetch_firmware.sh
    One line with a number is the build of the loaded kext. No line means OpenCore did not inject it (check the
    entry, `SecureBootModel` and the OpenCore log).
 
-To update the kext later, copy the old one out of the EFI first (for example to `~/vermilion-rollback/`), copy the new
-one as `EFI/OC/Kexts/VermilionBoot.kext.new`, remove the old folder and rename the new one to `VermilionBoot.kext`. Make
-one EFI change per boot.
+To update later, build with `scripts/build/all.sh`, mount the EFI volume and run these two, then switch the PC off (not:
+restart). The kext and the tools of section 6 belong together:
+
+```sh
+sudo sh tools/phxctl/update.sh kext /Volumes/EFI
+sudo sh tools/phxctl/update.sh tools
+```
+
+`update.sh` refuses a build that is unfinished or from another version of the checkout, refuses while the driver runs,
+checks every copy before anything is replaced, keeps your flags, and keeps the version before: `update.sh undo` for the
+tools, `update.sh undo /Volumes/EFI` for the kext. By hand: copy the old kext out of the EFI first (for example to
+`~/vermilion-rollback/`), copy the new one as `EFI/OC/Kexts/VermilionBoot.kext.new`, remove the old folder and rename the new
+one to `VermilionBoot.kext`. Make one EFI change per boot.
 
 ## 4. Install VermilionAccel.kext (Auxiliary Kernel Collection)
 
@@ -412,6 +422,7 @@ The daemon (root) writes its state files here too (`hubp_dlg.saved`, `phxboot-ra
 ...). Running a helper script by hand: `sudo PHX_ROOT=/Library/Vermilion PHX_SBIN=/Library/Vermilion/sbin <script>`.
 
 After an update of an older install, copy all of the scripts and both binaries again, not just some: they belong together.
+`sudo sh tools/phxctl/update.sh tools` does this whole section, also the first time (it needs a build by `scripts/build/all.sh`).
 
 ### `metaltest`
 
