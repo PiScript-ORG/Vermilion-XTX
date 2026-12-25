@@ -108,7 +108,7 @@ Before the first hardware test, all of this ran on Linux: no Mac, no GPU.
 
   | Suite | Result |
   |---|---|
-  | `run.sh` | 267/267 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
+  | `run.sh` | 276/276 (166 upstream + 3 new `unsafe_*` + 22 `audit_*` scenarios: bring-up failure / hang / TERM, symlinks, the guard before the check, the hang dump, absent paths, links on the way, the kext, private temp dirs; + 25 `acl_*`: ACLs, audit F11; + 15 for a start-up that refuses, Safe Mode, write-protected NVRAM, a missing `VermilionAccel` and the temperature guard; + 15 for a missing part of the Metal driver and the shader check) |
   | `b15test.sh` | 159/159 |
   | `m7test.sh` | 66/66 |
   | `dettest.sh` | 11/11 |

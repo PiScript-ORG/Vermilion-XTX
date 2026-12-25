@@ -43,6 +43,8 @@ bool PhxBringup::start(IOService *provider) {
     scanLock = IOLockAlloc();
     scanWatch = thread_call_allocate(scanWatchFire, this);
     headsStart();   // b136
+    if (!gVramLock) gVramLock = IOLockAlloc();   // b137
+    if (!gClearLock) gClearLock = IOLockAlloc();
     if (!gWaitSleepLock) gWaitSleepLock = IOLockAlloc();
     if (!gDispLock) gDispLock = IOLockAlloc();   // b133
     if (!gPidLock) gPidLock = IOLockAlloc();   // K-06: per-process wired bytes
@@ -180,6 +182,7 @@ void PhxBringup::stop(IOService *provider) {
         // K-16: registered in newUserClient, never unregistered before
         sysctl_unregister_oid(&sysctl__debug_phxbos_flush_host); sysctl_unregister_oid(&sysctl__debug_phxmtype);
         sysctl_unregister_oid(&sysctl__debug_phxshot); sysctl_unregister_oid(&sysctl__debug_phxscan); sysctl_unregister_oid(&sysctl__debug_phxscan_heads);
+        sysctl_unregister_oid(&sysctl__debug_phxbo_vram); sysctl_unregister_oid(&sysctl__debug_phxbo_vram_proc); sysctl_unregister_oid(&sysctl__debug_phxbo_vram_selftest); sysctl_unregister_oid(&sysctl__debug_phxbo_vram_stat);
         sysctl_unregister_oid(&sysctl__debug_phxedid); sysctl_unregister_oid(&sysctl__debug_phxedid_src);
         sysctl_unregister_oid(&sysctl__debug_phxedid_auto); sysctl_unregister_oid(&sysctl__debug_phxedid_auto_src);
         sysctl_unregister_oid(&sysctl__debug_phxedid_other_src); sysctl_unregister_oid(&sysctl__debug_phxedid_other_info);

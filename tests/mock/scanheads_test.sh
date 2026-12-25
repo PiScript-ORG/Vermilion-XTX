@@ -41,10 +41,10 @@ fi
 fn() { awk -v f="$1" '!p && index($0, f) && !/;$/ {p = 1; match($0, /^ */); e = substr($0, 1, RLENGTH) "}"} p {print} p && $0 == e {exit}' "$2"; }   # one function
 S=$B/phx_scan_heads.cpp; F=$A/phxfb.cpp; N=$A/nvrm-accel.cpp; W=$P/NVMTLWSPresent.m
 ok old_selectors_without_a_table 'fn "IOReturn PhxBringup::scanAcquire" "$B/phx_scan.cpp" | grep -q "!gScanOn || displaysLit())"'
-ok maps_one_slot 'fn "IOReturn PhxBringup::vmMapVram" "$B/phx_scan.cpp" | grep -q "if (!displaysLit() || !phxscan::inOneSlot(vramOff, size))"'
+ok maps_one_slot 'fn "IOReturn PhxBringup::vmMapVram" "$B/phx_scan.cpp" | grep -q "if (!vramInPool(vramOff, size) \&\& (!displaysLit() || !phxscan::inOneSlot(vramOff, size)))"'
 ok slots_checked_every_time 'fn "IOReturn PhxBringup::headAcquire" "$S" | grep -q "const bool free = slotsFree();" && fn "bool PhxBringup::slotsFree" "$S" | tr -d "\n" | grep -q "rreg(kDcnVmFbLocationBase), rreg(kDcnVmFbLocationTop), fbMcBase.*tmrSetUp ? tmrOff : 0, biosClaims()"'
 ok only_windowserver 'fn "IOReturn IOAccelPhxNativeClient::doScanHead" "$S" | sed -n 2p | grep -q "if (!scanAllowed()) return kIOReturnNotPrivileged;"'
-ok bo_no_larger_than_a_slot 'fn "IOReturn IOAccelPhxNativeClient::doScanHead" "$S" | grep -q "b->host || b->scanSlot || b->size > phxscan::kSlotBytes"'
+ok bo_no_larger_than_a_slot 'fn "IOReturn IOAccelPhxNativeClient::doScanHead" "$S" | grep -q "b->host || b->vram || b->scanSlot || b->size > phxscan::kSlotBytes"'
 ok close_releases_all 'fn "IOReturn IOAccelPhxNativeClient::clientClose" "$B/phx_client.cpp" | grep -q "h < phxscan::kHeads; h++) owner->headRelease(this, h);"'
 ok freed_slot_releases 'fn "IOReturn IOAccelPhxNativeClient::doBoFree" "$B/phx_client.cpp" | tr -d "\n" | grep -q "if (b->scanHead) {.*headRelease(this, head);.*headUnbind(head);"'
 ok stop_puts_pictures_back 'grep -q "^    headsStop();" "$B/phx_core.cpp" && fn "void PhxBringup::headsStop" "$S" | grep -q "x.s.home(headIo(), true)"'

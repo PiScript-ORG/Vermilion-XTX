@@ -599,6 +599,19 @@ aoc_boot(){ [ -e "$AOCRATE" ] || return 0
   if [ "$id" = 2 ]; then echo "aocboot: $(date '+%T') head 0 resynced: id 2, VBL $(sysctl -n debug.phxfb_refresh 2>/dev/null) mHz"; return 0; fi
   echo "aocboot: head 0 resync answered '$id', not id 2: the AOC back to 60"
   sh "$G/b15_boot.sh" aocback 2>&1; return 0; }
+# Buffers of apps in the card's own memory (kext b137, debug.phxbo_vram), when $G/phxboot-vram exists: names of processes, separated
+# by commas, or nothing = every app. After the desktop is up: the kext tests clearing first, apps that start later get it.
+vram_boot(){ local v r
+  [ -e "$G/phxboot-vram" ] || return 0
+  [ $DESK = 1 ] || { echo "vram: not a desktop boot: skip"; return 0; }
+  v=$(head -c 200 "$G/phxboot-vram" 2>/dev/null | tr -d ' \t\r\n'); [ -n "$v" ] || v='*'
+  case "$v" in *[!A-Za-z0-9._,*-]*) echo "vram: $G/phxboot-vram holds something else than names: off"; return 0;; esac
+  [ ${#v} -le 127 ] || { echo "vram: the list of names is too long: off"; return 0; }
+  sysctl -n debug.phxbo_vram_selftest >/dev/null 2>&1 || { echo "vram: a boot kext before b137: off"; return 0; }
+  sysctl -w debug.phxbo_vram_selftest=1 >/dev/null 2>&1; r=$(sysctl -n debug.phxbo_vram_selftest 2>/dev/null)
+  [ "$r" = 1 ] || { echo "vram: the test of clearing video memory reads '$r', not 1: buffers stay in the PC's memory"; sysctl -n debug.phxbo_vram_stat 2>/dev/null; return 0; }
+  if sysctl -w "debug.phxbo_vram_proc=$v" >/dev/null 2>&1 && sysctl -w debug.phxbo_vram=1 >/dev/null 2>&1; then echo "vram: on for $v (test passed)"
+  else echo "vram: refused: buffers stay in the PC's memory"; fi; }
 cg_boot(){
   [ -e "$G/gfx_cg.sh" ] || { echo "cg: $G/gfx_cg.sh missing"; return 0; }
   echo "cg: $(PHXCTL=$PHXCTL sh "$G/gfx_cg.sh" on 2>&1 | tail -1 | cut -c1-120)"; }
@@ -761,6 +774,7 @@ vcn_boot(){
 # 10-28, after "done": GFX clock gating as Linux enables it (gfx_cg.sh on; navi31_up.sh turned it on already). Without it
 # the idle card runs ~250 W at a 110 C hotspot with the fans at full.
 cg_boot
+vram_boot
 [ "${PHXBOOT_NO_UCLK:-0}" = 1 ] || ! old_displays || uclk_boot
 # 11-01: hot-plug and gamma (defined next to m7_bind): after the one WindowServer restart and its crash watch, so neither
 # can blur that verdict; before b15_boot starts, so these one-time writes never overlap its recipe.

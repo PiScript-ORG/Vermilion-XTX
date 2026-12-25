@@ -65,6 +65,12 @@ per file). Source: the Linux kernel, `drivers/gpu/drm/amd/` (v6.8), https://git.
 - Every Linux file cited is MIT; no GPL-only file (drm core, i2c core) is used.
 - The `phx_*_plan_*.inc` values are register state captured from Linux amdgpu running on this card.
 
+## ownback/vermilion-xtx: buffers in the card's memory
+
+MIT, as marked in each file. `src/vermilion-boot/PhxVramPool.h`, `src/vermilion-boot/PhxCpDma.h` and `tests/mock/vram_pool_test.cpp` are taken over
+with changed comments; `src/vermilion-boot/phx_vram.cpp` and `PhxVramFill.h` follow its `phx_vram.cpp`, with a correction by
+KawaiiHachimi (`vermilion-navi32`): the command buffers that clear memory take turns. https://github.com/ownback/vermilion-xtx
+
 ## Cobalt64 (Navi48-MacOS) — RADV Darwin backend, user-client ABI, PSP ring method
 
 - Repository: MIT, Copyright (c) 2026 Navi48-MacOS contributors ([`LICENSES/MIT-Cobalt64.txt`](LICENSES/MIT-Cobalt64.txt)).

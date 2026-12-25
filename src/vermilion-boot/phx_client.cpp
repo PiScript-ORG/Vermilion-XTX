@@ -128,6 +128,8 @@ IOReturn PhxBringup::newUserClient(task_t owningTask, void *securityID, UInt32 t
         sysctl_register_oid(&sysctl__debug_phxdisplays);   // b133
         sysctl_register_oid(&sysctl__debug_phxscan);
         sysctl_register_oid(&sysctl__debug_phxscan_heads);
+        sysctl_register_oid(&sysctl__debug_phxbo_vram); sysctl_register_oid(&sysctl__debug_phxbo_vram_proc);
+        sysctl_register_oid(&sysctl__debug_phxbo_vram_selftest); sysctl_register_oid(&sysctl__debug_phxbo_vram_stat);
         if (!gMmIdxLock) gMmIdxLock = IOSimpleLockAlloc();   // b82: before the sysctls that use it
         sysctl_register_oid(&sysctl__debug_phxpipe2);
         sysctl_register_oid(&sysctl__debug_phxpipe2_stat);
@@ -204,6 +206,7 @@ bool IOAccelPhxNativeClient::start(IOService *provider) {
     owner = OSDynamicCast(PhxBringup, provider);
     if (!owner)
         return false;
+    if (phxBoVramForMe()) vramCap = owner->vramTotal();   // b137: for as long as this connection lives
     // E9: several processes at once, each in its own GPUVM context (vmidAlloc); the first one still marks the session
     if (owner->claimSession())
         sessionClaimed = true;
@@ -216,6 +219,7 @@ void IOAccelPhxNativeClient::freeAll() {
     for (uint32_t h = 1; h < PHXN_MAX_BOS; h++)
         if (bos[h].md) {
             const Bo &b = bos[h];
+            if (b.vram) { boRelease(bos[h]); continue; }   // b137: none of the PC's memory
             OSAddAtomic64(-static_cast<SInt64>(b.size), &gBoBytes[b.host ? 3 : b.domain == 2 ? 2 : (b.bits & PHXN_PLACED_HI_POOL) ? 1 : 0]);
             phxPidUncharge(pidSlot, b.size);
             boRelease(bos[h]);
@@ -291,6 +295,10 @@ IOReturn IOAccelPhxNativeClient::clientMemoryForType(UInt32 type, IOOptionBits *
     if (!b) {
         IOLockUnlock(lock);
         return kIOReturnNotFound;
+    }
+    if (b->vram) {   // b137: the CPU cannot reach it, and the app promised not to try
+        IOLockUnlock(lock);
+        return kIOReturnUnsupported;
     }
     b->md->retain();
     *memory = b->md;
@@ -426,8 +434,8 @@ IOReturn IOAccelPhxNativeClient::doQueryInfo(IOExternalMethodArguments *a) {
     inf.max_ibs = PHXN_MAX_IBS;
     inf.vram_vis_total = kVisTotal;
     inf.vram_vis_free = kVisTotal - visUsed;
-    inf.vram_hi_total = kHiTotal;
-    inf.vram_hi_free = kHiTotal - hiUsed;
+    inf.vram_hi_total = vramCap ? vramCap : kHiTotal;
+    inf.vram_hi_free = vramCap ? vramCap - vramUsed : kHiTotal - hiUsed;
     inf.gtt_cap = kGttCap;
     inf.gtt_used = gttUsed;
     inf.gtt_max_bo = kGttMaxBo;
@@ -490,6 +498,27 @@ IOReturn IOAccelPhxNativeClient::doBoCreate(IOExternalMethodArguments *a) {
         return kIOReturnUnsupported;
     if (f & (PHX_AMDGPU_GEM_CREATE_ENCRYPTED | PHX_AMDGPU_GEM_CREATE_CP_MQD_GFX9 | PHX_AMDGPU_GEM_CREATE_PREEMPTIBLE))
         return kIOReturnUnsupported;
+
+    // b137: a buffer for the GPU alone goes into the card's own memory (phx_vram.cpp). No room there, or anything else in the
+    // way: into the PC's, as before.
+    if (vramCap && (d & PHX_AMDGPU_GEM_DOMAIN_VRAM) && (f & PHX_AMDGPU_GEM_CREATE_NO_CPU_ACCESS) && !(f & PHX_AMDGPU_GEM_CREATE_CPU_ACCESS_REQUIRED) &&
+        size <= vramCap - vramUsed) {
+        uint32_t v = 1;
+        while (v < PHXN_MAX_BOS && bos[v].md) v++;
+        IOBufferMemoryDescriptor *page = v < PHXN_MAX_BOS ? IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut, 4096, PAGE_SIZE) : nullptr;
+        const uint64_t off = page ? owner->vramBuffer(size) : 0;
+        if (off) {
+            vramUsed += size;
+            bos[v] = Bo{page, size, 4, PHXN_PLACED_HI_POOL | PHXN_PLACED_ZEROED, nullptr, false};
+            bos[v].vram = off;
+            a->scalarOutput[0] = v;
+            a->scalarOutput[1] = size;
+            a->scalarOutput[2] = 4;
+            a->scalarOutput[3] = PHXN_PLACED_HI_POOL | PHXN_PLACED_ZEROED;
+            return kIOReturnSuccess;
+        }
+        OSSafeReleaseNULL(page);
+    }
 
     uint32_t domain, bits;
     uint64_t *pool;
@@ -632,6 +661,7 @@ void IOAccelPhxNativeClient::dropMaps(uint32_t h) {
 
 void IOAccelPhxNativeClient::releasePages(uint32_t h) {
     Bo *b = &bos[h];
+    if (b->vram) { vramUsed -= b->size; boRelease(*b); return; }   // b137
     const int pi = b->host ? 3 : b->domain == 2 ? 2 : (b->bits & PHXN_PLACED_HI_POOL) ? 1 : 0;
     OSAddAtomic64(-static_cast<SInt64>(b->size), &gBoBytes[pi]);
     phxPidUncharge(pidSlot, b->size);
@@ -733,6 +763,8 @@ bool IOAccelPhxNativeClient::settleOverlaps(uint64_t va, uint64_t size) {
 void IOAccelPhxNativeClient::boRelease(Bo &b) {
     if (b.host)
         b.md->complete();
+    if (b.vram && owner)
+        owner->vramFree(b.vram, b.size);   // b137: the GPU is past this client's last use of it (K-12), as for pages
     b.md->release();
     b = Bo{};
 }
@@ -832,6 +864,7 @@ IOReturn IOAccelPhxNativeClient::doGemVa(IOExternalMethodArguments *a) {
         if (owner->gpuReady()) {
             const IOReturn r = !ensureVmid() ? kIOReturnNoResources
                              : b->scanSlot ? owner->vmMapVram(vmid, va, b->scanVram + v->offset_in_bo, v->map_size)
+                             : b->vram ? owner->vmMapVram(vmid, va, b->vram + v->offset_in_bo, v->map_size)
                              : owner->vmMap(vmid, va, b->md, v->offset_in_bo, v->map_size);
             if (r != kIOReturnSuccess) {
                 maps[freei].used = false;

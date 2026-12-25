@@ -269,6 +269,12 @@ static_assert(sizeof(struct phxn_cs_ib) == 32, "cs_ib is 32 B");
 static_assert(sizeof(struct phxn_cs_in) == 32, "cs_in is 32 B");
 static_assert(sizeof(struct phxn_info) == 192, "info is 192 B");
 
+/* b137: the kext's own command buffers for clearing video memory (PhxVramFill.h), and the MiB its self-test writes */
+#define PHX_VRAM_CLEARIB_OFF   0x9400000ull   /* 148 MiB */
+#define PHX_VRAM_CLEARIB_SIZE  0x100000ull
+#define PHX_VRAM_SELFTEST_OFF  0x9500000ull   /* 149 MiB */
+#define PHX_VRAM_SELFTEST_SIZE 0x100000u
+
 /* scanout (selectors 9..14): the layouts of Cobalt64's n48n_scan_* (kext ABI 1.1) */
 #define PHXN_SCAN_MAX_SLOTS    3u
 #define PHXN_SCAN_NO_SLOT      0xFFFFFFFFu

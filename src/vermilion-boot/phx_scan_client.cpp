@@ -39,7 +39,7 @@ IOReturn IOAccelPhxNativeClient::doScan(uint32_t selector, IOExternalMethodArgum
         bcopy(a->structureInput, &reg, sizeof(reg));
         Bo *b = findBo(reg.handle);
         // the BO's maps are rebound onto the slot's VRAM: a BO larger than the slot would map whatever follows it
-        if (!b || b->host || b->scanSlot || b->size > PHXN_SCAN_SLOT_BYTES ||
+        if (!b || b->host || b->vram || b->scanSlot || b->size > PHXN_SCAN_SLOT_BYTES ||
             reg.offset + static_cast<uint64_t>(reg.pitch_bytes) * reg.height > b->size)
             return kIOReturnBadArgument;
         uint32_t slot = 0; uint64_t mc = 0, vramOff = 0;

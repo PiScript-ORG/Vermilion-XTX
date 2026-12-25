@@ -42,6 +42,7 @@
 #include "PhxDisplaySession.h"   // b133 the program that lights the monitors
 #include "PhxScanHead.h"   // b136 GPU present for every monitor of its table (phx_scan_heads.cpp)
 #include "PhxPlane.h"
+#include "PhxVramFill.h"   // b137 buffers of apps in the card's memory (phx_vram.cpp)
 #include "../display-core/vbios.h"   // the VFCT table
 #include "phx_regs_dcn32.h"
 #include "PhxDdc.h"
@@ -74,11 +75,14 @@ extern struct sysctl_oid sysctl__debug_phxdpstream, sysctl__debug_phxdpstream_st
 extern struct sysctl_oid sysctl__debug_phxdpwatch, sysctl__debug_phxdpwatch_stat, sysctl__debug_phxdpwatch_snap;   // b120 / b122 multiport S3 step 0 (phx_dpwatch.cpp)
 extern struct sysctl_oid sysctl__debug_phxdisplays;   // b133 (phx_display.cpp)
 extern struct sysctl_oid sysctl__debug_phxscan_heads;   // b136 (phx_scan_heads.cpp)
+extern struct sysctl_oid sysctl__debug_phxbo_vram, sysctl__debug_phxbo_vram_proc, sysctl__debug_phxbo_vram_selftest, sysctl__debug_phxbo_vram_stat;   // b137 (phx_vram.cpp)
+static IOLock *gVramLock, *gClearLock;   // b137: the pool; the kext's own command buffers. Order: client, gClearLock, gpuLock
+static bool phxBoVramForMe();
 static IOLock *gDispLock;
 static void phxDpWatchStop();   // b120, phx_dpwatch.cpp: called by stop()
 static void phxC3LatchPowerOn(uint32_t gpioA);   // b113, phx_pipe2.cpp: called by start() (debug.phxpoweron, gate G1)
 
-#define PHX_KEXT_BUILD 136u  // bump for every kext build; what each build changed: CHANGELOG.md (newest first)
+#define PHX_KEXT_BUILD 137u  // bump for every kext build; what each build changed: CHANGELOG.md (newest first)
 
 // The kext is ONE translation unit: the files below hold its code by function and are included here, in this
 // order (the order is the original single-file order; moving code between them must keep it). build.sh compiles
@@ -111,3 +115,4 @@ static void phxC3LatchPowerOn(uint32_t gpioA);   // b113, phx_pipe2.cpp: called 
 #include "phx_dpwatch.cpp"   // b120
 #include "phx_display.cpp"   // b133
 #include "phx_scan_heads.cpp"   // b136
+#include "phx_vram.cpp"   // b137

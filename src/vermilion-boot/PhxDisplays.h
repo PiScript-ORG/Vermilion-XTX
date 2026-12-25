@@ -53,7 +53,7 @@ static inline uint32_t phx_display_mhz(const struct phx_display *d)      // the 
 #define PHX_DISPLAY_ALIGN (64u * 1024u)
 static const struct { uint64_t lo, hi; } phx_display_room[] = {          // free on this driver's map of VRAM
    {49 * PHX_DISPLAY_MIB, 128 * PHX_DISPLAY_MIB},     // after the security processor's ring, before the firmware buffer
-   {148 * PHX_DISPLAY_MIB, 160 * PHX_DISPLAY_MIB},    // after the display processor's memory, before mesboot's work area
+   {150 * PHX_DISPLAY_MIB, 160 * PHX_DISPLAY_MIB},    // after the kext's command buffers (PHX_VRAM_SELFTEST_OFF), before mesboot's work area
    {240 * PHX_DISPLAY_MIB, 256 * PHX_DISPLAY_MIB},    // after the page tables
 };
 #define PHX_DISPLAY_CONSOLE_END (48 * PHX_DISPLAY_MIB)                   // entry 0: the console, its back buffer, the GPU-present slots

@@ -286,7 +286,7 @@ IOReturn IOAccelPhxNativeClient::doScanHead(uint32_t selector, IOExternalMethodA
         phxn_scan_reg reg;
         bcopy(a->structureInput, &reg, sizeof(reg));
         Bo *b = findBo(reg.handle);
-        if (!b || b->host || b->scanSlot || b->size > phxscan::kSlotBytes || static_cast<uint64_t>(reg.pitch_bytes) * reg.height > b->size) return kIOReturnBadArgument;
+        if (!b || b->host || b->vram || b->scanSlot || b->size > phxscan::kSlotBytes || static_cast<uint64_t>(reg.pitch_bytes) * reg.height > b->size) return kIOReturnBadArgument;
         unsigned slot = 0;
         uint64_t mc = 0;
         IOReturn r = owner->headSlot(this, h, &reg, &slot, &mc);

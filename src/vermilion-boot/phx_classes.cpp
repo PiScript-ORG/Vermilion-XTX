@@ -61,6 +61,13 @@ public:
     uint32_t submitQueueBit(bool gfx, bool vcn) const;
     // scanout (selectors 9..14): one client at a time flips VRAM slots it fills on the GPU onto HUBP0
     IOReturn vmMapVram(uint32_t vmid, uint64_t va, uint64_t vramOff, uint64_t size);
+    // b137: buffers of apps in the card's memory (phx_vram.cpp)
+    uint64_t vramBuffer(uint64_t bytes);                        // a cleared range, 0 = none
+    void vramFree(uint64_t off, uint64_t bytes);
+    uint64_t vramTotal();
+    bool vramInPool(uint64_t off, uint64_t size) const;
+    int vramSelftest();
+    int vramStat(char *b, size_t cap);
     void scanQuery(phxn_scan_query *q);
     IOReturn scanAcquire(const void *who, uint64_t out[2]);
     IOReturn scanAllocSlot(const void *who, const phxn_scan_reg *r, uint32_t *slot, uint64_t *mc, uint64_t *vramOff);
@@ -160,6 +167,11 @@ private:
         volatile uint32_t head, tail;
     };
     GpuQueue gq[3]{};
+    friend struct PhxFillEnv;   // b137, phx_vram.cpp
+    bool vramPoolLocked();
+    uint64_t vramAlloc(uint64_t bytes);
+    phxvram::Fill vramFill(uint64_t off, uint64_t bytes, uint32_t value);
+    IOReturn gpuSubmitKernelIb(GpuQueue &q, uint64_t ibMc, uint32_t ibDw, uint64_t *seqOut);
     uint64_t gSeq{0};
     uint64_t queueFence(const GpuQueue &q) const;
     IOLock *gpuLock{nullptr};
@@ -432,6 +444,7 @@ private:
                                   // pages later (relSeq, K-12); 0 = live
         uint64_t relSeq{0};       // K-12: its maps are cleared; the pages go once the GPU retires this seqno (the client's
                                   // last submission when the maps were cleared); 0 = maps not cleared yet
+        uint64_t vram{0};         // b137: its place in the card's memory (md is one page that stands for it, kva NULL); 0 = system pages
     };
     struct Map {
         bool used;
@@ -532,6 +545,7 @@ private:
     Map *maps{nullptr};    // kMaxMaps entries
     bool ctx[PHXN_MAX_CTX + 1]{};
     uint64_t visUsed{0}, hiUsed{0}, gttUsed{0}, hostUsed{0};
+    uint64_t vramCap{0}, vramUsed{0};   // b137: how much this client may have in the card's memory (0 = none), and has. Not in hiUsed
     task_t task{nullptr};
     uint64_t emitted{0};
     uint32_t qmask{0};   // b72: queues this client has submitted to (gpuRetiredMask bits)

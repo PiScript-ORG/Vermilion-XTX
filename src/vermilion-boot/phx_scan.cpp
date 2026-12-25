@@ -14,7 +14,7 @@ IOReturn PhxBringup::vmMapVram(uint32_t handle, uint64_t va, uint64_t vramOff, u
         const uint64_t lo = PHXN_SCAN_SLOT_VRAM(0), span = PHXN_SCAN_SLOT_BYTES * PHXN_SCAN_MAX_SLOTS;
         if (!size || vramOff < lo || vramOff - lo >= span || size > span - (vramOff - lo) ||
             (vramOff - lo) / PHXN_SCAN_SLOT_BYTES != (vramOff - lo + size - 1) / PHXN_SCAN_SLOT_BYTES)
-            if (!displaysLit() || !phxscan::inOneSlot(vramOff, size))   // b136: or one slot of one head of the table
+            if (!vramInPool(vramOff, size) && (!displaysLit() || !phxscan::inOneSlot(vramOff, size)))   // b137: buffers of apps, cleared (phx_vram.cpp);   // b136: or one slot of one head of the table
                 return kIOReturnBadArgument;
     }
     VmCtx &c = vm[handle - 1];
